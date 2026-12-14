@@ -1,6 +1,6 @@
 # NPC Appearance Replacer Pack Authoring Guide
 
-OSF Identity uses a filesystem pack format. A pack is just a folder of `. or `.json` presets arranged by target plugin and plugin-local FormID.
+OSF Identity uses a filesystem pack format. A pack is just a folder of `.npc` or `.json` presets arranged by target plugin and plugin-local FormID.
 
 Two preset formats are accepted:
 
@@ -48,7 +48,7 @@ Cool_Appearance_Pack/Starfield.esm/00005983.json
 - FormIDs must contain one to eight hexadecimal digits without `0x`.
 - The numeric local FormID cannot exceed `00FFFFFF`.
 - Full, medium, and small plugins are supported.
-- Targets must resolve to unique `HumanRace` NPC bases.
+- Targets must resolve to a loaded `TESNPC` base record. Both unique and non-unique NPCs, as well as custom races with valid chargen data, are supported.
 - The preset must use the same race and sex as the target. Race and sex conversion are not supported.
 - Each pack may contain only one preset for a target. `5983.npc` and `00005983.json` identify the same local FormID and therefore conflict.
 - A preset replaces the target's complete face-and-body appearance. OSF Identity does not apply independent appearance layers.
@@ -65,10 +65,9 @@ Choose a stable, distinctive pack folder name. The log identifies both the winne
 
 ## Runtime and saves
 
-OSF Identity prepares the selected preset on a detached render-source NPC and refreshes the actor against that source. 
-The canonical NPC base is never preset mutated or left with appearance data for a save to serialize.
+OSF Identity applies selected presets directly to target `TESNPC` forms in memory at startup (and composites post-blend AVM face layers lazily on first encounter) without calling `TESNPC::AddChange`, avoiding dirtying plugin-owned NPC records in the save-game change manager.
 
-Removing a pack requires a full game restart. With the pack absent, another valid pack can win; otherwise the NPC loads with its original appearance.
+Removing a pack requires a full game restart. With the pack absent, another valid pack can win; otherwise plugin-owned NPCs load with their original appearance. Note that dynamically created leveled NPCs (`FFxxxxxx`) are serialized in full by Starfield itself once spawned into a save.
 
 ## Logs
 

@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start by checking log OSF Identity log:
+Start by checking the OSF Identity log:
 
 ```text
 Documents/My Games/Starfield/SFSE/Logs/OSF Identity.log
@@ -50,8 +50,7 @@ Common discovery messages:
 - `invalid_convention_form_id` - the filename is not a one-to-eight-digit
   plugin-local hexadecimal FormID, contains `0x`, or exceeds `00FFFFFF`.
 - `invalid_preset` - the `.npc` or `.json` file is empty, too large,
-  inaccessible, or
-  resolves outside its pack folder.
+  inaccessible, or resolves outside its pack folder.
 - `duplicate_convention_filename` or `duplicate_target` - the pack contains
   more than one filename for the same target.
 
@@ -63,55 +62,48 @@ Look for one of these messages:
 
 - `plugin not loaded` - the owning-plugin folder does not exactly identify an enabled plugin, or that required plugin is missing.
 - `formID out of range for plugin tier` - the local FormID does not fit the owning plugin's full, medium, or small tier.
-- `did not resolve to TESNPC` - the ID is wrong, refers to a placed actor reference instead of the base NPC, or does not resolve to a supported unique human NPC.
-- `preset issue` - the file is malformed or does not satisfy the contract selected by its extension. Use a real Creation Kit/CK-compatible `.npc` or CharGenMenu `.json` export.
+- `did not resolve to TESNPC` - the ID is wrong or refers to a non-NPC form (such as a placed actor reference instead of the base NPC).
+- `preset issue` - the file is malformed or does not satisfy the contract selected by its extension. Use a real Creation Kit/CK-compatible `.npc` or CharGenMenu Version 2 `.json` export.
 - `dependency issue` - a race, headpart, morph, color, or AVM entry referenced by the preset could not be resolved or is incompatible with the target. The issue code and field printed on the same line identify the failed value.
 - `shadowed by alphabetically earlier pack` - another valid pack targets the same NPC and won. Pack folder names, not mod-manager priority, decide this conflict.
 
-The preset and target must have the same race and sex. Race conversion, sex conversion, non-human targets, non-unique bases, and per-reference variation are not supported.
+The preset and target must have the same race and sex. Race conversion and sex conversion are not supported.
 
-## The actor still looks vanilla
+## The actor still looks vanilla (or missing makeup / scars / freckles)
 
-Search the log for the actor's base and reference FormIDs. First publication and catch-up end with:
+Search the log for the actor's base and reference FormIDs. At startup, look for:
+
+```text
+[NPCPresetApplicator] applied preset directly to base=...
+[OverlayRuntime] startup apply complete: ready=... awaitingAVM=... failed=...
+```
+
+For NPCs with post-blend AVM face layers, first encounter in-game logs:
 
 ```text
 [FaceTextureCompositor] submitted ... generated face-texture requests ...
-[OverlayRuntime] face-texture composition completed and render source activated ...
-[OverlayRuntime] detached catch-up refresh completed ...
+[OverlayRuntime] face-texture composition finalized ...
+[OverlayRuntime] face-texture publication barrier cleared ...
+[OverlayRuntime] refreshed actor ref=... base=...
 ```
 
 Other relevant messages:
 
-- `configured leveled actor mapped` - the placed actor uses a generated runtime NPC rather than the configured pack target. The runtime inherited the configured assignment and will prepare a source for that generated base.
-- `runtime FormID reuse detected` - another save reused a generated `FF...` FormID for a different configured NPC. The stale source was deactivated, the affected actor was queued for a vanilla rebuild, and that runtime FormID stays disabled until Starfield restarts.
-- `render source ... pending while native queue is unavailable` or `preparation remains pending` - loading temporarily disabled the engine queue. This is expected by itself; the base remains pending and should dispatch when the queue becomes usable.
-- `render-source preparation dispatch ... queued` or `ran-inline` - the base-level preparation reached the verified native drain.
-- `submitted ... generated face-texture requests` - freckles, wrinkles, moles, complexion, and other post-blend layers reached the engine compositor. The source remains staged and invisible to world appearance reads until those asynchronous resources are ready.
-- `single-flight preparation ownership acquired` / `released after activating` - preparation is serialized across bases. Every AVM-bearing base must release ownership after activation before another base can log a compositor submission.
-- `face-texture composition completed and render source activated` - the generated resources were finalized into FaceDB before the source became visible, and the waiting actor refresh can consume them.
-- `face-texture composition timed out` - the engine did not finish its generated resources within 30 seconds. Appearance injection shuts down instead of publishing an incomplete face.
-- `waiting ref ... is no longer loaded or valid` - the actor unloaded before its one-time catch-up refresh. A later 3D build uses the published source directly.
-- `dropped by the native queue; retained for retry` - the task was rejected by the drain safety check and will retry. Repeated drops without a later successful application should be reported.
-- `rendering vanilla and disabling that base` - detached preparation failed before publication. That NPC remains vanilla for the rest of the session.
-- `catch-up refresh failed for published base` - publication already succeeded, so the base is not disabled. A later 3D build can still render from its source.
-- `published render-source limit reached` - the session created 2048 distinct sources across configured and generated bases. Further publication fails closed and appearance injection is disabled for the process.
-- `appearance injection disabled for the process` - terminal safety shutdown also makes the installed hooks return canonical NPCs instead of published sources.
-- `byte gate failed` or `failed closed; refusing to load the plugin` - the installed Starfield executable does not match the supported appearance-read contract. Do not bypass this check; use a matching OSF Identity build.
-
-If the actor only changes after leaving and re-entering the cell, include the
-initial-load and re-entry sections of the log in a bug report.
+- `leveled actor inherited preset` - the placed actor uses a dynamically created `FFxxxxxx` NPC rather than the configured pack target. The runtime inherited the configured assignment and will apply and composite it on the main thread.
+- `waiting ref ... is no longer loaded; refresh skipped` - the actor unloaded before its catch-up refresh ran. Later 3D builds will use the already-applied `TESNPC` and generated FaceDB textures directly.
+- `native queue dropped task for base=...; retained for retry` - the task reached the wrong drain thread and will retry.
+- `face-texture composition timed out` / `face-texture publication barrier timed out` - the engine did not finish generating textures within 30 seconds; runtime compositing shuts down for safety.
+- `byte gate failed` / `face-texture compositor contract failed closed; refusing to load the plugin` - the installed Starfield executable does not match the supported compositor contract (1.16.244). Use a matching OSF Identity build.
 
 ## Native queue drop
 
-This critical message means the guarded preparation payload did not run because it reached the wrong drain thread:
+This critical message means a guarded main-thread task did not run because it reached the wrong drain thread:
 
 ```text
 [NativeMainThreadQueue] DROP
 ```
 
-The rejected base remains pending, so one drop followed by a successful `face-texture composition completed` message is recoverable.
-Repeated drops without a later success indicate a queue compatibility problem; preserve the complete log and report it.
-Because the rejected payload did not run, this message alone does not indicate that a render source was prepared or published.
+The rejected base remains pending and retries on the next tick. Repeated drops without a later completion indicate a queue compatibility problem; preserve the complete log and report it.
 
 ## A removed pack still applies
 
@@ -121,5 +113,5 @@ Fully exit Starfield before testing pack removal. Then confirm the old pack is a
 Data/SFSE/Plugins/OSFIdentity/Packs/
 ```
 
-Also check for duplicate OSF Identity framework installations or another pack targeting the same NPC. 
-With no valid pack for that target, a fresh process loads the original appearance without a cleanup command.
+Also check for duplicate OSF Identity framework installations or another pack targeting the same NPC.
+Note that while plugin-owned NPCs revert cleanly on a fresh launch, dynamically spawned leveled NPCs (`FFxxxxxx`) already saved in a savegame are serialized in full by Starfield itself.
