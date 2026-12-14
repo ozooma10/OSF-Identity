@@ -65,6 +65,15 @@ function Convert-ToVanillaCharGenJson([string]$SourcePath, [string]$DestPath, [b
     $doc = Get-Content -LiteralPath $SourcePath -Raw | ConvertFrom-Json -AsHashtable
     $doc['Dependencies'] = @('Starfield.esm')
     $doc['HeadParts'] = @($doc['HeadParts'] | Where-Object { $_ -like 'Starfield.esm|*' })
+    if ($doc.ContainsKey('AdditionalSliders') -and $doc['AdditionalSliders'] -is [hashtable]) {
+        $vanillaSliders = [ordered]@{}
+        foreach ($key in @($doc['AdditionalSliders'].Keys)) {
+            if ([int]$key -le 89) {
+                $vanillaSliders[$key] = $doc['AdditionalSliders'][$key]
+            }
+        }
+        $doc['AdditionalSliders'] = $vanillaSliders
+    }
     if ($StripAvm) {
         $doc['HeadPartData'] = @()
     }
@@ -231,12 +240,13 @@ try {
     } 20
 
     Assert-Test (-not ($startupLog -match '\[(critical|error)\]')) 'No error or critical messages during startup' $null
-    Assert-Test ($startupLog.Contains('[OverlayRuntime] startup apply complete: ready=1 awaitingAVM=7 failed=0')) 'Startup applied all 8 presets cleanly (1 zero-AVM ready, 7 awaiting AVM, 0 failed)' $null
+    Assert-Test ($startupLog.Contains('[OverlayRuntime] startup apply complete: ready=1 awaitingAVM=6 failed=0')) 'Startup applied all 7 vanilla-valid presets cleanly (1 zero-AVM ready, 6 awaiting AVM, 0 failed)' $null
     Assert-Test ($startupLog.Contains("shadowed by alphabetically earlier pack='01-smoke-npc'")) 'Alphabetical pack conflict resolution shadowed 02-vanilla-json Sarah in favor of 01-smoke-npc' $null
     Assert-Test ($startupLog.Contains("value='Starfield_Hair+Beards_Z.esm' code='plugin_not_loaded'")) 'Missing-plugin preset in 04-missing-dep failed closed cleanly' $null
+    Assert-Test ($startupLog.Contains("preset='000124B8.npc'") -and $startupLog.Contains("code='headpart_not_found'")) 'Modded-headpart preset 000124B8.npc failed closed cleanly' $null
 
     $applyMatches = [regex]::Matches($startupLog, '\[NPCPresetApplicator\] applied preset directly to base=(0x[0-9A-Fa-f]+) avmLayers=(\d+) runtimeFaceFlag=(true|false) formChangeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+) changeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+)')
-    Assert-Test ($applyMatches.Count -eq 8) "Logged direct preset application for all 8 configured NPCs (actual=$($applyMatches.Count))" $null
+    Assert-Test ($applyMatches.Count -eq 7) "Logged direct preset application for all 7 configured NPCs (actual=$($applyMatches.Count))" $null
     foreach ($m in $applyMatches) {
         $baseHex = $m.Groups[1].Value
         $fBefore = $m.Groups[4].Value
@@ -252,9 +262,9 @@ try {
     $null = Invoke-ConsoleCommand 'tai'
     $null = Invoke-ConsoleCommand 'player.setangle x 0'
     $null = Invoke-ConsoleCommand 'player.setangle z 0'
-    $null = Invoke-ConsoleCommand '00005986.moveto player -0.55 1.85 0'
+    $null = Invoke-ConsoleCommand '00005986.moveto player -0.45 1.55 0'
     $null = Invoke-ConsoleCommand '00005986.setangle z 180'
-    $null = Invoke-ConsoleCommand '000059A9.moveto player 0.55 1.85 0'
+    $null = Invoke-ConsoleCommand '000059A9.moveto player 0.45 1.55 0'
     $null = Invoke-ConsoleCommand '000059A9.setangle z 180'
     $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1'
     $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1'
