@@ -143,7 +143,7 @@ try {
     $script:ProfileRoot = Assert-ChildPath (Join-Path $script:Config.MO2 'profiles') (Join-Path $script:Config.MO2 ('profiles\' + $testName))
     $script:HarnessModName = $testName
     $script:AutoLoadModName = $testName
-    $modRoot = Assert-ChildPath $script:ModRoot (Join-Path $script:ModRoot $testName)
+    $stagedModDir = Assert-ChildPath $script:ModRoot (Join-Path $script:ModRoot $testName)
 
     $sourceProfile = Join-Path $script:Config.MO2 ('profiles\' + $script:Config.SourceProfile)
     if (-not (Test-Path -LiteralPath (Join-Path $sourceProfile 'modlist.txt'))) {
@@ -156,14 +156,14 @@ try {
     }
     Write-JsonFile (Join-Path $script:ProfileRoot '.osf-test-harness.json') @{ harnessRoot = $script:HarnessRoot; scenario = $Scenario }
 
-    New-TemporaryMO2Directory mods $modRoot
+    New-TemporaryMO2Directory mods $stagedModDir
     $autoLoadSource = Join-Path $script:ModRoot 'Auto Load'
     if (-not (Test-Path -LiteralPath $autoLoadSource)) {
         throw "[blocked] Missing required dependency mod: $autoLoadSource"
     }
-    Copy-Tree $autoLoadSource $modRoot
+    Copy-Tree $autoLoadSource $stagedModDir
 
-    $pluginsDir = Join-Path $modRoot 'SFSE\Plugins'
+    $pluginsDir = Join-Path $stagedModDir 'SFSE\Plugins'
     [IO.Directory]::CreateDirectory($pluginsDir) | Out-Null
     Copy-Item -LiteralPath $harnessDll -Destination $pluginsDir -Force
     Copy-Item -LiteralPath $builtDll -Destination $pluginsDir -Force
@@ -175,8 +175,8 @@ try {
     Stage-IdentityPacks $packsRoot
 
     # Refuse shared overwrite shadowing our staged test DLL or packs.
-    foreach ($file in Get-ChildItem -LiteralPath $modRoot -Recurse -File) {
-        $relative = [IO.Path]::GetRelativePath($modRoot, $file.FullName)
+    foreach ($file in Get-ChildItem -LiteralPath $stagedModDir -Recurse -File) {
+        $relative = [IO.Path]::GetRelativePath($stagedModDir, $file.FullName)
         if ($relative -eq 'meta.ini' -or $relative -eq '.osf-temporary-mo2.json') { continue }
         if (Test-Path -LiteralPath (Join-Path $script:Config.MO2 ('overwrite\' + $relative))) {
             throw "[blocked] Shared MO2 overwrite shadows staged test file: $relative"
