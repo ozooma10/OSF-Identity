@@ -5,6 +5,12 @@
 
 namespace Runtime
 {
-    RE::TESNPC *PrepareRenderSource(RE::TESNPC *a_target, const Config::AppearancePreset &a_preset, const Config::ResolvedAppearanceDependencies &a_dependencies, bool a_generatedLeveledBase);
-    bool RefreshAppearanceFromRenderSource(RE::TESNPC *a_target, RE::TESNPC *a_source, RE::Actor *a_actor, RE::TESFormID a_actorRefID);
+    [[nodiscard]] bool ApplyPresetToNPC(
+        RE::TESNPC* a_target,
+        const Config::AppearancePreset& a_preset,
+        const Config::ResolvedAppearanceDependencies& a_dependencies,
+        bool a_allowMissingRace,
+        bool a_enableRuntimeGeneratedFace);
+
+    void EnableRuntimeGeneratedFace(RE::TESNPC* a_target) noexcept;
 }

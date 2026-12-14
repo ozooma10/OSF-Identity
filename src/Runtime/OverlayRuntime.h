@@ -1,34 +1,35 @@
 #pragma once
 
 #include "Config/PreparedAssignment.h"
+
+#include <atomic>
 #include <chrono>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace Runtime
 {
     struct FaceTextureComposite;
-    struct RenderSourceStructureState;
 
     using AssignmentMap = Config::PreparedAssignmentMap;
 
     class OverlayRuntime
     {
     public:
-        bool Arm(AssignmentMap assignments);
-        void OnReferenceSet3d(RE::TESObjectREFR *a_ref);
-        bool IsArmed() const;
+        bool Arm(AssignmentMap a_assignments);
+        void OnReferenceSet3d(RE::TESObjectREFR* a_ref);
+        [[nodiscard]] bool IsArmed() const;
 
     private:
         enum class BaseStatus
         {
             kDormant,
             kPending,
-            kQueued,
             kCompositePending,
-            kCompositeQueued,
             kCompositeFinalized,
-            kCompositeActivationQueued,
-            kVanillaRefreshPending,
-            kVanillaRefreshQueued,
             kReady,
             kDisabled
         };
@@ -36,46 +37,39 @@ namespace Runtime
         struct BaseState
         {
             std::shared_ptr<const Config::PreparedAssignment> assignment;
-            RE::TESFormID configuredBaseID{0};
+            RE::TESFormID configuredBaseID{ 0 };
+            RE::TESNPC* expectedNPC{ nullptr };
+            bool presetApplied{ false };
             std::unordered_set<RE::TESFormID> waitingRefs;
-            FaceTextureComposite *faceTextureComposite{nullptr};
-            std::shared_ptr<const RenderSourceStructureState> renderSourceStructure;
+            FaceTextureComposite* composite{ nullptr };
             std::chrono::steady_clock::time_point compositionStarted{};
-            bool publicationBarrierArmed{false};
-            BaseStatus status{BaseStatus::kDormant};
+            bool publicationBarrierArmed{ false };
+            BaseStatus status{ BaseStatus::kDormant };
         };
 
-        bool StartPreparationPump();
+        bool StartPump();
         void PumpPendingBases();
-        void TryDispatchPendingBase(RE::TESFormID baseID);
-        void PreparePendingBase(RE::TESFormID baseID, std::shared_ptr<const Config::PreparedAssignment> assignment);
-        void RequeueBase(RE::TESFormID baseID);
-        void TryDispatchCompositePoll(RE::TESFormID baseID);
-        void PollPendingComposite(RE::TESFormID baseID, std::shared_ptr<const Config::PreparedAssignment> assignment, FaceTextureComposite *composite);
-        void RequeueComposite(RE::TESFormID baseID);
-        void TryDispatchCompositeActivation(RE::TESFormID baseID);
-        void PollCompositeActivation(RE::TESFormID baseID, std::shared_ptr<const Config::PreparedAssignment> assignment, FaceTextureComposite *composite);
-        void RequeueCompositeActivation(RE::TESFormID baseID);
-        void TryDispatchVanillaRefresh(RE::TESFormID baseID);
-        void RefreshVanillaAfterIdentityMismatch(RE::TESFormID baseID);
-        void RequeueVanillaRefresh(RE::TESFormID baseID);
-        void DisableBaseBeforePublication(RE::TESFormID baseID);
-        bool ValidateRenderSourceForActivation(RE::TESFormID baseID, RE::TESNPC *source);
-        std::vector<RE::TESFormID> CompletePublication(RE::TESFormID baseID, const std::shared_ptr<const Config::PreparedAssignment> &assignment, RE::TESNPC *canonical, RE::TESNPC *source);
-        void ReleasePreparationOwner(RE::TESFormID baseID);
-        void UpdatePendingWorkFlagLocked();
+        void TryDispatchNext();
 
-        bool RefreshWaitingReference(RE::TESNPC *target, RE::TESNPC *source, RE::TESFormID actorRefID, const Config::PreparedAssignment &assignment);
-        static bool HasLoaded3D(RE::Actor *actor);
+        void RunPrepareOrSubmit(RE::TESFormID a_baseID, RE::TESNPC* a_expectedNPC, std::shared_ptr<const Config::PreparedAssignment> a_assignment);
+        void RunPollComposite(RE::TESFormID a_baseID, RE::TESNPC* a_expectedNPC, std::shared_ptr<const Config::PreparedAssignment> a_assignment, FaceTextureComposite* a_composite);
+        void RunPollPublicationBarrier(RE::TESFormID a_baseID, RE::TESNPC* a_expectedNPC, std::shared_ptr<const Config::PreparedAssignment> a_assignment, FaceTextureComposite* a_composite);
+
+        void FinishAndRefresh(RE::TESFormID a_baseID, RE::TESNPC* a_target, const std::shared_ptr<const Config::PreparedAssignment>& a_assignment);
+        void DisableAndRelease(RE::TESFormID a_baseID, bool a_eraseDynamicEntry);
+        void UpdatePendingFlagLocked();
+        void RefreshWaitingRefs(RE::TESNPC* a_target, const std::vector<RE::TESFormID>& a_waitingRefs, const Config::PreparedAssignment& a_assignment);
+        [[nodiscard]] static bool HasLoaded3D(RE::Actor* a_actor);
 
         AssignmentMap m_configuredAssignments;
         std::unordered_map<RE::TESFormID, BaseState> m_bases;
-        RE::TESFormID m_preparationOwnerBaseID{0};
+        RE::TESFormID m_activeBaseID{ 0 };
+        bool m_taskInFlight{ false };
         mutable std::mutex m_stateMutex;
-        std::atomic<bool> m_armed{false};
-        std::atomic<bool> m_hasDispatchableBases{false};
-        std::atomic<bool> m_preparationPumpRegistered{false};
+        std::atomic<bool> m_armed{ false };
+        std::atomic<bool> m_hasPendingWork{ false };
+        std::atomic<bool> m_pumpRegistered{ false };
     };
 
-    OverlayRuntime &GetOverlayRuntime();
+    OverlayRuntime& GetOverlayRuntime();
 }

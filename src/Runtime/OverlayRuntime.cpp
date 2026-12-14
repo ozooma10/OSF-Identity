@@ -2,10 +2,6 @@
 
 #include "FaceTextureCompositor.h"
 #include "NPCPresetApplicator.h"
-#include "NPCSnapshot.h"
-#include "RenderSourceHooks.h"
-#include "RenderSourceNPC.h"
-#include "RenderSourceRegistry.h"
 #include "RuntimeSafety.h"
 
 #include <Util/NativeMainThreadQueue.h>
@@ -14,69 +10,105 @@ namespace Runtime
 {
     namespace
     {
-        RE::TESBoundObject *GetConfiguredLeveledBase(RE::TESObjectREFR *a_ref)
+        constexpr auto kCompositionTimeout = std::chrono::seconds(30);
+
+        RE::TESBoundObject* GetConfiguredLeveledBase(RE::TESObjectREFR* a_ref)
         {
-            if (!a_ref || !a_ref->extraDataList)
-            {
+            if (!a_ref || !a_ref->extraDataList) {
                 return nullptr;
             }
 
-            using func_t = RE::TESBoundObject *(*)(RE::ExtraDataList *);
-            static REL::Relocation<func_t> func{REL::ID(44957)};
+            using func_t = RE::TESBoundObject* (*)(RE::ExtraDataList*);
+            static REL::Relocation<func_t> func{ REL::ID(44957) };
             return func(a_ref->extraDataList.get());
         }
     }
 
-    OverlayRuntime &GetOverlayRuntime()
+    OverlayRuntime& GetOverlayRuntime()
     {
         static OverlayRuntime instance;
         return instance;
     }
 
-    bool OverlayRuntime::Arm(AssignmentMap assignments)
+    bool OverlayRuntime::Arm(AssignmentMap a_assignments)
     {
-        if (assignments.empty())
-        {
-            REX::WARN("[OverlayRuntime] Arm() called with empty assignments; overlay runtime remains disabled");
+        if (a_assignments.empty()) {
+            REX::WARN("[OverlayRuntime] Arm() called with empty assignments; runtime remains disabled");
             return false;
         }
-        if (!IsRuntimeOperational())
-        {
-            REX::WARN("[OverlayRuntime] Arm() called after appearance injection was disabled; overlay runtime remains disabled");
+        if (!IsRuntimeOperational()) {
+            REX::WARN("[OverlayRuntime] Arm() called after runtime was disabled");
             return false;
         }
-        if (m_armed.load(std::memory_order_acquire))
-        {
-            REX::WARN("[OverlayRuntime] Arm() called while already armed; immutable assignments were not replaced");
+        if (m_armed.load(std::memory_order_acquire)) {
+            REX::WARN("[OverlayRuntime] Arm() called while already armed; ignoring duplicate call");
             return false;
         }
-        if (!StartPreparationPump())
-        {
-            REX::WARN("[OverlayRuntime] render-source preparation pump could not be started; overlay runtime remains disabled");
+        if (!StartPump()) {
+            REX::WARN("[OverlayRuntime] task pump could not be started; runtime remains disabled");
             return false;
         }
 
         AssignmentMap configuredAssignments;
-        configuredAssignments.reserve(assignments.size());
+        configuredAssignments.reserve(a_assignments.size());
         std::unordered_map<RE::TESFormID, BaseState> bases;
-        bases.reserve(assignments.size());
-        for (auto &[baseID, assignment] : assignments)
-        {
+        bases.reserve(a_assignments.size());
+
+        std::size_t readyCount = 0;
+        std::size_t avmPendingCount = 0;
+        std::size_t failedCount = 0;
+
+        for (auto& [baseID, assignment] : a_assignments) {
+            if (!assignment) {
+                continue;
+            }
+
+            auto* target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
+            if (!target) {
+                REX::WARN("[OverlayRuntime] configured base=0x{:08X} did not resolve at startup; skipped", baseID);
+                ++failedCount;
+                continue;
+            }
+
+            const bool needsComposite = !assignment->dependencies.avmLayers.empty();
+            if (!ApplyPresetToNPC(target, assignment->preset, assignment->dependencies, false, !needsComposite)) {
+                REX::WARN("[OverlayRuntime] failed to apply preset at startup for base=0x{:08X} pack='{}'; skipped", baseID, assignment->packID);
+                ++failedCount;
+                continue;
+            }
+
             configuredAssignments.emplace(baseID, assignment);
-            bases.emplace(baseID, BaseState{.assignment = std::move(assignment), .configuredBaseID = baseID});
+            bases.emplace(baseID, BaseState{
+                .assignment = assignment,
+                .configuredBaseID = baseID,
+                .expectedNPC = target,
+                .presetApplied = true,
+                .status = needsComposite ? BaseStatus::kDormant : BaseStatus::kReady
+            });
+
+            if (needsComposite) {
+                ++avmPendingCount;
+            } else {
+                ++readyCount;
+            }
+        }
+
+        if (configuredAssignments.empty()) {
+            REX::WARN("[OverlayRuntime] no presets applied cleanly at startup (failed={})", failedCount);
+            return false;
         }
 
         {
-            const std::scoped_lock lock{m_stateMutex};
-            if (m_armed.load(std::memory_order_relaxed))
-            {
-                REX::WARN("[OverlayRuntime] concurrent Arm() call lost the one-shot publication race");
+            const std::scoped_lock lock{ m_stateMutex };
+            if (m_armed.load(std::memory_order_relaxed)) {
                 return false;
             }
             m_configuredAssignments = std::move(configuredAssignments);
             m_bases = std::move(bases);
             m_armed.store(true, std::memory_order_release);
         }
+
+        REX::INFO("[OverlayRuntime] startup apply complete: ready={} awaitingAVM={} failed={}", readyCount, avmPendingCount, failedCount);
         return true;
     }
 
@@ -85,1114 +117,513 @@ namespace Runtime
         return m_armed.load(std::memory_order_acquire) && IsRuntimeOperational();
     }
 
-    void OverlayRuntime::OnReferenceSet3d(RE::TESObjectREFR *a_ref)
+    void OverlayRuntime::OnReferenceSet3d(RE::TESObjectREFR* a_ref)
     {
-        if (!IsArmed())
-        {
+        if (!IsArmed()) {
             return;
         }
 
-        auto *actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
-        auto *base = actor ? actor->GetNPC() : nullptr;
-        if (!base)
-        {
+        auto* actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
+        auto* base = actor ? actor->GetNPC() : nullptr;
+        if (!base) {
             return;
         }
 
-        auto *ownedSource = FindOwnedRenderSource(base);
         const auto baseID = base->GetFormID();
         const auto refID = actor->GetFormID();
-        auto *configuredBase = GetConfiguredLeveledBase(actor);
-        const auto configuredBaseID = configuredBase ? configuredBase->GetFormID() : RE::TESFormID{0};
-        const auto observedConfiguredBaseID = base->IsCreated() ? configuredBaseID : baseID;
-        bool dispatch = false;
-        bool invalidReadyState = false;
+        const bool isCreated = base->IsCreated();
+        RE::TESFormID configuredBaseID = 0;
+        if (isCreated) {
+            auto* configuredBase = GetConfiguredLeveledBase(actor);
+            configuredBaseID = configuredBase ? configuredBase->GetFormID() : RE::TESFormID{ 0 };
+        }
+
         bool inheritedAssignment = false;
-        bool readyIdentityMismatch = false;
-        bool inFlightIdentityMismatch = false;
-        bool identityFallbackAlreadyPending = false;
-        RE::TESFormID expectedConfiguredBaseID = 0;
+        bool shouldDispatch = false;
         {
-            const std::scoped_lock lock{m_stateMutex};
+            const std::scoped_lock lock{ m_stateMutex };
             auto found = m_bases.find(baseID);
-            if (found == m_bases.end())
-            {
-                const auto configured = m_configuredAssignments.find(configuredBaseID);
-                if (configured != m_configuredAssignments.end() && configuredBaseID != baseID && configured->second)
-                {
-                    found = m_bases.emplace(baseID, BaseState{.assignment = configured->second, .configuredBaseID = configuredBaseID}).first;
-                    inheritedAssignment = true;
+
+            if (isCreated) {
+                if (found != m_bases.end() && found->second.expectedNPC != base) {
+                    if (m_activeBaseID != baseID) {
+                        m_bases.erase(found);
+                        found = m_bases.end();
+                    } else {
+                        return;
+                    }
+                }
+                if (found == m_bases.end() && configuredBaseID != 0 && configuredBaseID != baseID) {
+                    const auto configured = m_configuredAssignments.find(configuredBaseID);
+                    if (configured != m_configuredAssignments.end() && configured->second) {
+                        found = m_bases.emplace(baseID, BaseState{
+                            .assignment = configured->second,
+                            .configuredBaseID = configuredBaseID,
+                            .expectedNPC = base,
+                            .presetApplied = false,
+                            .status = BaseStatus::kDormant
+                        }).first;
+                        inheritedAssignment = true;
+                    }
                 }
             }
 
-            if (found == m_bases.end() && ownedSource)
-            {
-                KillRuntime("a published render source had no owning base state");
-                return;
-            }
-            if (found == m_bases.end() || found->second.status == BaseStatus::kDisabled)
-            {
+            if (found == m_bases.end() || found->second.status == BaseStatus::kReady || found->second.status == BaseStatus::kDisabled) {
                 return;
             }
 
-            auto &state = found->second;
-            expectedConfiguredBaseID = state.configuredBaseID;
-            if (state.configuredBaseID == 0 || state.configuredBaseID != observedConfiguredBaseID)
-            {
-                if (state.status == BaseStatus::kReady && ownedSource)
-                {
-                    state.status = BaseStatus::kVanillaRefreshPending;
-                    state.waitingRefs.clear();
-                    state.waitingRefs.insert(refID);
-                    state.assignment.reset();
-                    m_hasDispatchableBases.store(true, std::memory_order_release);
-                    readyIdentityMismatch = true;
-                }
-                else if (state.status == BaseStatus::kVanillaRefreshPending || state.status == BaseStatus::kVanillaRefreshQueued)
-                {
-                    state.waitingRefs.insert(refID);
-                    identityFallbackAlreadyPending = true;
-                }
-                else
-                {
-                    inFlightIdentityMismatch = true;
-                }
+            auto& state = found->second;
+            state.waitingRefs.insert(refID);
+            if (state.status == BaseStatus::kDormant) {
+                state.status = BaseStatus::kPending;
+                m_hasPendingWork.store(true, std::memory_order_release);
             }
-            else if (state.status == BaseStatus::kReady)
-            {
-                invalidReadyState = !ownedSource;
-            }
-            else
-            {
-                state.waitingRefs.insert(refID);
-                if (state.status == BaseStatus::kDormant)
-                {
-                    state.status = BaseStatus::kPending;
-                    m_hasDispatchableBases.store(true, std::memory_order_release);
-                    dispatch = true;
-                }
-            }
+            shouldDispatch = !m_taskInFlight && (m_activeBaseID == 0 || m_activeBaseID == baseID);
         }
 
-        if (inheritedAssignment)
-        {
-            REX::DEBUG("[OverlayRuntime] configured leveled actor mapped: ref=0x{:08X} configuredBase=0x{:08X} runtimeBase=0x{:08X}",
-                       refID, configuredBaseID, baseID);
+        if (inheritedAssignment) {
+            REX::DEBUG("[OverlayRuntime] leveled actor inherited preset: ref=0x{:08X} configuredBase=0x{:08X} runtimeBase=0x{:08X}",
+                refID, configuredBaseID, baseID);
         }
-        if (identityFallbackAlreadyPending)
-        {
-            return;
-        }
-        if (inFlightIdentityMismatch)
-        {
-            REX::CRITICAL("[OverlayRuntime] runtime FormID identity changed before publication: runtimeBase=0x{:08X} expectedConfiguredBase=0x{:08X} observedConfiguredBase=0x{:08X} ref=0x{:08X}; disabling appearance injection",
-                          baseID, expectedConfiguredBaseID, observedConfiguredBaseID, refID);
-            KillRuntime("a runtime FormID changed configured-base identity during render-source preparation");
-        }
-        else if (readyIdentityMismatch)
-        {
-            if (!DeactivateRenderSource(base, ownedSource))
-            {
-                KillRuntime("a reused runtime FormID could not deactivate its stale render-source binding");
-                return;
-            }
-            REX::WARN("[OverlayRuntime] runtime FormID reuse detected: runtimeBase=0x{:08X} expectedConfiguredBase=0x{:08X} observedConfiguredBase=0x{:08X} ref=0x{:08X}; stale render-source binding disabled and vanilla refresh queued",
-                      baseID, expectedConfiguredBaseID, observedConfiguredBaseID, refID);
-            TryDispatchVanillaRefresh(baseID);
-        }
-        else if (invalidReadyState)
-        {
-            KillRuntime("a base marked ready had no active FormID render-source binding");
-        }
-        else if (dispatch)
-        {
-            TryDispatchPendingBase(baseID);
+        if (shouldDispatch) {
+            TryDispatchNext();
         }
     }
 
-    bool OverlayRuntime::StartPreparationPump()
+    bool OverlayRuntime::StartPump()
     {
         bool expected = false;
-        if (!m_preparationPumpRegistered.compare_exchange_strong(expected, true))
-        {
+        if (!m_pumpRegistered.compare_exchange_strong(expected, true)) {
             return true;
         }
 
-        auto *taskInterface = SFSE::GetTaskInterface();
-        if (!taskInterface)
-        {
-            m_preparationPumpRegistered.store(false);
+        auto* taskInterface = SFSE::GetTaskInterface();
+        if (!taskInterface) {
+            m_pumpRegistered.store(false);
             REX::ERROR("[OverlayRuntime] SFSE task interface unavailable");
             return false;
         }
 
-        taskInterface->AddPermanentTask([this]
-                                        { PumpPendingBases(); });
-
-        REX::DEBUG("[OverlayRuntime] pending-base preparation pump registered");
+        taskInterface->AddPermanentTask([this] {
+            PumpPendingBases();
+        });
         return true;
     }
 
     void OverlayRuntime::PumpPendingBases()
     {
-        ReportRenderSourceHookTelemetry();
-
-        if (!m_hasDispatchableBases.load(std::memory_order_acquire) || !IsArmed() || !Util::NativeMainThreadQueue::IsAvailable())
-        {
+        if (!m_hasPendingWork.load(std::memory_order_acquire) || !IsArmed() || !Util::NativeMainThreadQueue::IsAvailable()) {
             return;
         }
+        TryDispatchNext();
+    }
 
+    void OverlayRuntime::TryDispatchNext()
+    {
         RE::TESFormID baseID = 0;
-        bool pollComposite = false;
-        bool pollActivation = false;
-        bool refreshVanilla = false;
-        bool invalidOwner = false;
+        RE::TESNPC* expectedNPC = nullptr;
+        std::shared_ptr<const Config::PreparedAssignment> assignment;
+        FaceTextureComposite* composite = nullptr;
+        BaseStatus status = BaseStatus::kDormant;
+
         {
-            const std::scoped_lock lock{m_stateMutex};
-            if (m_preparationOwnerBaseID != 0)
-            {
-                const auto found = m_bases.find(m_preparationOwnerBaseID);
-                if (found == m_bases.end())
-                {
-                    invalidOwner = true;
+            const std::scoped_lock lock{ m_stateMutex };
+            if (m_taskInFlight || !IsArmed()) {
+                return;
+            }
+
+            if (m_activeBaseID == 0) {
+                for (const auto& [candidateID, candidate] : m_bases) {
+                    if (candidate.status == BaseStatus::kPending) {
+                        m_activeBaseID = candidateID;
+                        break;
+                    }
                 }
-                else
-                {
-                    const auto &state = found->second;
-                    switch (state.status)
-                    {
+            }
+
+            if (m_activeBaseID == 0) {
+                UpdatePendingFlagLocked();
+                return;
+            }
+
+            const auto found = m_bases.find(m_activeBaseID);
+            if (found == m_bases.end()) {
+                m_activeBaseID = 0;
+                UpdatePendingFlagLocked();
+                return;
+            }
+
+            auto& state = found->second;
+            if (state.status != BaseStatus::kPending &&
+                state.status != BaseStatus::kCompositePending &&
+                state.status != BaseStatus::kCompositeFinalized) {
+                m_activeBaseID = 0;
+                UpdatePendingFlagLocked();
+                return;
+            }
+
+            m_taskInFlight = true;
+            baseID = m_activeBaseID;
+            expectedNPC = state.expectedNPC;
+            assignment = state.assignment;
+            composite = state.composite;
+            status = state.status;
+        }
+
+        const auto onDrop = [this, baseID] {
+            const std::scoped_lock lock{ m_stateMutex };
+            m_taskInFlight = false;
+            UpdatePendingFlagLocked();
+            REX::WARN("[OverlayRuntime] native queue dropped task for base=0x{:08X}; retained for retry", baseID);
+        };
+
+        const auto result = Util::NativeMainThreadQueue::Post(
+            [this, baseID, expectedNPC, assignment = std::move(assignment), composite, status]() mutable {
+                try {
+                    switch (status) {
                     case BaseStatus::kPending:
-                        baseID = m_preparationOwnerBaseID;
+                        RunPrepareOrSubmit(baseID, expectedNPC, std::move(assignment));
                         break;
                     case BaseStatus::kCompositePending:
-                        baseID = m_preparationOwnerBaseID;
-                        pollComposite = true;
+                        RunPollComposite(baseID, expectedNPC, std::move(assignment), composite);
                         break;
                     case BaseStatus::kCompositeFinalized:
-                        baseID = m_preparationOwnerBaseID;
-                        pollActivation = true;
-                        break;
-                    case BaseStatus::kQueued:
-                    case BaseStatus::kCompositeQueued:
-                    case BaseStatus::kCompositeActivationQueued:
+                        RunPollPublicationBarrier(baseID, expectedNPC, std::move(assignment), composite);
                         break;
                     default:
-                        invalidOwner = true;
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                for (const auto &[candidateID, state] : m_bases)
-                {
-                    if (state.status == BaseStatus::kVanillaRefreshPending)
-                    {
-                        baseID = candidateID;
-                        refreshVanilla = true;
-                        break;
-                    }
-                }
-                if (baseID == 0)
-                {
-                    for (const auto &[candidateID, state] : m_bases)
-                    {
-                        if (state.status == BaseStatus::kPending)
                         {
-                            baseID = candidateID;
-                            break;
+                            const std::scoped_lock lock{ m_stateMutex };
+                            m_taskInFlight = false;
+                            UpdatePendingFlagLocked();
                         }
+                        break;
                     }
+                } catch (const std::exception& error) {
+                    REX::ERROR("[OverlayRuntime] task for base=0x{:08X} threw: {}", baseID, error.what());
+                    DisableAndRelease(baseID, false);
+                } catch (...) {
+                    REX::ERROR("[OverlayRuntime] task for base=0x{:08X} threw an unknown exception", baseID);
+                    DisableAndRelease(baseID, false);
                 }
-            }
-            if (baseID == 0)
-            {
-                UpdatePendingWorkFlagLocked();
-            }
-        }
+            },
+            "OverlayRuntime.Step",
+            onDrop);
 
-        if (invalidOwner)
-        {
-            KillRuntime("the single-flight preparation owner crossed an invalid base-state transition");
-            return;
-        }
-
-        if (baseID != 0)
-        {
-            if (refreshVanilla)
-            {
-                TryDispatchVanillaRefresh(baseID);
-            }
-            else if (pollActivation)
-            {
-                TryDispatchCompositeActivation(baseID);
-            }
-            else if (pollComposite)
-            {
-                TryDispatchCompositePoll(baseID);
-            }
-            else
-            {
-                TryDispatchPendingBase(baseID);
-            }
+        if (result == Util::NativeMainThreadQueue::PostResult::kUnavailable) {
+            const std::scoped_lock lock{ m_stateMutex };
+            m_taskInFlight = false;
+            UpdatePendingFlagLocked();
         }
     }
 
-    void OverlayRuntime::TryDispatchPendingBase(const RE::TESFormID baseID)
+    void OverlayRuntime::RunPrepareOrSubmit(
+        const RE::TESFormID a_baseID,
+        RE::TESNPC* a_expectedNPC,
+        std::shared_ptr<const Config::PreparedAssignment> a_assignment)
     {
-        std::shared_ptr<const Config::PreparedAssignment> assignment;
-        bool acquiredOwner = false;
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (found == m_bases.end() || found->second.status != BaseStatus::kPending || !found->second.assignment)
-            {
-                return;
-            }
-            if (m_preparationOwnerBaseID != 0 && m_preparationOwnerBaseID != baseID)
-            {
-                UpdatePendingWorkFlagLocked();
-                return;
-            }
-            if (m_preparationOwnerBaseID == 0)
-            {
-                m_preparationOwnerBaseID = baseID;
-                acquiredOwner = true;
-            }
-            found->second.status = BaseStatus::kQueued;
-            assignment = found->second.assignment;
-            UpdatePendingWorkFlagLocked();
-        }
-
-        if (acquiredOwner)
-        {
-            REX::DEBUG("[OverlayRuntime] single-flight preparation ownership acquired for base=0x{:08X}", baseID);
-        }
-
-        const auto result = Util::NativeMainThreadQueue::Post([this, baseID, assignment = std::move(assignment)]
-                                                              {
-            try {
-                PreparePendingBase(baseID, assignment);
-            } catch (const std::exception& error) {
-                auto* target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
-                if (target && FindOwnedRenderSource(target)) {
-                    KillRuntime("render-source preparation threw after immutable publication");
-                } else {
-                    DisableBaseBeforePublication(baseID);
-                }
-                REX::CRITICAL("[OverlayRuntime] render-source preparation for base=0x{:08X} threw: {}", baseID, error.what());
-            } catch (...) {
-                auto* target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
-                if (target && FindOwnedRenderSource(target)) {
-                    KillRuntime("render-source preparation threw after immutable publication");
-                } else {
-                    DisableBaseBeforePublication(baseID);
-                }
-                REX::CRITICAL("[OverlayRuntime] render-source preparation for base=0x{:08X} threw an unknown exception", baseID);
-            } },
-                                                              "OverlayRuntime.PrepareRenderSource",
-                                                              [this, baseID]
-                                                              {
-                                                                  RequeueBase(baseID);
-                                                                  REX::WARN("[OverlayRuntime] render-source preparation for base=0x{:08X} was dropped by the native queue; retained for retry", baseID);
-                                                              });
-
-        if (result == Util::NativeMainThreadQueue::PostResult::kUnavailable)
-        {
-            RequeueBase(baseID);
-            REX::DEBUG("[OverlayRuntime] native queue became unavailable for base=0x{:08X}; preparation remains pending", baseID);
-        }
-        else
-        {
-            REX::DEBUG("[OverlayRuntime] render-source preparation dispatch for base=0x{:08X}: {}", baseID, Util::NativeMainThreadQueue::ToString(result));
-        }
-    }
-
-    void OverlayRuntime::PreparePendingBase(const RE::TESFormID baseID, const std::shared_ptr<const Config::PreparedAssignment> assignment)
-    {
-        if (!IsRuntimeOperational() || !assignment)
-        {
-            DisableBaseBeforePublication(baseID);
+        if (!IsRuntimeOperational() || !a_assignment) {
+            DisableAndRelease(a_baseID, false);
             return;
         }
 
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (m_preparationOwnerBaseID != baseID || found == m_bases.end() || found->second.status != BaseStatus::kQueued || found->second.assignment != assignment)
-            {
-                KillRuntime("render-source preparation started without single-flight ownership");
-                return;
-            }
-        }
-
-        auto *target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
-        if (!target)
-        {
-            DisableBaseBeforePublication(baseID);
-            REX::WARN("[OverlayRuntime] runtime base=0x{:08X} for configured base=0x{:08X} no longer resolves; rendering vanilla and disabling that runtime base", baseID, assignment->baseFormID);
-            return;
-        }
-        const auto started = std::chrono::steady_clock::now();
-        auto *source = FindOwnedRenderSource(target);
-        FaceTextureComposite *composite = nullptr;
-        if (!source)
-        {
-            source = PrepareRenderSource(target, assignment->preset, assignment->dependencies, baseID != assignment->baseFormID);
-            if (!source)
-            {
-                DisableBaseBeforePublication(baseID);
-                if (IsRuntimeOperational())
-                {
-                    REX::WARN("[OverlayRuntime] detached render source could not be prepared for base=0x{:08X}; rendering vanilla and disabling that base", baseID);
-                }
-                return;
-            }
-
-            const auto capturedStructure = CaptureRenderSourceStructure(source);
-            if (!capturedStructure)
-            {
-                DestroyUnpublishedRenderSource(source);
-                DisableBaseBeforePublication(baseID);
-                REX::WARN("[OverlayRuntime] detached render source failed structural validation for base=0x{:08X}; rendering vanilla and disabling that base", baseID);
-                return;
-            }
-            const auto preparedStructure = std::make_shared<const RenderSourceStructureState>(std::move(*capturedStructure));
-
-            if (NeedsFaceTextureComposite(source))
-            {
-                composite = CreateFaceTextureComposite();
-                if (!composite)
-                {
-                    DestroyUnpublishedRenderSource(source);
-                    DisableBaseBeforePublication(baseID);
-                    return;
-                }
-            }
-
-            auto *faceTextureIdentity = RE::TESForm::LookupByID<RE::TESNPC>(assignment->baseFormID);
-            if (!faceTextureIdentity)
-            {
-                DestroyUnstartedFaceTextureComposite(composite);
-                DestroyUnpublishedRenderSource(source);
-                DisableBaseBeforePublication(baseID);
-                KillRuntime("the configured NPC could not provide a stable face-texture identity");
-                return;
-            }
-
-            const auto published = PublishRenderSource(target, source, faceTextureIdentity);
-            if (!published.source)
-            {
-                DestroyUnstartedFaceTextureComposite(composite);
-                DestroyUnpublishedRenderSource(source);
-                DisableBaseBeforePublication(baseID);
-                KillRuntime("the immutable render-source registry could not publish a prepared carrier");
-                return;
-            }
-            if (!published.adopted)
-            {
-                DestroyUnpublishedRenderSource(source);
-                KillRuntime("single-flight publication unexpectedly found an existing render source");
-                return;
-            }
-            source = published.source;
-
-            bool invalidStructurePublication = false;
-            {
-                const std::scoped_lock lock{m_stateMutex};
-                const auto found = m_bases.find(baseID);
-                if (m_preparationOwnerBaseID != baseID || found == m_bases.end() || found->second.status != BaseStatus::kQueued ||
-                    found->second.assignment != assignment || found->second.renderSourceStructure)
-                {
-                    invalidStructurePublication = true;
-                }
-                else
-                {
-                    found->second.renderSourceStructure = preparedStructure;
-                }
-            }
-            if (invalidStructurePublication)
-            {
-                KillRuntime("render-source structure publication crossed an invalid base-state transition");
-                return;
-            }
-        }
-        else if (!ValidateRenderSourceForActivation(baseID, source))
-        {
-            KillRuntime("staged render-source structure was invalid before preparation resumed");
+        auto* target = RE::TESForm::LookupByID<RE::TESNPC>(a_baseID);
+        if (!target || target != a_expectedNPC) {
+            REX::DEBUG("[OverlayRuntime] base=0x{:08X} no longer matches expected NPC pointer; dropping pending work", a_baseID);
+            DisableAndRelease(a_baseID, true);
             return;
         }
 
-        if (NeedsFaceTextureComposite(source))
+        bool presetApplied = false;
         {
-            if (!composite)
-            {
-                composite = CreateFaceTextureComposite();
-                if (!composite)
-                {
-                    KillRuntime("a face-texture output could not be created after staged publication");
-                    return;
-                }
+            const std::scoped_lock lock{ m_stateMutex };
+            const auto found = m_bases.find(a_baseID);
+            if (found == m_bases.end()) {
+                m_activeBaseID = 0;
+                m_taskInFlight = false;
+                UpdatePendingFlagLocked();
+                return;
             }
+            presetApplied = found->second.presetApplied;
+        }
 
-            if (!StartFaceTextureComposite(composite, target, source))
-            {
+        const bool needsComposite = !a_assignment->dependencies.avmLayers.empty();
+        if (!presetApplied) {
+            if (!ApplyPresetToNPC(target, a_assignment->preset, a_assignment->dependencies, a_baseID != a_assignment->baseFormID, !needsComposite)) {
+                REX::WARN("[OverlayRuntime] failed to apply preset for runtime base=0x{:08X}; disabling base", a_baseID);
+                DisableAndRelease(a_baseID, false);
+                return;
+            }
+            const std::scoped_lock lock{ m_stateMutex };
+            if (const auto found = m_bases.find(a_baseID); found != m_bases.end()) {
+                found->second.presetApplied = true;
+            }
+        }
+
+        if (NeedsFaceTextureComposite(target)) {
+            auto* composite = CreateFaceTextureComposite();
+            if (!composite) {
+                DisableAndRelease(a_baseID, false);
+                return;
+            }
+            if (!StartFaceTextureComposite(composite, target)) {
                 DestroyUnstartedFaceTextureComposite(composite);
-                KillRuntime("the engine rejected face-texture composite submission after staged publication");
+                REX::WARN("[OverlayRuntime] face-texture composite submission failed for base=0x{:08X}; disabling base", a_baseID);
+                DisableAndRelease(a_baseID, false);
                 return;
             }
 
-            bool invalidTransition = false;
             {
-                const std::scoped_lock lock{m_stateMutex};
-                const auto found = m_bases.find(baseID);
-                if (m_preparationOwnerBaseID != baseID || found == m_bases.end() || found->second.status != BaseStatus::kQueued || found->second.assignment != assignment || found->second.faceTextureComposite)
-                {
-                    invalidTransition = true;
-                }
-                else
-                {
-                    found->second.faceTextureComposite = composite;
+                const std::scoped_lock lock{ m_stateMutex };
+                if (const auto found = m_bases.find(a_baseID); found != m_bases.end()) {
+                    found->second.composite = composite;
                     found->second.compositionStarted = std::chrono::steady_clock::now();
+                    found->second.publicationBarrierArmed = false;
                     found->second.status = BaseStatus::kCompositePending;
                 }
-                UpdatePendingWorkFlagLocked();
+                m_taskInFlight = false;
+                UpdatePendingFlagLocked();
             }
-            if (invalidTransition)
-            {
-                KillRuntime("face-texture submission crossed an invalid base-state transition");
-                return;
-            }
-
-            REX::DEBUG("[OverlayRuntime] detached render source staged and face-texture composition started for runtimeBase=0x{:08X} configuredBase=0x{:08X} pack='{}' in {} us",
-                       baseID, assignment->baseFormID, assignment->packID, std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count());
+            REX::DEBUG("[OverlayRuntime] face-texture composition started for base=0x{:08X} pack='{}'", a_baseID, a_assignment->packID);
             return;
         }
 
-        if (!ValidateRenderSourceForActivation(baseID, source))
-        {
-            KillRuntime("a textureless render source changed after structural publication");
-            return;
-        }
-        if (!ActivateRenderSource(target, source))
-        {
-            KillRuntime("a textureless render source could not be activated after staged publication");
-            return;
-        }
-        auto waitingRefs = CompletePublication(baseID, assignment, target, source);
-        REX::DEBUG("[OverlayRuntime] detached render source activated without post-blend layers for runtimeBase=0x{:08X} configuredBase=0x{:08X} pack='{}' waitingRefs={} in {} us",
-                   baseID, assignment->baseFormID, assignment->packID, waitingRefs.size(), std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count());
-
-        for (const auto refID : waitingRefs)
-        {
-            if (!IsRuntimeOperational())
-            {
-                break;
-            }
-            RefreshWaitingReference(target, source, refID, *assignment);
-        }
-        if (IsRuntimeOperational())
-        {
-            ReleasePreparationOwner(baseID);
-        }
+        FinishAndRefresh(a_baseID, target, a_assignment);
     }
 
-    void OverlayRuntime::TryDispatchCompositePoll(const RE::TESFormID baseID)
+    void OverlayRuntime::RunPollComposite(
+        const RE::TESFormID a_baseID,
+        RE::TESNPC* a_expectedNPC,
+        std::shared_ptr<const Config::PreparedAssignment> a_assignment,
+        FaceTextureComposite* a_composite)
     {
-        std::shared_ptr<const Config::PreparedAssignment> assignment;
-        FaceTextureComposite *composite = nullptr;
-        bool invalidOwner = false;
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (found == m_bases.end() || found->second.status != BaseStatus::kCompositePending || !found->second.assignment || !found->second.faceTextureComposite)
-            {
-                return;
-            }
-            if (m_preparationOwnerBaseID != baseID)
-            {
-                invalidOwner = true;
-            }
-            else
-            {
-                found->second.status = BaseStatus::kCompositeQueued;
-                assignment = found->second.assignment;
-                composite = found->second.faceTextureComposite;
-            }
-            UpdatePendingWorkFlagLocked();
-        }
-        if (invalidOwner)
-        {
-            KillRuntime("face-texture polling was dispatched without single-flight ownership");
-            return;
-        }
-
-        const auto result = Util::NativeMainThreadQueue::Post([this, baseID, assignment = std::move(assignment), composite]
-                                                              { PollPendingComposite(baseID, assignment, composite); },
-                                                              "OverlayRuntime.PollFaceTextureComposite",
-                                                              [this, baseID]
-                                                              {
-                                                                  RequeueComposite(baseID);
-                                                                  REX::WARN("[OverlayRuntime] face-texture readiness poll for base=0x{:08X} was dropped by the native queue; retained for retry", baseID);
-                                                              });
-
-        if (result == Util::NativeMainThreadQueue::PostResult::kUnavailable)
-        {
-            RequeueComposite(baseID);
-        }
-    }
-
-    void OverlayRuntime::PollPendingComposite(
-        const RE::TESFormID baseID,
-        const std::shared_ptr<const Config::PreparedAssignment> assignment,
-        FaceTextureComposite *composite)
-    {
-        auto *target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
-        auto *source = target ? FindOwnedRenderSource(target) : nullptr;
-        if (!target || !source || !assignment || !composite)
-        {
-            KillRuntime("face-texture readiness polling lost its published source or ownership state");
+        if (!IsRuntimeOperational() || !a_composite) {
+            DisableAndRelease(a_baseID, false);
             return;
         }
 
         std::chrono::steady_clock::time_point started;
         {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (m_preparationOwnerBaseID != baseID || found == m_bases.end() || found->second.status != BaseStatus::kCompositeQueued || found->second.assignment != assignment || found->second.faceTextureComposite != composite)
-            {
-                KillRuntime("face-texture readiness polling crossed an invalid base-state transition");
+            const std::scoped_lock lock{ m_stateMutex };
+            const auto found = m_bases.find(a_baseID);
+            if (found == m_bases.end()) {
+                m_activeBaseID = 0;
+                m_taskInFlight = false;
+                UpdatePendingFlagLocked();
                 return;
             }
             started = found->second.compositionStarted;
         }
 
-        if (std::chrono::steady_clock::now() - started > std::chrono::seconds(30))
-        {
-            REX::CRITICAL("[OverlayRuntime] face-texture composition timed out for base=0x{:08X}; disabling appearance injection", baseID);
+        if (std::chrono::steady_clock::now() - started > kCompositionTimeout) {
+            REX::CRITICAL("[OverlayRuntime] face-texture composition timed out for base=0x{:08X}; disabling runtime", a_baseID);
             KillRuntime("face-texture composition did not complete within 30 seconds");
-            return;
-        }
-        if (!IsFaceTextureCompositeReady(composite))
-        {
-            RequeueComposite(baseID);
-            return;
-        }
-        if (!FinalizeFaceTextureComposite(composite))
-        {
-            KillRuntime("face-texture composite finalization failed after staged publication");
+            DisableAndRelease(a_baseID, false);
             return;
         }
 
-        bool invalidTransition = false;
+        if (!IsFaceTextureCompositeReady(a_composite)) {
+            const std::scoped_lock lock{ m_stateMutex };
+            m_taskInFlight = false;
+            UpdatePendingFlagLocked();
+            return;
+        }
+
+        if (!FinalizeFaceTextureComposite(a_composite)) {
+            REX::CRITICAL("[OverlayRuntime] face-texture finalization failed for base=0x{:08X}; disabling runtime", a_baseID);
+            KillRuntime("face-texture composite finalization failed");
+            DisableAndRelease(a_baseID, false);
+            return;
+        }
+
         {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (m_preparationOwnerBaseID != baseID || found == m_bases.end() || found->second.status != BaseStatus::kCompositeQueued || found->second.assignment != assignment || found->second.faceTextureComposite != composite)
-            {
-                invalidTransition = true;
-            }
-            else
-            {
+            const std::scoped_lock lock{ m_stateMutex };
+            if (const auto found = m_bases.find(a_baseID); found != m_bases.end()) {
                 found->second.status = BaseStatus::kCompositeFinalized;
+                found->second.publicationBarrierArmed = false;
             }
-            UpdatePendingWorkFlagLocked();
+            m_taskInFlight = false;
+            UpdatePendingFlagLocked();
         }
-        if (invalidTransition)
-        {
-            KillRuntime("face-texture finalization crossed an invalid base-state transition");
-            return;
-        }
-
-        REX::DEBUG("[OverlayRuntime] face-texture composition finalized for runtimeBase=0x{:08X} configuredBase=0x{:08X} pack='{}'; waiting for the engine publication barrier",
-                   baseID, assignment->baseFormID, assignment->packID);
+        REX::DEBUG("[OverlayRuntime] face-texture composition finalized for base=0x{:08X} pack='{}'; waiting for publication barrier",
+            a_baseID, a_assignment ? a_assignment->packID : "");
+        static_cast<void>(a_expectedNPC);
     }
 
-    void OverlayRuntime::RequeueBase(const RE::TESFormID baseID)
+    void OverlayRuntime::RunPollPublicationBarrier(
+        const RE::TESFormID a_baseID,
+        RE::TESNPC* a_expectedNPC,
+        std::shared_ptr<const Config::PreparedAssignment> a_assignment,
+        FaceTextureComposite* a_composite)
     {
-        bool invalidOwner = false;
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (found != m_bases.end() && found->second.status == BaseStatus::kQueued)
-            {
-                if (m_preparationOwnerBaseID != baseID)
-                {
-                    invalidOwner = true;
-                }
-                else
-                {
-                    found->second.status = BaseStatus::kPending;
-                }
-            }
-            UpdatePendingWorkFlagLocked();
-        }
-        if (invalidOwner)
-        {
-            KillRuntime("render-source preparation was requeued without single-flight ownership");
-        }
-    }
-
-    void OverlayRuntime::RequeueComposite(const RE::TESFormID baseID)
-    {
-        bool invalidOwner = false;
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (found != m_bases.end() && found->second.status == BaseStatus::kCompositeQueued)
-            {
-                if (m_preparationOwnerBaseID != baseID)
-                {
-                    invalidOwner = true;
-                }
-                else
-                {
-                    found->second.status = BaseStatus::kCompositePending;
-                }
-            }
-            UpdatePendingWorkFlagLocked();
-        }
-        if (invalidOwner)
-        {
-            KillRuntime("face-texture polling was requeued without single-flight ownership");
-        }
-    }
-
-    void OverlayRuntime::TryDispatchCompositeActivation(const RE::TESFormID baseID)
-    {
-        std::shared_ptr<const Config::PreparedAssignment> assignment;
-        FaceTextureComposite *composite = nullptr;
-        bool invalidOwner = false;
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (found == m_bases.end() || found->second.status != BaseStatus::kCompositeFinalized || !found->second.assignment || !found->second.faceTextureComposite)
-            {
-                return;
-            }
-            if (m_preparationOwnerBaseID != baseID)
-            {
-                invalidOwner = true;
-            }
-            else
-            {
-                found->second.status = BaseStatus::kCompositeActivationQueued;
-                assignment = found->second.assignment;
-                composite = found->second.faceTextureComposite;
-            }
-            UpdatePendingWorkFlagLocked();
-        }
-        if (invalidOwner)
-        {
-            KillRuntime("face-texture activation was dispatched without single-flight ownership");
-            return;
-        }
-
-        const auto result = Util::NativeMainThreadQueue::Post([this, baseID, assignment = std::move(assignment), composite]
-                                                              { PollCompositeActivation(baseID, assignment, composite); },
-                                                              "OverlayRuntime.PollFaceTexturePublication",
-                                                              [this, baseID]
-                                                              {
-                                                                  RequeueCompositeActivation(baseID);
-                                                                  REX::WARN("[OverlayRuntime] face-texture publication poll for base=0x{:08X} was dropped by the native queue; retained for retry", baseID);
-                                                              });
-
-        if (result == Util::NativeMainThreadQueue::PostResult::kUnavailable)
-        {
-            RequeueCompositeActivation(baseID);
-        }
-    }
-
-    void OverlayRuntime::PollCompositeActivation(
-        const RE::TESFormID baseID,
-        const std::shared_ptr<const Config::PreparedAssignment> assignment,
-        FaceTextureComposite *composite)
-    {
-        auto *target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
-        auto *source = target ? FindOwnedRenderSource(target) : nullptr;
-        if (!target || !source || !assignment || !composite)
-        {
-            KillRuntime("face-texture publication polling lost its staged source or ownership state");
+        if (!IsRuntimeOperational() || !a_composite) {
+            DisableAndRelease(a_baseID, false);
             return;
         }
 
         bool armBarrier = false;
         std::chrono::steady_clock::time_point started;
         {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (m_preparationOwnerBaseID != baseID || found == m_bases.end() || found->second.status != BaseStatus::kCompositeActivationQueued || found->second.assignment != assignment || found->second.faceTextureComposite != composite)
-            {
-                KillRuntime("face-texture publication polling crossed an invalid base-state transition");
+            const std::scoped_lock lock{ m_stateMutex };
+            const auto found = m_bases.find(a_baseID);
+            if (found == m_bases.end()) {
+                m_activeBaseID = 0;
+                m_taskInFlight = false;
+                UpdatePendingFlagLocked();
                 return;
             }
             started = found->second.compositionStarted;
-            if (!found->second.publicationBarrierArmed)
-            {
+            if (std::chrono::steady_clock::now() - started <= kCompositionTimeout && !found->second.publicationBarrierArmed) {
                 found->second.publicationBarrierArmed = true;
-                found->second.status = BaseStatus::kCompositeFinalized;
                 armBarrier = true;
+                m_taskInFlight = false;
+                UpdatePendingFlagLocked();
             }
-            UpdatePendingWorkFlagLocked();
         }
 
-        if (std::chrono::steady_clock::now() - started > std::chrono::seconds(30))
-        {
-            REX::CRITICAL("[OverlayRuntime] face-texture publication timed out for base=0x{:08X}; disabling appearance injection", baseID);
+        if (armBarrier) {
+            return;
+        }
+
+        if (std::chrono::steady_clock::now() - started > kCompositionTimeout) {
+            REX::CRITICAL("[OverlayRuntime] face-texture publication barrier timed out for base=0x{:08X}; disabling runtime", a_baseID);
             KillRuntime("face-texture publication barrier did not clear within 30 seconds");
-            return;
-        }
-        if (armBarrier)
-        {
-            REX::DEBUG("[OverlayRuntime] face-texture publication barrier armed for base=0x{:08X}; deferring activation to the next native queue drain", baseID);
-            return;
-        }
-        if (!IsFaceTexturePublicationIdle())
-        {
-            RequeueCompositeActivation(baseID);
-            return;
-        }
-        if (!ValidateRenderSourceForActivation(baseID, source))
-        {
-            KillRuntime("a render source changed during face-texture composition");
-            return;
-        }
-        if (!ActivateRenderSource(target, source))
-        {
-            KillRuntime("a render source could not be activated after the face-texture publication barrier");
+            DisableAndRelease(a_baseID, false);
             return;
         }
 
-        auto waitingRefs = CompletePublication(baseID, assignment, target, source);
-        REX::DEBUG("[OverlayRuntime] face-texture publication barrier cleared and render source activated for runtimeBase=0x{:08X} configuredBase=0x{:08X} pack='{}' waitingRefs={} in {} ms",
-                   baseID, assignment->baseFormID, assignment->packID, waitingRefs.size(), std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count());
+        if (!IsFaceTexturePublicationIdle()) {
+            const std::scoped_lock lock{ m_stateMutex };
+            m_taskInFlight = false;
+            UpdatePendingFlagLocked();
+            return;
+        }
 
-        for (const auto refID : waitingRefs)
-        {
-            if (!IsRuntimeOperational())
-            {
-                break;
-            }
-            RefreshWaitingReference(target, source, refID, *assignment);
+        auto* target = RE::TESForm::LookupByID<RE::TESNPC>(a_baseID);
+        const bool staleDynamicNPC = !target || target != a_expectedNPC;
+        if (staleDynamicNPC) {
+            REX::DEBUG("[OverlayRuntime] publication barrier cleared after base=0x{:08X} changed; skipping refresh", a_baseID);
+            DisableAndRelease(a_baseID, true);
+            return;
         }
-        if (IsRuntimeOperational())
-        {
-            ReleasePreparationOwner(baseID);
-        }
+
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+        REX::DEBUG("[OverlayRuntime] face-texture publication barrier cleared for base=0x{:08X} pack='{}' in {} ms",
+            a_baseID, a_assignment ? a_assignment->packID : "", elapsedMs);
+        FinishAndRefresh(a_baseID, target, a_assignment);
     }
 
-    void OverlayRuntime::RequeueCompositeActivation(const RE::TESFormID baseID)
+    void OverlayRuntime::FinishAndRefresh(
+        const RE::TESFormID a_baseID,
+        RE::TESNPC* a_target,
+        const std::shared_ptr<const Config::PreparedAssignment>& a_assignment)
     {
-        bool invalidOwner = false;
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (found != m_bases.end() && found->second.status == BaseStatus::kCompositeActivationQueued)
-            {
-                if (m_preparationOwnerBaseID != baseID)
-                {
-                    invalidOwner = true;
-                }
-                else
-                {
-                    found->second.status = BaseStatus::kCompositeFinalized;
-                }
-            }
-            UpdatePendingWorkFlagLocked();
-        }
-        if (invalidOwner)
-        {
-            KillRuntime("face-texture activation was requeued without single-flight ownership");
-        }
-    }
-
-    void OverlayRuntime::TryDispatchVanillaRefresh(const RE::TESFormID baseID)
-    {
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (found == m_bases.end() || found->second.status != BaseStatus::kVanillaRefreshPending)
-            {
-                return;
-            }
-            if (m_preparationOwnerBaseID != 0)
-            {
-                UpdatePendingWorkFlagLocked();
-                return;
-            }
-            found->second.status = BaseStatus::kVanillaRefreshQueued;
-            UpdatePendingWorkFlagLocked();
+        if (a_target) {
+            EnableRuntimeGeneratedFace(a_target);
         }
 
-        const auto result = Util::NativeMainThreadQueue::Post([this, baseID]
-                                                              { RefreshVanillaAfterIdentityMismatch(baseID); },
-                                                              "OverlayRuntime.RefreshVanillaAfterIdentityMismatch",
-                                                              [this, baseID]
-                                                              {
-                                                                  RequeueVanillaRefresh(baseID);
-                                                                  REX::WARN("[OverlayRuntime] vanilla refresh for reused runtime base=0x{:08X} was dropped by the native queue; retained for retry", baseID);
-                                                              });
-
-        if (result == Util::NativeMainThreadQueue::PostResult::kUnavailable)
-        {
-            RequeueVanillaRefresh(baseID);
-            REX::DEBUG("[OverlayRuntime] native queue unavailable for reused runtime base=0x{:08X}; vanilla refresh remains pending", baseID);
-        }
-    }
-
-    void OverlayRuntime::RefreshVanillaAfterIdentityMismatch(const RE::TESFormID baseID)
-    {
         std::vector<RE::TESFormID> waitingRefs;
         {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (found == m_bases.end() || found->second.status != BaseStatus::kVanillaRefreshQueued)
-            {
-                KillRuntime("a vanilla fallback refresh crossed an invalid base-state transition");
-                return;
+            const std::scoped_lock lock{ m_stateMutex };
+            if (const auto found = m_bases.find(a_baseID); found != m_bases.end()) {
+                waitingRefs.assign(found->second.waitingRefs.begin(), found->second.waitingRefs.end());
+                found->second.waitingRefs.clear();
+                found->second.status = BaseStatus::kReady;
             }
-            waitingRefs.assign(found->second.waitingRefs.begin(), found->second.waitingRefs.end());
-            found->second.waitingRefs.clear();
-            found->second.status = BaseStatus::kDisabled;
-            UpdatePendingWorkFlagLocked();
+            m_activeBaseID = 0;
+            m_taskInFlight = false;
+            UpdatePendingFlagLocked();
         }
 
-        auto *target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
-        for (const auto refID : waitingRefs)
-        {
-            auto *actor = RE::TESForm::LookupByID<RE::Actor>(refID);
-            if (!target || !actor || actor->GetNPC() != target || !HasLoaded3D(actor))
-            {
-                REX::DEBUG("[OverlayRuntime] vanilla fallback skipped for reused runtime base=0x{:08X} ref=0x{:08X}; reference is no longer loaded or valid", baseID, refID);
+        if (a_target && a_assignment) {
+            RefreshWaitingRefs(a_target, waitingRefs, *a_assignment);
+        }
+    }
+
+    void OverlayRuntime::DisableAndRelease(const RE::TESFormID a_baseID, const bool a_eraseDynamicEntry)
+    {
+        const std::scoped_lock lock{ m_stateMutex };
+        if (const auto found = m_bases.find(a_baseID); found != m_bases.end()) {
+            if (a_eraseDynamicEntry && found->second.configuredBaseID != a_baseID) {
+                m_bases.erase(found);
+            } else {
+                found->second.waitingRefs.clear();
+                found->second.status = BaseStatus::kDisabled;
+            }
+        }
+        if (m_activeBaseID == a_baseID) {
+            m_activeBaseID = 0;
+        }
+        m_taskInFlight = false;
+        UpdatePendingFlagLocked();
+    }
+
+    void OverlayRuntime::UpdatePendingFlagLocked()
+    {
+        bool hasWork = false;
+        if (m_activeBaseID != 0) {
+            const auto found = m_bases.find(m_activeBaseID);
+            if (found != m_bases.end()) {
+                const auto status = found->second.status;
+                hasWork = status == BaseStatus::kPending ||
+                          status == BaseStatus::kCompositePending ||
+                          status == BaseStatus::kCompositeFinalized;
+            }
+        } else {
+            for (const auto& [baseID, state] : m_bases) {
+                static_cast<void>(baseID);
+                if (state.status == BaseStatus::kPending) {
+                    hasWork = true;
+                    break;
+                }
+            }
+        }
+        m_hasPendingWork.store(hasWork, std::memory_order_release);
+    }
+
+    void OverlayRuntime::RefreshWaitingRefs(
+        RE::TESNPC* a_target,
+        const std::vector<RE::TESFormID>& a_waitingRefs,
+        const Config::PreparedAssignment& a_assignment)
+    {
+        for (const auto refID : a_waitingRefs) {
+            if (!IsRuntimeOperational()) {
+                break;
+            }
+            auto* actor = RE::TESForm::LookupByID<RE::Actor>(refID);
+            if (!actor || actor->GetNPC() != a_target || !HasLoaded3D(actor)) {
+                REX::DEBUG("[OverlayRuntime] waiting ref=0x{:08X} for base=0x{:08X} is no longer loaded; refresh skipped",
+                    refID, a_target->GetFormID());
                 continue;
             }
 
-            const auto canonicalState = CaptureOriginalNPCState(target);
-            const auto canonicalStorage = CaptureVisualStorageState(target);
-            try
-            {
+            const auto beforeFormChangeFlags = a_target->formChangeFlags;
+            const auto beforeChangeFlags = a_target->changeFlags;
+            try {
                 actor->RefreshAppearance(false, 0x28, false);
+                REX::DEBUG("[OverlayRuntime] refreshed actor ref=0x{:08X} base=0x{:08X} pack='{}' formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
+                    refID,
+                    a_target->GetFormID(),
+                    a_assignment.packID,
+                    beforeFormChangeFlags,
+                    a_target->formChangeFlags,
+                    static_cast<std::uint32_t>(beforeChangeFlags),
+                    static_cast<std::uint32_t>(a_target->changeFlags));
+            } catch (const std::exception& error) {
+                REX::ERROR("[OverlayRuntime] RefreshAppearance for base=0x{:08X} ref=0x{:08X} threw: {}",
+                    a_target->GetFormID(), refID, error.what());
+            } catch (...) {
+                REX::ERROR("[OverlayRuntime] RefreshAppearance for base=0x{:08X} ref=0x{:08X} threw an unknown exception",
+                    a_target->GetFormID(), refID);
             }
-            catch (const std::exception &error)
-            {
-                REX::ERROR("[OverlayRuntime] vanilla fallback refresh for reused runtime base=0x{:08X} ref=0x{:08X} threw: {}", baseID, refID, error.what());
-            }
-            catch (...)
-            {
-                REX::ERROR("[OverlayRuntime] vanilla fallback refresh for reused runtime base=0x{:08X} ref=0x{:08X} threw an unknown exception", baseID, refID);
-            }
-
-            if (CaptureOriginalNPCState(target) != canonicalState || CaptureVisualStorageState(target) != canonicalStorage)
-            {
-                KillRuntime("the canonical TESNPC changed during a vanilla fallback refresh");
-                return;
-            }
-            REX::DEBUG("[OverlayRuntime] vanilla fallback refresh completed for reused runtime base=0x{:08X} ref=0x{:08X}", baseID, refID);
         }
     }
 
-    void OverlayRuntime::RequeueVanillaRefresh(const RE::TESFormID baseID)
+    bool OverlayRuntime::HasLoaded3D(RE::Actor* a_actor)
     {
-        const std::scoped_lock lock{m_stateMutex};
-        const auto found = m_bases.find(baseID);
-        if (found != m_bases.end() && found->second.status == BaseStatus::kVanillaRefreshQueued)
-        {
-            found->second.status = BaseStatus::kVanillaRefreshPending;
-        }
-        UpdatePendingWorkFlagLocked();
-    }
-
-    void OverlayRuntime::DisableBaseBeforePublication(const RE::TESFormID baseID)
-    {
-        bool invalidTransition = false;
-        bool releasedOwner = false;
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (m_preparationOwnerBaseID != baseID || found == m_bases.end() || found->second.status == BaseStatus::kReady)
-            {
-                invalidTransition = true;
-            }
-            else
-            {
-                found->second.status = BaseStatus::kDisabled;
-                found->second.waitingRefs.clear();
-                found->second.assignment.reset();
-                m_preparationOwnerBaseID = 0;
-                releasedOwner = true;
-            }
-            UpdatePendingWorkFlagLocked();
-        }
-        if (invalidTransition)
-        {
-            KillRuntime("pre-publication disablement crossed an invalid base-state transition");
-        }
-        else if (releasedOwner)
-        {
-            REX::DEBUG("[OverlayRuntime] single-flight preparation ownership released after disabling base=0x{:08X}", baseID);
-        }
-    }
-
-    bool OverlayRuntime::ValidateRenderSourceForActivation(const RE::TESFormID baseID, RE::TESNPC *source)
-    {
-        std::shared_ptr<const RenderSourceStructureState> expected;
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (found != m_bases.end())
-            {
-                expected = found->second.renderSourceStructure;
-            }
-        }
-
-        if (!source || !expected || expected->source != source || source->GetFormID() != 0 || source->QRefCount() == 0)
-        {
-            REX::CRITICAL("[OverlayRuntime] detached render-source activation invariant failed: base=0x{:08X} source={} snapshot={} formID=0x{:08X} references={}",
-                          baseID,
-                          static_cast<const void*>(source),
-                          static_cast<bool>(expected),
-                          source ? source->GetFormID() : 0,
-                          source ? source->QRefCount() : 0);
+        if (!a_actor) {
             return false;
         }
-        if (!MatchesRenderSourceStructure(source, *expected))
-        {
-            REX::CRITICAL("[OverlayRuntime] detached render-source structure changed before activation: base=0x{:08X} source={}",
-                          baseID, static_cast<const void*>(source));
-            return false;
-        }
-        return true;
-    }
-
-    std::vector<RE::TESFormID> OverlayRuntime::CompletePublication(
-        const RE::TESFormID baseID,
-        const std::shared_ptr<const Config::PreparedAssignment> &assignment,
-        RE::TESNPC *canonical,
-        RE::TESNPC *source)
-    {
-        std::vector<RE::TESFormID> waitingRefs;
-        bool invalidTransition = false;
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            const auto expectedStatus = found != m_bases.end() && found->second.faceTextureComposite ? BaseStatus::kCompositeActivationQueued : BaseStatus::kQueued;
-            if (m_preparationOwnerBaseID != baseID || found == m_bases.end() || found->second.status != expectedStatus || found->second.assignment != assignment ||
-                found->second.configuredBaseID != assignment->baseFormID ||
-                !canonical || !source || FindOwnedRenderSource(canonical) != source)
-            {
-                invalidTransition = true;
-            }
-            else
-            {
-                auto &state = found->second;
-                waitingRefs.assign(state.waitingRefs.begin(), state.waitingRefs.end());
-                state.waitingRefs.clear();
-                state.assignment.reset();
-                state.status = BaseStatus::kReady;
-            }
-            UpdatePendingWorkFlagLocked();
-        }
-        if (invalidTransition)
-        {
-            KillRuntime("immutable publication crossed an invalid base-state transition");
-        }
-        return waitingRefs;
-    }
-
-    void OverlayRuntime::ReleasePreparationOwner(const RE::TESFormID baseID)
-    {
-        bool invalidTransition = false;
-        {
-            const std::scoped_lock lock{m_stateMutex};
-            const auto found = m_bases.find(baseID);
-            if (m_preparationOwnerBaseID != baseID || found == m_bases.end() || found->second.status != BaseStatus::kReady)
-            {
-                invalidTransition = true;
-            }
-            else
-            {
-                m_preparationOwnerBaseID = 0;
-            }
-            UpdatePendingWorkFlagLocked();
-        }
-        if (invalidTransition)
-        {
-            KillRuntime("single-flight preparation ownership was released from an invalid base state");
-            return;
-        }
-
-        REX::DEBUG("[OverlayRuntime] single-flight preparation ownership released after activating base=0x{:08X}", baseID);
-    }
-
-    void OverlayRuntime::UpdatePendingWorkFlagLocked()
-    {
-        bool hasPending = false;
-        if (m_preparationOwnerBaseID != 0)
-        {
-            const auto found = m_bases.find(m_preparationOwnerBaseID);
-            if (found != m_bases.end())
-            {
-                hasPending = found->second.status == BaseStatus::kPending || found->second.status == BaseStatus::kCompositePending ||
-                             found->second.status == BaseStatus::kCompositeFinalized;
-            }
-        }
-        else
-        {
-            hasPending = std::ranges::any_of(m_bases, [](const auto &entry)
-                                             { return entry.second.status == BaseStatus::kPending || entry.second.status == BaseStatus::kVanillaRefreshPending; });
-        }
-        m_hasDispatchableBases.store(hasPending, std::memory_order_release);
-    }
-
-    bool OverlayRuntime::RefreshWaitingReference(RE::TESNPC *target, RE::TESNPC *source, const RE::TESFormID actorRefID, const Config::PreparedAssignment &assignment)
-    {
-        auto *actor = RE::TESForm::LookupByID<RE::Actor>(actorRefID);
-        if (!actor || actor->GetNPC() != target || !HasLoaded3D(actor))
-        {
-            REX::DEBUG("[OverlayRuntime] waiting ref=0x{:08X} for base=0x{:08X} is no longer loaded or valid; catch-up refresh skipped", actorRefID, target->GetFormID());
-            return false;
-        }
-
-        const auto canonicalState = CaptureOriginalNPCState(target);
-        const auto canonicalStorage = CaptureVisualStorageState(target);
-        bool refreshed = false;
-        try
-        {
-            refreshed = RefreshAppearanceFromRenderSource(target, source, actor, actorRefID);
-        }
-        catch (const std::exception &error)
-        {
-            REX::ERROR("[OverlayRuntime] detached catch-up refresh for base=0x{:08X} ref=0x{:08X} threw: {}", target->GetFormID(), actorRefID, error.what());
-        }
-        catch (...)
-        {
-            REX::ERROR("[OverlayRuntime] detached catch-up refresh for base=0x{:08X} ref=0x{:08X} threw an unknown exception", target->GetFormID(), actorRefID);
-        }
-
-        const bool canonicalPreserved = CaptureOriginalNPCState(target) == canonicalState && CaptureVisualStorageState(target) == canonicalStorage;
-        if (!canonicalPreserved)
-        {
-            KillRuntime("the canonical TESNPC changed during a detached appearance refresh");
-            return false;
-        }
-        if (!refreshed)
-        {
-            REX::WARN("[OverlayRuntime] catch-up refresh failed for published base=0x{:08X} ref=0x{:08X}; future 3D builds can still use the published source", target->GetFormID(), actorRefID);
-            return false;
-        }
-
-        REX::DEBUG("[OverlayRuntime] detached catch-up refresh completed for base=0x{:08X} ref=0x{:08X} pack='{}'", target->GetFormID(), actorRefID, assignment.packID);
-        return true;
-    }
-
-    bool OverlayRuntime::HasLoaded3D(RE::Actor *actor)
-    {
-        if (!actor)
-        {
-            return false;
-        }
-
-        const auto loaded = actor->loadedData.LockRead();
+        const auto loaded = a_actor->loadedData.LockRead();
         return *loaded && (*loaded)->data3D;
     }
 }

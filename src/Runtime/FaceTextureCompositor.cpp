@@ -1,6 +1,5 @@
 #include "FaceTextureCompositor.h"
 
-#include "RenderSourceRegistry.h"
 #include "RuntimeSafety.h"
 
 #include <Util/NativeMainThreadQueue.h>
@@ -106,9 +105,9 @@ namespace Runtime
         return valid;
     }
 
-    bool NeedsFaceTextureComposite(const RE::TESNPC* a_source) noexcept
+    bool NeedsFaceTextureComposite(const RE::TESNPC* a_npc) noexcept
     {
-        return a_source && !a_source->tintAVMData.empty();
+        return a_npc && !a_npc->tintAVMData.empty();
     }
 
     FaceTextureComposite* CreateFaceTextureComposite() noexcept
@@ -157,29 +156,27 @@ namespace Runtime
         delete a_composite;
     }
 
-    bool StartFaceTextureComposite(FaceTextureComposite* a_composite, RE::TESNPC* a_canonical, RE::TESNPC* a_source) noexcept
+    bool StartFaceTextureComposite(FaceTextureComposite* a_composite, RE::TESNPC* a_npc) noexcept
     {
-        if (!a_composite || a_composite->submitted || a_composite->finalized || !a_canonical || !a_source ||
-            a_source->GetFormID() != 0 || ResolveRuntimeFormIDForRenderSource(a_source) != a_canonical->GetFormID() ||
-            !NeedsFaceTextureComposite(a_source) || !IsRuntimeOperational() || !InsideNativeDrain("submission")) {
+        if (!a_composite || a_composite->submitted || a_composite->finalized || !a_npc ||
+            a_npc->GetFormID() == 0 || !NeedsFaceTextureComposite(a_npc) ||
+            !IsRuntimeOperational() || !InsideNativeDrain("submission")) {
             return false;
         }
 
         static REL::Relocation<SubmitComposite> submit{ REL::ID(69597) };
         static REL::Relocation<std::uintptr_t> faceTextureNames{ REL::ID(910759) };
-        submit(a_source, a_composite->storage.data(), reinterpret_cast<void*>(faceTextureNames.address()), false);
+        submit(a_npc, a_composite->storage.data(), reinterpret_cast<void*>(faceTextureNames.address()), false);
 
         const auto requestCount = RequestCount(a_composite);
         if (requestCount == 0) {
-            REX::ERROR("[FaceTextureCompositor] engine submission produced no face-texture requests for base=0x{:08X}", a_canonical->GetFormID());
+            REX::ERROR("[FaceTextureCompositor] engine submission produced no face-texture requests for base=0x{:08X}", a_npc->GetFormID());
             return false;
         }
 
         a_composite->submitted = true;
-        const auto canonicalOwnerIndex = a_canonical->loadOrderIndex;
-        const auto compositeOwnerIndex = canonicalOwnerIndex == 0xFFFF ? 0 : canonicalOwnerIndex;
-        REX::DEBUG("[FaceTextureCompositor] submitted {} generated face-texture requests for base=0x{:08X} layers={} canonicalOwnerIndex=0x{:04X} compositeOwnerIndex=0x{:04X} ownerReferences={}",
-            requestCount, a_canonical->GetFormID(), a_source->tintAVMData.size(), canonicalOwnerIndex, compositeOwnerIndex, OwnerReferenceCount(a_composite));
+        REX::DEBUG("[FaceTextureCompositor] submitted {} generated face-texture requests for base=0x{:08X} layers={} loadOrderIndex=0x{:04X} ownerReferences={}",
+            requestCount, a_npc->GetFormID(), a_npc->tintAVMData.size(), a_npc->loadOrderIndex, OwnerReferenceCount(a_composite));
         return true;
     }
 
