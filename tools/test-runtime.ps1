@@ -213,6 +213,7 @@ try {
     $script:FixtureRoot = Join-Path $script:Run.path 'fixture'
     Copy-Tree (Join-Path $seedFixture 'saves') (Join-Path $script:FixtureRoot 'saves')
     Copy-Item -LiteralPath (Join-Path $seedFixture 'fixture.json') -Destination $script:FixtureRoot -Force
+    [IO.Directory]::CreateDirectory((Join-Path $script:FixtureRoot 'settings-values')) | Out-Null
 
     # ==================== SESSION 1: PACKS ENABLED ====================
     Write-Host '=== Session 1: Launching Starfield with OSF Identity packs enabled ===' -ForegroundColor Cyan
