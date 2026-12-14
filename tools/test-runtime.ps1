@@ -270,7 +270,7 @@ try {
     $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1'
     $null = Invoke-ConsoleCommand 'player.placeatme 00005638 1'
 
-    $afterSummonLog = Wait-Observed 'AVM compositing and actor refreshes complete for Sarah, Andreja, CharGen JSON (000143A0), and Star Wars 15-AVM NPC (000124AD)' {
+    $afterSummonLog = Wait-Observed 'AVM compositing and actor refreshes complete for Sarah, Andreja, CharGen JSON (000143A0), and leveled Star Wars 15-AVM NPC (000124AD)' {
         Read-SharedText $identityLogPath
     } {
         param($text)
@@ -280,8 +280,13 @@ try {
         $text.Contains('face-texture publication barrier cleared for base=0x000059A7') -and
         $text.Contains('refreshed actor ref=0x000059A9 base=0x000059A7') -and
         $text.Contains('face-texture publication barrier cleared for base=0x000143A0') -and
-        $text.Contains('face-texture publication barrier cleared for base=0x000124AD')
+        ($text -match "leveled actor inherited preset: ref=0x[0-9A-Fa-f]+ configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)") -and
+        ($text -match "face-texture publication barrier cleared for base=0xFF[0-9A-Fa-f]+ pack='03-starwars'") -and
+        ($text -match "refreshed actor ref=0x[0-9A-Fa-f]+ base=0xFF[0-9A-Fa-f]+ pack='03-starwars'")
     } 60
+
+    $leveledMatch = [regex]::Match($afterSummonLog, 'leveled actor inherited preset: ref=(0x[0-9A-Fa-f]+) configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)')
+    Assert-Test $leveledMatch.Success 'Leveled Star Wars NPC (0x000124AD) inherited preset onto dynamic FFxxxxxx runtime base and completed 15-layer AVM compositing' $null
 
     Assert-Test (-not ($afterSummonLog -match '\[(critical|error)\]')) 'No error or critical messages during compositing and refresh' $null
     Assert-Test (-not $afterSummonLog.Contains('[NativeMainThreadQueue] DROP')) 'No native main-thread queue drops observed' $null
