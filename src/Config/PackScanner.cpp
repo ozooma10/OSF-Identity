@@ -25,7 +25,7 @@ namespace Config
             return relative.string();
         }
 
-        RE::TESNPC* ResolveTarget(const Target& a_target, const RE::TESDataHandler* a_handler, RE::TESRace* a_humanRace)
+        RE::TESNPC* ResolveTarget(const Target& a_target, const RE::TESDataHandler* a_handler)
         {
             const auto plugin = FindLoadedPlugin(a_handler, a_target.plugin);
             if (!plugin) {
@@ -40,8 +40,8 @@ namespace Config
             }
 
             auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(*runtimeFormID);
-            if (!npc || !npc->IsUnique() || npc->GetRace() != a_humanRace) {
-                REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin {} formID {} did not resolve to TESNPC", a_target.plugin, a_target.localFormID, a_target.plugin, *runtimeFormID);
+            if (!npc) {
+                REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin {} formID 0x{:08X} did not resolve to TESNPC", a_target.plugin, a_target.localFormID, a_target.plugin, *runtimeFormID);
                 return nullptr;
             }
 
@@ -68,15 +68,14 @@ namespace Config
         std::vector<Candidate> candidates;
 
         const auto* handler = RE::TESDataHandler::GetSingleton();
-        auto* humanRace = RE::TESForm::LookupByEditorID<RE::TESRace>(RE::BSFixedString{"HumanRace"});
-        if(!handler || !humanRace) {
-            REX::WARN("[PackScanner] assignment skipped: TESDataHandler or HumanRace not available");
+        if (!handler) {
+            REX::WARN("[PackScanner] assignment skipped: TESDataHandler not available");
             return {};
         }
 
         for (const auto& pack : discovery.packs) {
             for (const auto& assignment : pack.assignments) {
-                auto* npc = ResolveTarget(assignment.target, handler, humanRace);
+                auto* npc = ResolveTarget(assignment.target, handler);
                 if (!npc) {
                     continue;
                 }

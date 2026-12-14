@@ -120,10 +120,9 @@ namespace Config
 
                     Assignment assignment;
                     assignment.target = Target{ plugin, localFormID };
-                    const auto relative = pluginDirectory.filename() / file.filename();
                     std::string presetError;
-                    if (!Detail::ResolvePresetPath(pack.rootPath, relative.generic_string(), true, assignment.presetPath, presetError)) {
-                        Detail::AddIssue( result, file, 0, "invalid_preset", presetError);
+                    if (!Detail::ValidatePresetFile(pack.rootPath, file, assignment.presetPath, presetError)) {
+                        Detail::AddIssue(result, file, 0, "invalid_preset", presetError);
                         continue;
                     }
                     candidates.push_back({ std::move(assignment), file });
