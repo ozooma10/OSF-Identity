@@ -1,4 +1,5 @@
 #include "OverlayRuntime.h"
+#include "Util/Performance.h"
 
 #include "FaceTextureCompositor.h"
 #include "FaceSaveGuard.h"
@@ -68,6 +69,7 @@ namespace Runtime
 
     bool OverlayRuntime::Arm(AssignmentMap a_assignments)
     {
+        IDENTITY_SCOPE("startup.arm", 0);
         if (a_assignments.empty()) {
             REX::WARN("[OverlayRuntime] Arm() called with empty assignments; runtime remains disabled");
             return false;
@@ -106,7 +108,9 @@ namespace Runtime
             }
 
             const bool needsComposite = !assignment->dependencies.avmLayers.empty();
-            if (ApplyPresetToNPC(target, assignment->preset, assignment->dependencies, false, !needsComposite, nullptr) != Application::Applied) {
+            const auto result = IDENTITY_TIME("apply.template", baseID,
+                ApplyPresetToNPC(target, assignment->preset, assignment->dependencies, false, !needsComposite, nullptr));
+            if (result != Application::Applied) {
                 REX::WARN("[OverlayRuntime] failed to apply preset at startup for base=0x{:08X} pack='{}'; skipped", baseID, assignment->packID);
                 ++failedCount;
                 continue;
@@ -148,6 +152,7 @@ namespace Runtime
 
     void OverlayRuntime::OnWorldEvent(OverlayPlan::Transition event) noexcept
     {
+        IDENTITY_SCOPE("world.transition", static_cast<std::uint32_t>(event));
         try {
             const std::scoped_lock lock{ m_stateMutex };
             if (m_plan.TransitionWorld(event)) {
@@ -157,7 +162,10 @@ namespace Runtime
                 ForgetGeneratedFaces();
             }
             m_generation.store(m_plan.Generation(), std::memory_order_release);
-            m_hasPendingWork.store(m_plan.Pending(), std::memory_order_release);
+#ifdef OSF_IDENTITY_PROFILE
+            IdentityPerf::SetGeneration(static_cast<std::uint32_t>(m_plan.Generation()));
+#endif
+            m_hasPendingWork.store(IDENTITY_TIME("queue.pending", 0, m_plan.Pending()), std::memory_order_release);
             using T = OverlayPlan::Transition;
             REX::DEBUG("[OverlayRuntime] world {} generation={} suspended={}",
                 event == T::BeginLoad ? "loading" : event == T::Reset ? "reset" : event == T::Loaded ? "loaded" : "refused",
@@ -169,6 +177,7 @@ namespace Runtime
 
     void OverlayRuntime::OnReferenceSet3d(RE::TESObjectREFR* a_ref)
     {
+        IDENTITY_SCOPE("event.set3d", 0);
         if (!IsArmed()) return;
         const auto generation = m_generation.load(std::memory_order_acquire);
         auto* actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
@@ -184,8 +193,8 @@ namespace Runtime
         // Posting from a drain owner can run inline. Only the independent
         // worker pump may dispatch. Never refresh in the 3D event itself.
         const std::scoped_lock lock{ m_stateMutex };
-        if (generation != m_plan.Generation() || !m_plan.Observe(binding)) return;
-        m_hasPendingWork.store(m_plan.Pending(), std::memory_order_release);
+        if (generation != m_plan.Generation() || !IDENTITY_TIME("event.observe", binding.configured, m_plan.Observe(binding))) return;
+        m_hasPendingWork.store(IDENTITY_TIME("queue.pending", 0, m_plan.Pending()), std::memory_order_release);
         if (created) {
             REX::DEBUG("[OverlayRuntime] leveled actor inherited preset: ref=0x{:08X} configuredBase=0x{:08X} runtimeBase=0x{:08X}",
                 binding.ref, binding.configured, binding.base);
@@ -219,18 +228,28 @@ namespace Runtime
     void OverlayRuntime::PumpPendingBases()
     {
         if (!m_hasPendingWork.load(std::memory_order_acquire) || !IsArmed() || FaceSaveInProgress()) return;
+        IDENTITY_SCOPE("queue.pump", 0);
         const auto queue = Util::NativeMainThreadQueue::SnapshotState();
         if (!queue.queueEnabled || queue.insideDrain) return;
 
         std::optional<Step> work;
         {
             const std::scoped_lock lock{ m_stateMutex };
-            work = m_plan.Take();
+            work = IDENTITY_TIME("queue.take", 0, m_plan.Take());
         }
         if (!work) return;
         const auto step = *work;
         try {
-            const auto result = Util::NativeMainThreadQueue::Post([this, step] { Run(step); },
+            const auto result = Util::NativeMainThreadQueue::Post([this, step
+#ifdef OSF_IDENTITY_PROFILE
+                , posted = IdentityPerf::Now()
+#endif
+            ] {
+#ifdef OSF_IDENTITY_PROFILE
+                IdentityPerf::QueueWait(posted, step.id, step.serial);
+#endif
+                Run(step);
+            },
                 "OverlayRuntime.Step", [this, step] { Drop(step); });
             if (result == Util::NativeMainThreadQueue::PostResult::kUnavailable) Drop(step);
         } catch (...) {
@@ -241,6 +260,7 @@ namespace Runtime
 
     void OverlayRuntime::Drop(const Step& step)
     {
+        IDENTITY_SCOPE("queue.drop", step.id);
         const std::scoped_lock lock{ m_stateMutex };
         m_plan.Drop(step);
     }
@@ -254,6 +274,9 @@ namespace Runtime
     void OverlayRuntime::Run(const Step& step) noexcept
     {
         try {
+#ifdef OSF_IDENTITY_PROFILE
+            IdentityPerf::Scope task{ "queue.run", step.id, step.serial };
+#endif
             FaceTextureComposite* output{};
             {
                 const std::scoped_lock lock{ m_stateMutex };
@@ -267,11 +290,11 @@ namespace Runtime
 
             const auto result = Execute(step, output);
             const std::scoped_lock lock{ m_stateMutex };
-            if (!m_plan.Finish(step, result)) return;
+            if (!IDENTITY_TIME("queue.finish", step.id, m_plan.Finish(step, result))) return;
             if (step.stage != OverlayPlan::Stage::Ready) {
                 m_output = (result == Result::Ready || result == Result::Disable) ? nullptr : output;
             }
-            m_hasPendingWork.store(m_plan.Pending(), std::memory_order_release);
+            m_hasPendingWork.store(IDENTITY_TIME("queue.pending", step.id, m_plan.Pending()), std::memory_order_release);
         } catch (...) {
             REX::ERROR("[OverlayRuntime] appearance task threw for base=0x{:08X}", step.id);
             const std::scoped_lock lock{ m_stateMutex };
@@ -307,11 +330,11 @@ namespace Runtime
         if (step.stage == Stage::Submit) {
             // The compositor uses a global publication barrier. Never start a
             // replacement job while the engine is still publishing another.
-            if (!IsFaceTexturePublicationIdle()) return Result::Wait;
+            if (!IDENTITY_TIME("engine.barrier", step.id, IsFaceTexturePublicationIdle())) return Result::Wait;
             if (NeedsFaceTextureComposite(target)) {
                 output = CreateFaceTextureComposite();
                 if (!output) return Result::Disable;
-                if (!StartFaceTextureComposite(output, target)) {
+                if (!IDENTITY_TIME("engine.submit", step.id, StartFaceTextureComposite(output, target))) {
                     DestroyUnstartedFaceTextureComposite(output);
                     REX::WARN("[OverlayRuntime] submission failed for base=0x{:08X}, disabling base", step.id);
                     return Result::Disable;
@@ -321,7 +344,7 @@ namespace Runtime
             }
         } else if (step.stage == Stage::Compose) {
             if (!output) return Result::Disable;
-            bool ready = IsFaceTextureCompositeReady(output);
+            bool ready = IDENTITY_TIME("engine.poll", step.id, IsFaceTextureCompositeReady(output));
 #ifdef OSF_IDENTITY_RECOVERY
             if (step.id == 0x124AD && HoldCloneForCellExit(step)) return Result::Wait;
             // Exercise the real deadline and give another base time to queue.
@@ -335,14 +358,14 @@ namespace Runtime
                 return Result::Disable;
             }
             if (!Current(step)) return Result::Wait;
-            if (!FinalizeFaceTextureComposite(output)) {
+            if (!IDENTITY_TIME("engine.finalize", step.id, FinalizeFaceTextureComposite(output))) {
                 REX::WARN("[OverlayRuntime] face-texture finalization failed for base=0x{:08X}, disabling base", step.id);
                 return Result::Disable;
             }
             return Result::Finalized;
         } else if (step.stage == Stage::Publish) {
             if (!step.barrierArmed) return Result::Wait;
-            if (!IsFaceTexturePublicationIdle()) {
+            if (!IDENTITY_TIME("engine.barrier", step.id, IsFaceTexturePublicationIdle())) {
                 if (!step.Expired(now)) return Result::Wait;
                 REX::WARN("[OverlayRuntime] face-texture publication barrier timed out for base=0x{:08X}, disabling base", step.id);
                 return Result::Disable;
@@ -352,7 +375,7 @@ namespace Runtime
         }
 
         if (!Current(step)) return Result::Wait;
-        EnableRuntimeGeneratedFace(target);
+        IDENTITY_TIME("texture.publish", step.id, EnableRuntimeGeneratedFace(target));
         REX::DEBUG("[OverlayRuntime] face-texture publication barrier cleared for base=0x{:08X} pack='{}'", step.id, assignment.packID);
         return Result::Ready;
     }
@@ -376,7 +399,8 @@ namespace Runtime
         if (clone) {
             // Defer the entire clone mutation until textures exist. A clone
             // unloaded during composition has no half-applied state to resume.
-            const auto result = ApplyPresetToNPC(base, assignment.preset, assignment.dependencies, true, true, &target);
+            const auto result = IDENTITY_TIME("apply.clone", step.id,
+                ApplyPresetToNPC(base, assignment.preset, assignment.dependencies, true, true, &target));
             if (result != Application::Applied) {
                 const bool retry = result == Application::Retry && step.attempt < OverlayPlan::maxAttempts;
                 REX::WARN("[OverlayRuntime] clone application {} ref=0x{:08X} base=0x{:08X} attempt={}",
@@ -389,7 +413,7 @@ namespace Runtime
         const auto beforeFormChangeFlags = base->formChangeFlags;
         const auto beforeChangeFlags = base->changeFlags;
         try {
-            actor->RefreshAppearance(false, 0x28, false);
+            IDENTITY_TIME("engine.refresh", step.id, actor->RefreshAppearance(false, 0x28, false));
         } catch (...) {
             REX::WARN("[OverlayRuntime] refresh failed for ref=0x{:08X} attempt={}", binding.ref, step.attempt);
             return Result::Retry;

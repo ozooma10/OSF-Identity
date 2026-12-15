@@ -1,4 +1,5 @@
 #include "FaceSaveGuard.h"
+#include "Util/Performance.h"
 #include "GeneratedFaceFlags.h"
 #include "OverlayRuntime.h"
 
@@ -55,6 +56,7 @@ namespace Runtime
             ~RestoreAfterSave() noexcept
             {
                 try {
+                    IDENTITY_SCOPE("save.restore", 0);
                     std::size_t restored{};
                     {
                         const std::scoped_lock lock{ flagMutex };
@@ -73,13 +75,14 @@ namespace Runtime
             try {
                 std::size_t count{};
                 {
+                    IDENTITY_SCOPE("save.suspend", 0);
                     const std::scoped_lock lock{ flagMutex };
                     saving.store(true, std::memory_order_release);
                     count = flags.Begin(Exchange);
                 }
                 const RestoreAfterSave restore{};
                 REX::DEBUG("[FaceSaveGuard] suspended {} live face flags", count);
-                return (*SaveHook())(manager, file, slot, options);
+                return IDENTITY_TIME("engine.save", 0, (*SaveHook())(manager, file, slot, options));
             } catch (...) {
                 REX::ERROR("[FaceSaveGuard] save dispatch threw");
                 return false;

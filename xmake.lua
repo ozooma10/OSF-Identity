@@ -100,3 +100,23 @@ target("OSFIdentityMenuLoad")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "NOGDI")
     set_pcxxheader("src/pch.h")
     add_files("tools/runtime/MenuLoad.cpp")
+
+-- Standalone optimized profiling DLL. No commonlibsf.plugin deployment rule.
+target("identity-profile")
+    set_kind("shared")
+    set_default(false)
+    set_filename("OSF Identity.dll")
+    set_targetdir("$(builddir)/identity-profile")
+    add_deps("commonlibsf")
+    add_packages("glaze")
+    add_includedirs("src", "tools/profiling")
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "NOGDI", "OSF_IDENTITY_PROFILE")
+    set_pcxxheader("src/pch.h")
+    add_files("src/main.cpp", "src/Util/*.cpp", "src/Config/*.cpp", "src/Runtime/*.cpp",
+        "tools/profiling/Trace.cpp")
+
+target("identity-trace-check")
+    set_kind("binary")
+    set_default(false)
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+    add_files("tools/profiling/Trace.cpp", "tools/profiling/TraceCheck.cpp")

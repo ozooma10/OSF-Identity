@@ -1,4 +1,5 @@
 #include "Config/PackScanner.h"
+#include "Util/Performance.h"
 #include "Events/ReferenceSet3dEvent.h"
 #include "Runtime/FaceSaveGuard.h"
 #include "Runtime/FaceTextureCompositor.h"
@@ -8,6 +9,7 @@ namespace
 {
     void RunStartupScan()
     {
+        IDENTITY_SCOPE("startup.total", 0);
         auto assignments = Config::RunScan(Config::DefaultPacksDirectory());
         if (assignments.empty()) {
             REX::WARN("[PackScanner] startup scan found no valid assignments");
@@ -65,6 +67,9 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
         .trampoline = true,
         .trampolineSize = 32
     });
+#ifdef OSF_IDENTITY_PROFILE
+    if (!IdentityPerf::Start()) return false;
+#endif
     if (!Runtime::PreflightFaceTextureCompositorContract()) {
         REX::CRITICAL("[OSF Identity] face-texture compositor contract failed closed; refusing to load the plugin");
         return false;

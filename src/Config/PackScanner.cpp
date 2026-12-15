@@ -1,4 +1,5 @@
 #include <filesystem>
+#include "Util/Performance.h"
 #include "./AssignmentSelection.h"
 #include "./Config.h"
 #include "./PackScanner.h"
@@ -58,7 +59,8 @@ namespace Config
 
     PreparedAssignmentMap RunScan(const std::filesystem::path& a_packsRoot)
     {
-        const auto discovery = DiscoverPacks(a_packsRoot);
+        IDENTITY_SCOPE("startup.scan", 0);
+        const auto discovery = IDENTITY_TIME("startup.discover", 0, DiscoverPacks(a_packsRoot));
 
         for(const auto& issue : discovery.issues)
         {
@@ -75,12 +77,12 @@ namespace Config
 
         for (const auto& pack : discovery.packs) {
             for (const auto& assignment : pack.assignments) {
-                auto* npc = ResolveTarget(assignment.target, handler);
+                auto* npc = IDENTITY_TIME("startup.target", 0, ResolveTarget(assignment.target, handler));
                 if (!npc) {
                     continue;
                 }
 
-                auto loaded = LoadPreset(assignment.presetPath);
+                auto loaded = IDENTITY_TIME("startup.read_parse", 0, LoadPreset(assignment.presetPath));
                 if (!loaded.preset) {
                     for (const auto& issue : loaded.issues) {
                         REX::WARN("[PackScanner] preset issue: {}:{}: {} ({})", RelativeLogPath(issue.path, a_packsRoot), issue.offset, issue.code, issue.message);
@@ -88,7 +90,7 @@ namespace Config
                     continue;
                 }
 
-                auto resolvedDependencies = ResolveAppearanceDependencies(*loaded.preset, npc);
+                auto resolvedDependencies = IDENTITY_TIME("startup.dependencies", 0, ResolveAppearanceDependencies(*loaded.preset, npc));
                 if (!resolvedDependencies.Complete()) {
                     for (const auto& issue : resolvedDependencies.issues) {
                         REX::WARN("[PackScanner] preset rejected: preset='{}' unresolved dependency field='{}' value='{}' code='{}' detail='{}'",
@@ -121,7 +123,7 @@ namespace Config
             });
         }
 
-        const auto selection = SelectAlphabeticalAssignments(identities);
+        const auto selection = IDENTITY_TIME("startup.select", 0, SelectAlphabeticalAssignments(identities));
 
         REX::INFO("[PackScanner] preset selection overview: {} valid, {} winning, {} shadowed", candidates.size(), selection.winnerIndices.size(), candidates.size() - selection.winnerIndices.size());
 

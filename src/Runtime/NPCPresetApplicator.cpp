@@ -1,4 +1,5 @@
 #include "NPCPresetApplicator.h"
+#include "Util/Performance.h"
 #include "FaceSaveGuard.h"
 #include "GeneratedFaceFlags.h"
 
@@ -195,8 +196,8 @@ namespace Runtime
         const auto beforeFaceNPC = a_target->faceNPC ? a_target->faceNPC->GetFormID() : RE::TESFormID{ 0 };
 
         try {
-            ApplyMorphs(a_target, a_preset);
-            ApplyVisuals(a_target, a_preset, a_dependencies, a_faceNPC);
+            IDENTITY_TIME("apply.morphs", a_target->GetFormID(), ApplyMorphs(a_target, a_preset));
+            IDENTITY_TIME("apply.visuals", a_target->GetFormID(), ApplyVisuals(a_target, a_preset, a_dependencies, a_faceNPC));
 
             SetGeneratedFace(*a_target, beforeGeneratedFace, a_enableRuntimeGeneratedFace);
 
