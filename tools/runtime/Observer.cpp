@@ -1,0 +1,257 @@
+// Private test DLL. Never calls Identity or writes to a game object.
+#include <glaze/glaze.hpp>
+#include <map>
+#include <Windows.h>
+
+SFSE_PLUGIN_VERSION = []() noexcept {
+    SFSE::PluginVersionData version{};
+    version.PluginName("OSFIdentityObserver");
+    version.PluginVersion({ 1, 0, 0 });
+    version.AuthorName("OSF");
+    version.UsesAddressLibrary(true);
+    version.CompatibleVersions({ { 1, 16, 244, 0 } });
+    return version;
+}();
+
+namespace IdentityObserver
+{
+    using Queue = RE::BSService::TaskQueue;
+    using ID = std::uint32_t;
+    constexpr ID kTemplate = 0x124AD;
+
+    // One request at a time from the handshaken process's runner. The mapping
+    // contains no addresses. The writer publishes the state last in both directions.
+    struct Mailbox
+    {
+        LONG state;  // 0 idle, 1 requested, 2 queued, 3 complete, -1 error
+        DWORD length;
+        ULONGLONG deadline;
+        char data[1024 * 1024 - 16];
+    };
+    static_assert(offsetof(Mailbox, data) == 16);
+    Mailbox* box{};
+
+    struct Layer
+    {
+        std::string category, name, texture;
+        ID type, intensity;
+        std::array<unsigned, 4> color;
+    };
+
+    struct Appearance
+    {
+        std::vector<ID> headParts;
+        std::string hair, hairSource, eyes, hairColor, facialColor, brows, jewelry, teeth;
+        unsigned skinTone{};
+        std::array<float, 3> weights{};
+        std::vector<float> body;
+        std::map<std::string, float> shapes, bones;
+        std::map<std::string, std::map<std::string, float>> groups;
+        std::vector<Layer> layers;
+        ID faceSource{};
+        bool generatedFace{};
+    };
+
+    struct ActorSample
+    {
+        ID ref{}, base{}, scale{};
+        bool loaded{};
+        Appearance appearance;
+    };
+
+    struct Snapshot
+    {
+        ID cell{};
+        std::map<std::string, ActorSample> actors;
+        std::vector<ActorSample> clones;
+    };
+
+    std::string Text(const auto& value)
+    {
+        return value.c_str() ? value.c_str() : "";
+    }
+
+    // Identify the actual hair by owner and local ID. Two different plugins
+    // can supply the same local ID, including in a light or medium slot.
+    std::string HairSource(ID id)
+    {
+        auto* handler = RE::TESDataHandler::GetSingleton();
+        if (!handler || !id) return {};
+        const auto& files = handler->compiledFileCollection;
+        const auto tier = id >> 24;
+        const RE::TESFile* owner = nullptr;
+        ID local = id & 0xFFFFFF;
+        if (tier == 0xFE) {
+            const auto index = (id >> 12) & 0xFFF;
+            if (index < files.smallFiles.size()) owner = files.smallFiles[index];
+            local &= 0xFFF;
+        } else if (tier == 0xFD) {
+            const auto index = (id >> 16) & 0xFF;
+            if (index < files.mediumFiles.size()) owner = files.mediumFiles[index];
+            local &= 0xFFFF;
+        } else if (tier < 0xFD) {
+            for (const auto* file : files.files) {
+                if (file && file->compileIndex == tier) {
+                    owner = file;
+                    break;
+                }
+            }
+        }
+        return owner ? std::format("{}|{:X}", owner->fileName, local) : std::string{};
+    }
+
+    Appearance ReadAppearance(RE::TESNPC& npc)
+    {
+        Appearance result;
+        ID hair{};
+        {
+            auto parts = npc.headParts.Lock();
+            for (auto* part : *parts) {
+                result.headParts.push_back(part ? part->GetFormID() : 0);
+                if (part && part->type.get() == RE::BGSHeadPart::HeadPartType::kHair) {
+                    result.hair = Text(part->formEditorID);
+                    hair = part->GetFormID();
+                }
+            }
+        }
+        result.hairSource = HairSource(hair);
+        result.eyes = Text(npc.eyeColor);
+        result.hairColor = Text(npc.hairColor);
+        result.facialColor = Text(npc.facialColor);
+        result.brows = Text(npc.eyebrowColor);
+        result.jewelry = Text(npc.jewelryColor);
+        result.teeth = Text(npc.teeth);
+        result.skinTone = npc.skinToneIndex;
+        result.weights = { npc.morphWeight.thin, npc.morphWeight.muscular, npc.morphWeight.fat };
+        if (npc.bodyMorphValues) {
+            for (float value : *npc.bodyMorphValues) result.body.push_back(value);
+        }
+        if (npc.shapeBlendData) {
+            for (const auto& e : *npc.shapeBlendData) result.shapes.emplace(Text(e.key), e.value);
+        }
+        if (npc.facialBoneValues) {
+            for (const auto& e : *npc.facialBoneValues) result.bones.emplace(std::to_string(e.key), e.value);
+        }
+        if (npc.facialBoneGroupValues) {
+            for (const auto& region : *npc.facialBoneGroupValues) {
+                if (!region.value) continue;
+                for (const auto& e : *region.value)
+                    result.groups[std::to_string(region.key)].emplace(Text(e.key), e.value);
+            }
+        }
+        for (const auto& avm : npc.tintAVMData) {
+            const auto& entry = avm.unk10;
+            const auto& color = entry.color;
+            result.layers.push_back({ Text(avm.category), Text(entry.name), Text(entry.texturePath),
+                static_cast<ID>(avm.type), entry.intensity, { color.red, color.green, color.blue, color.alpha } });
+        }
+        result.faceSource = npc.faceNPC ? npc.faceNPC->GetFormID() : 0;
+        result.generatedFace = (npc.actorData.actorBaseFlags.underlying() & 0x8000U) != 0;
+        return result;
+    }
+
+    ActorSample Sample(RE::Actor& actor, RE::TESNPC& base)
+    {
+        bool loaded = false;
+        {
+            const auto data = actor.loadedData.LockRead();
+            loaded = *data && (*data)->data3D;
+        }
+        // TESObjectREFR scale is in hundredths on .244. The pinned GetScale ID is zero.
+        return { actor.GetFormID(), base.GetFormID(), actor.scale, loaded, ReadAppearance(base) };
+    }
+
+    Snapshot Observe()
+    {
+        Snapshot snapshot;
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* cell = player ? player->parentCell : nullptr;
+        if (!cell || !cell->IsAttached()) return snapshot;
+        snapshot.cell = cell->GetFormID();
+        for (const auto& [name, id] : { std::pair{ "sarah", 0x5986U }, { "andreja", 0x59A9U } }) {
+            auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
+            if (!actor || actor->parentCell != cell) continue;
+            const auto object = actor->GetBaseObject();
+            if (auto* npc = object ? object->As<RE::TESNPC>() : nullptr)
+                snapshot.actors.emplace(name, Sample(*actor, *npc));
+        }
+        for (const auto& [name, id] : { std::pair{ "template", kTemplate }, { "json", 0x143A0U }, { "noLayers", 0x5638U } }) {
+            if (auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(id))
+                snapshot.actors.emplace(name, ActorSample{ 0, id, 0, false, ReadAppearance(*npc) });
+        }
+
+        // Only on explicit request, in the small fixture cell. Release the cell
+        // lock before looking up extra data and taking actor/appearance locks.
+        std::vector<ID> refs;
+        cell->ForEachReference([&](const auto& ref) {
+            if (ref->IsCreated() && ref->template As<RE::Actor>()) refs.push_back(ref->GetFormID());
+            return RE::BSContainer::ForEachResult::kContinue;
+        });
+        using Original = RE::TESBoundObject* (*)(RE::ExtraDataList*);
+        static REL::Relocation<Original> original{ REL::ID(44957) };
+        for (auto id : refs) {
+            auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
+            if (!actor || actor->parentCell != cell || !actor->extraDataList) continue;
+            const auto object = actor->GetBaseObject();
+            auto* npc = object ? object->As<RE::TESNPC>() : nullptr;
+            if (!npc || !npc->IsCreated()) continue;
+            auto* source = original(actor->extraDataList.get());
+            if (source && source->GetFormID() == kTemplate) snapshot.clones.push_back(Sample(*actor, *npc));
+        }
+        return snapshot;
+    }
+
+    void Capture() noexcept
+    {
+        try {
+            if (GetTickCount64() < box->deadline && Queue::IsQueueEnabled() &&
+                Queue::GetDrainOwnerThreadID() == GetCurrentThreadId()) {
+                auto json = glz::write_json(Observe());
+                if (json && json->size() <= sizeof(box->data)) {
+                    std::memcpy(box->data, json->data(), json->size());
+                    box->length = static_cast<DWORD>(json->size());
+                    InterlockedExchange(&box->state, 3);
+                    return;
+                }
+            }
+        } catch (...) {}
+        InterlockedExchange(&box->state, -1);
+    }
+
+    void Pump() noexcept
+    {
+        if (InterlockedCompareExchange(&box->state, 2, 1) != 1) return;
+        try {
+            auto* queue = Queue::GetSingleton();
+            if (GetTickCount64() < box->deadline && queue && Queue::IsQueueEnabled() &&
+                Queue::GetDrainOwnerThreadID() != GetCurrentThreadId()) {
+                queue->AddTask([]() noexcept { Capture(); });
+                return;
+            }
+        } catch (...) {}
+        InterlockedExchange(&box->state, -1);
+    }
+}
+
+SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
+{
+    using namespace IdentityObserver;
+    try {
+        if (sfse->RuntimeVersion() != REL::Version{ 1, 16, 244, 0 }) return false;
+        SFSE::Init(sfse, SFSE::InitInfo{ .hook = false });
+        const auto name = L"Local\\OSFIdentityObserver-" + std::to_wstring(GetCurrentProcessId());
+        // Keep the mapping name open for later samples in this one test process.
+        static const auto file = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Mailbox), name.c_str());
+        if (!file || GetLastError() == ERROR_ALREADY_EXISTS) return false;
+        box = static_cast<Mailbox*>(MapViewOfFile(file, FILE_MAP_WRITE, 0, 0, sizeof(Mailbox)));
+        if (!box) return false;
+        auto* messaging = SFSE::GetMessagingInterface();
+        if (!messaging || !SFSE::GetTaskInterface()) return false;
+        return messaging->RegisterListener([](SFSE::MessagingInterface::Message* msg) noexcept {
+            try {
+                if (msg && msg->type == SFSE::MessagingInterface::kPostPostDataLoad)
+                    SFSE::GetTaskInterface()->AddPermanentTask(Pump);
+            } catch (...) {}
+        });
+    } catch (...) { return false; }
+}

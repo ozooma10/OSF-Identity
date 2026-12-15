@@ -71,3 +71,13 @@ target("npc-appearance-preset-tests")
     )
     add_includedirs("src")
     add_packages("glaze")
+
+-- Separate read-only observer for disposable test sessions. No install rule.
+target("OSFIdentityObserver")
+    set_kind("shared")
+    set_default(false)
+    add_deps("commonlibsf")
+    add_packages("glaze")
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "NOGDI")
+    set_pcxxheader("src/pch.h")
+    add_files("tools/runtime/Observer.cpp")
