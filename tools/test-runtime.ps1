@@ -266,7 +266,7 @@ try {
     Assert-Test ($startupLog.Contains("value='Starfield_Hair+Beards_Z.esm' code='plugin_not_loaded'")) 'Missing-plugin preset in 04-missing-dep failed closed cleanly' $null
     Assert-Test ($startupLog.Contains("preset='000124B8.npc'") -and $startupLog.Contains("code='headpart_not_found'")) 'Modded-headpart preset 000124B8.npc failed closed cleanly' $null
 
-    $applyMatches = [regex]::Matches($startupLog, '\[NPCPresetApplicator\] applied preset directly to base=(0x[0-9A-Fa-f]+) avmLayers=(\d+) runtimeFaceFlag=(true|false) formChangeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+) changeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+)')
+    $applyMatches = [regex]::Matches($startupLog, '\[NPCPresetApplicator\] applied preset directly to base=(0x[0-9A-Fa-f]+) avmLayers=(\d+) runtimeFaceFlag=(true|false) faceNPC=0x[0-9A-Fa-f]+->0x[0-9A-Fa-f]+ formChangeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+) changeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+)')
     Assert-Test ($applyMatches.Count -eq 7) "Logged direct preset application for all 7 configured NPCs (actual=$($applyMatches.Count))" $null
     foreach ($m in $applyMatches) {
         $baseHex = $m.Groups[1].Value
@@ -277,55 +277,13 @@ try {
         Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "Direct apply on $baseHex did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
     }
 
-    # Move to New Atlantis Lodge for natural indoor lighting, then summon Sarah (plugin-owned + bold AVM),
-    # Andreja (Sarah composite), CharGen JSON (000143A0), leveled Star Wars NPC (000124AD + bold AVM),
-    # and zero-AVM JSON NPC (00005638).
-    $initialState = Get-GameState
-    $null = Invoke-ConsoleCommand 'coc CityNewAtlantisLodgeInt'
-    $lodgeState = Wait-Observed 'New Atlantis Lodge interior loaded' { Get-GameState } {
-        param($s) $s -and -not $s.snapshotStale -and $s.loaded -and $s.cellFormId -ne $initialState.cellFormId -and $s.menus.Count -eq 0
-    } 45
-    Start-Sleep -Seconds 2
-
-    $inv = [Globalization.CultureInfo]::InvariantCulture
-    $px = [double]$lodgeState.position.x
-    $py = [double]$lodgeState.position.y
-    $pz = [double]$lodgeState.position.z
-
-    $null = Invoke-ConsoleCommand 'tai'
+    # Summon Sarah (plugin-owned + bold AVM), Andreja (Sarah composite), CharGen JSON (000143A0),
+    # leveled Star Wars NPC Clone 1 (000124AD + bold AVM), and zero-AVM JSON NPC (00005638) in the baseline room.
     $null = Invoke-ConsoleCommand '00005986.moveto player'
     $null = Invoke-ConsoleCommand '000059A9.moveto player'
-
-    function Place-ActorAt([string]$RefHex, [double]$X, [double]$Y, [double]$Yaw) {
-        $null = Invoke-ConsoleCommand "prid $RefHex"
-        $null = Invoke-ConsoleCommand ('setpos x ' + $X.ToString('F3', $inv))
-        $null = Invoke-ConsoleCommand ('setpos y ' + $Y.ToString('F3', $inv))
-        $null = Invoke-ConsoleCommand "setpos z $floorZ"
-        $null = Invoke-ConsoleCommand ('setangle z ' + $Yaw.ToString('F0', $inv))
-    }
-
-    $floorZ = $pz.ToString('F3', $inv)
-
-    # Spawn secondary test actors slightly off to the left so the open Lodge doorway stays clear for the close-up pair.
-    $null = Invoke-ConsoleCommand ('player.setpos y ' + ($py - 1.80).ToString('F3', $inv))
     $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1'
-    $null = Invoke-ConsoleCommand 'player.placeatme 00005638 1'
-
-    # Move player directly to the right-center portrait spot (-X is forward, +Y is right, yaw=90 faces camera)
-    # so `player.placeatme 000124AD 1` spawns the leveled FFxxxxxx Star Wars NPC in-frame without needing `prid FFxxxxxx`.
-    $null = Invoke-ConsoleCommand ('player.setpos x ' + ($px - 1.25).ToString('F3', $inv))
-    $null = Invoke-ConsoleCommand ('player.setpos y ' + ($py + 0.55).ToString('F3', $inv))
-    $null = Invoke-ConsoleCommand "player.setpos z $floorZ"
-    $null = Invoke-ConsoleCommand 'player.setangle z 90'
-    Start-Sleep -Milliseconds 300
     $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1'
-
-    # Restore player to Lodge spawn framing position.
-    $null = Invoke-ConsoleCommand ('player.setpos x ' + $px.ToString('F3', $inv))
-    $null = Invoke-ConsoleCommand ('player.setpos y ' + $py.ToString('F3', $inv))
-    $null = Invoke-ConsoleCommand "player.setpos z $floorZ"
-    $null = Invoke-ConsoleCommand 'player.setangle x 0'
-    $null = Invoke-ConsoleCommand 'player.setangle z 270'
+    $null = Invoke-ConsoleCommand 'player.placeatme 00005638 1'
 
     $afterSummonLog = Wait-Observed 'AVM compositing and actor refreshes complete for Sarah, Andreja, CharGen JSON (000143A0), and leveled Star Wars 15-AVM NPC (000124AD)' {
         Read-SharedText $identityLogPath
@@ -338,12 +296,13 @@ try {
         $text.Contains('refreshed actor ref=0x000059A9 base=0x000059A7') -and
         $text.Contains('face-texture publication barrier cleared for base=0x000143A0') -and
         ($text -match "leveled actor inherited preset: ref=0x[0-9A-Fa-f]+ configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)") -and
-        ($text -match "face-texture publication barrier cleared for base=0xFF[0-9A-Fa-f]+ pack='03-starwars'") -and
+        $text.Contains("face-texture publication barrier cleared for base=0x000124AD pack='03-starwars'") -and
         ($text -match "refreshed actor ref=0x[0-9A-Fa-f]+ base=0xFF[0-9A-Fa-f]+ pack='03-starwars'")
     } 60
 
     $leveledMatch = [regex]::Match($afterSummonLog, 'leveled actor inherited preset: ref=(0x[0-9A-Fa-f]+) configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)')
-    Assert-Test $leveledMatch.Success 'Leveled Star Wars NPC (0x000124AD) inherited preset onto dynamic FFxxxxxx runtime base and completed 15-layer AVM compositing' $null
+    Assert-Test $leveledMatch.Success 'Leveled Star Wars NPC (0x000124AD) inherited preset onto dynamic FFxxxxxx runtime base and completed 15-layer AVM compositing via configured faceNPC' $null
+    Assert-Test ($afterSummonLog -match 'submitted \d+ generated face-texture requests for base=0x000124AD layers=15 loadOrderIndex=0x0000') 'Leveled Star Wars NPC composited on plugin-owned configured base 0x000124AD (loadOrderIndex=0x0000)' $null
 
     Assert-Test (-not ($afterSummonLog -match '\[(critical|error)\]')) 'No error or critical messages during compositing and refresh' $null
     Assert-Test (-not $afterSummonLog.Contains('[NativeMainThreadQueue] DROP')) 'No native main-thread queue drops observed' $null
@@ -360,14 +319,10 @@ try {
         Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "RefreshAppearance on $refHex ($baseHex) did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
     }
 
-    # Place Sarah (plugin-owned + bold AVM) right beside the leveled Star Wars NPC (FFxxxxxx + bold AVM)
-    # in the open Lodge doorway (-X is forward, +Y is right, yaw=90 faces camera), and move Andreja out of the foreground.
-    Place-ActorAt '000059A9' ($px - 1.25) ($py - 1.80) 90
-    Place-ActorAt '00005986' ($px - 1.25) ($py + 0.05) 90
     Start-Sleep -Seconds 2
-    $null = Save-Capture 'session1-avm-closeup'
+    $null = Save-Capture 'session1-packs-enabled'
 
-    # Save cleanly in Session 1 only when Session 2 revert check is requested.
+    # Save cleanly in the small baseline test room while all actors are present, before teleporting to the Lodge.
     $saveName = 'osfidentitytest'
     $savedSfsPath = Join-Path $script:SaveRoot ($saveName + '.sfs')
     if (-not $SkipRevertCheck) {
@@ -381,6 +336,61 @@ try {
         Start-Sleep -Milliseconds 600
         Assert-Test ((Get-Item -LiteralPath $savedSfsPath).Length -eq $savedFile.length) 'Session 1 save stabilized on disk' $savedFile
     }
+
+    # Teleport to New Atlantis Lodge for natural indoor lighting and capture Sarah (plugin-owned + bold AVM)
+    # alongside a second leveled Star Wars NPC clone (000124AD -> second FFxxxxxx, exercising the kReady fast-path).
+    $initialState = Get-GameState
+    $null = Invoke-ConsoleCommand 'coc CityNewAtlantisLodgeInt'
+    $lodgeState = Wait-Observed 'New Atlantis Lodge interior loaded' { Get-GameState } {
+        param($s) $s -and -not $s.snapshotStale -and $s.loaded -and $s.cellFormId -ne $initialState.cellFormId -and $s.menus.Count -eq 0
+    } 45
+    Start-Sleep -Seconds 2
+
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $px = [double]$lodgeState.position.x
+    $py = [double]$lodgeState.position.y
+    $pz = [double]$lodgeState.position.z
+    $floorZ = $pz.ToString('F3', $inv)
+
+    function Place-ActorAt([string]$RefHex, [double]$X, [double]$Y, [double]$Yaw) {
+        $null = Invoke-ConsoleCommand "prid $RefHex"
+        $null = Invoke-ConsoleCommand ('setpos x ' + $X.ToString('F3', $inv))
+        $null = Invoke-ConsoleCommand ('setpos y ' + $Y.ToString('F3', $inv))
+        $null = Invoke-ConsoleCommand "setpos z $floorZ"
+        $null = Invoke-ConsoleCommand ('setangle z ' + $Yaw.ToString('F0', $inv))
+    }
+
+    $null = Invoke-ConsoleCommand 'tai'
+    $null = Invoke-ConsoleCommand '00005986.moveto player'
+    $null = Invoke-ConsoleCommand ('player.setpos x ' + ($px - 1.25).ToString('F3', $inv))
+    $null = Invoke-ConsoleCommand ('player.setpos y ' + ($py + 0.55).ToString('F3', $inv))
+    $null = Invoke-ConsoleCommand "player.setpos z $floorZ"
+    $null = Invoke-ConsoleCommand 'player.setangle z 90'
+    Start-Sleep -Milliseconds 300
+    $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1'
+
+    $null = Invoke-ConsoleCommand ('player.setpos x ' + $px.ToString('F3', $inv))
+    $null = Invoke-ConsoleCommand ('player.setpos y ' + $py.ToString('F3', $inv))
+    $null = Invoke-ConsoleCommand "player.setpos z $floorZ"
+    $null = Invoke-ConsoleCommand 'player.setangle x 0'
+    $null = Invoke-ConsoleCommand 'player.setangle z 270'
+
+    $afterLodgeLog = Wait-Observed 'Leveled Star Wars NPC Clone 2 refreshed via kReady fast-path in Lodge' {
+        Read-SharedText $identityLogPath
+    } {
+        param($text)
+        $text -and
+        ([regex]::Matches($text, 'leveled actor inherited preset: ref=0x[0-9A-Fa-f]+ configuredBase=0x000124AD').Count -ge 2) -and
+        ([regex]::Matches($text, "refreshed actor ref=0x[0-9A-Fa-f]+ base=0xFF[0-9A-Fa-f]+ pack='03-starwars'").Count -ge 2)
+    } 30
+
+    $compositeCount124AD = [regex]::Matches($afterLodgeLog, 'submitted \d+ generated face-texture requests for base=0x000124AD').Count
+    Assert-Test ($compositeCount124AD -eq 1) "Configured leveled template 0x000124AD composited exactly once across 2 clones (actual=$compositeCount124AD)" $null
+    Assert-Test (-not ($afterLodgeLog -match '\[(critical|error)\]')) 'No error or critical messages after Lodge Clone 2 fast-path' $null
+
+    Place-ActorAt '00005986' ($px - 1.25) ($py + 0.05) 90
+    Start-Sleep -Seconds 2
+    $null = Save-Capture 'session1-avm-closeup'
 
     Copy-Item -LiteralPath $identityLogPath -Destination (Join-Path $script:Run.path 'OSF-Identity-session1.log') -Force
     Stop-TestGame
@@ -421,10 +431,8 @@ try {
 
         Assert-Test (-not ($session2Log -match '\[(critical|error)\]')) 'No error or critical messages in Session 2 (packs removed)' $null
 
-        $null = Invoke-ConsoleCommand 'tai'
-        $null = Invoke-ConsoleCommand 'fov 38 38'
         Start-Sleep -Seconds 3
-        $null = Save-Capture 'session2-vanilla-closeup'
+        $null = Save-Capture 'session2-packs-removed'
 
         Copy-Item -LiteralPath $identityLogPath -Destination (Join-Path $script:Run.path 'OSF-Identity-session2.log') -Force
         Stop-TestGame
