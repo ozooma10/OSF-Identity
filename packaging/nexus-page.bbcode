@@ -36,9 +36,9 @@ It resolves every target against the loaded game, validates the exported preset 
 This boundary is intentional:
 
 [list]
-[*]Invalid packs do not partially apply.[/*]
+[*]Identity skips invalid presets during validation.[/*]
 [*]Identity checks the native face compositor and installs one save hook before applying presets. If those checks fail, Identity skips all assignments.[/*]
-[*]A failed per-NPC application or composition leaves that NPC untouched for the session.[/*]
+[*]If application or texture generation fails after changes have begun, that NPC may show partial changes until you restart Starfield. Other assignments can continue.[/*]
 [/list]
 
 [i]OSF Identity changes visual appearance only. It does not change an NPC's identity, voice, AI, inventory, affinity, quests, or gameplay records.[/i]

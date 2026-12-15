@@ -19,15 +19,17 @@ SFSE kPostPostDataLoad
 Starfield ReferenceSet3d event
   -> if the actor's base is a dynamically created leveled TESNPC (FFxxxxxx),
      recover its configured plugin base via ExtraLeveledCreature and route it to that configured base
-  -> if the base (and any leveled runtime base) is already ready, do nothing
-  -> otherwise record the actor reference and queue single-flight work on the native main-thread queue:
-       - for newly encountered leveled FFxxxxxx bases, apply preset with faceNPC = configured plugin base
+  -> ignore completed bindings and coalesce repeated 3D events
+  -> record IDs and equality tokens, then post work to the native game queue
        - if the configured plugin base still needs AVM post-blend layers:
            -> submit the plugin-owned configured TESNPC to the engine CharGen face-texture compositor
            -> poll until all generated texture resources report ready
            -> finalize into FaceDB, advance one native drain tick, and wait for the publication barrier
-       - enable actorBaseFlags |= 0x8000 (without calling AddChange)
+       - enable the configured base's generated-face bit without calling AddChange
+       - re-resolve each actor and verify the current world, base, leveled source and loaded 3D
+       - apply leveled presets with faceNPC = configured base and generated-face bit enabled
        - refresh waiting loaded actor references once via Actor::RefreshAppearance(false, 0x28, false)
+       - record success only after refresh returns
 ```
 
 ## Game integration points
@@ -40,7 +42,7 @@ Starfield ReferenceSet3d event
 | Game-thread execution | `RE::BSService::TaskQueue::QueueTask` | Runs leveled-base preset application, face-texture composition, finalization, publication-barrier polling, and catch-up actor refreshes inside the verified native main-thread drain. |
 | Post-blend texture generation | Engine CharGen face compositor (7 byte-gated sites) | Composites `TESNPC::tintAVMData` layers (freckles, makeup, scars, wrinkles, complexion) into FaceDB before enabling `0x8000` and refreshing waiting actors. |
 | Save dispatch | `REL::THook` at `98622+0xCD` | Exposes the original generated-face bit for the duration of the synchronous save call. |
-| World reset | `GameResetEvent` | Retires generated-base flag records before their IDs can be reused. |
+| World replacement | `SaveLoadEvent`, `TESLoadGameEvent`, `GameResetEvent` | Fences posted callbacks on load begin, resumes on refusal, and retires old bindings and generated flag records on reset or successful load. |
 
 ## Startup preparation
 
@@ -76,4 +78,16 @@ The default scenario uses a named console save. The `-AllSaveTypes` scenario als
 
 ## Leveled / dynamically created NPCs
 
-When an actor spawns with a dynamically created `FFxxxxxx` `TESNPC` (`base->IsCreated()`), `OverlayRuntime::OnReferenceSet3d` queries `ExtraLeveledCreature` for its configured plugin base. Dynamic `FFxxxxxx` forms have no owning plugin file (`loadOrderIndex = 0xFFFF`), so generated FaceDB texture paths do not resolve if composited directly on the `FFxxxxxx` base. Instead, `OverlayRuntime` applies the preset to the runtime `FFxxxxxx` `TESNPC` with `faceNPC` set to the plugin-owned configured `TESNPC` and composites generated face textures once on that configured base. Starfield's native `GetRootFaceNPC()` resolution then loads the composited AVM face textures onto every leveled clone without hooks and without re-compositing per clone. Tracking the handled `TESNPC*` pointer alongside each runtime FormID ensures a newly loaded save's regenerated `FFxxxxxx` NPC is handled cleanly without stale bindings.
+Dynamic `FFxxxxxx` forms lack a plugin file for FaceDB texture paths. Identity reads `ExtraLeveledCreature` to find the configured template and composites once on that plugin-owned base. Each loaded clone receives the preset only after publication. Its `faceNPC` points to the template so `GetRootFaceNPC()` finds the shared textures. A clone that leaves during composition can finish on its next 3D event. If that event arrives during the unload check, the scheduler retains it for another check.
+
+## Recovery and world lifetime
+
+`OverlayPlan` owns queues, deadlines and completion records. The SFSE worker only schedules a step. The native drain rechecks ownership and resolves references from IDs. The actor and base tokens are compared for equality and never dereferenced. A single serial identifies each posted step. Late results and drops cannot release a newer step.
+
+Load begin suspends dispatch and invalidates queued callbacks while keeping pending work. A failed or refused request resumes that work. A reset or accepted replacement retires old actor bindings, pending composition and generated form records even if the engine reuses both IDs and addresses. A reset during loading keeps dispatch paused. The first completion replays events collected for the incoming world. Duplicate completion notifications have no effect.
+
+Ready plugin-owned templates retain their shared textures, but Starfield can restore their saved generated-face bits. After a successful load the drain re-resolves every ready template, including bases with no new 3D event, and restores the runtime override if it was cleared. This also covers presets with no AVM layers.
+
+Validation failures skip the assignment before mutation. An incompatible clone is rejected for that binding. A transient application or refresh failure allows up to three attempts. A composition or publication timeout after 30 seconds disables only that configured base for the process. Already-ready actors can run between polls. New compositions still require the global publication barrier to be idle. Submitted renderer carriers remain allocated for the process lifetime, including abandoned results. A violated engine ownership or thread contract still stops the runtime.
+
+There is no rollback of native headpart, morph or tint writes after a partial failure. The affected NPC may retain incomplete changes until restart. The save guard covers the generated-face bit only.

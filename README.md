@@ -58,11 +58,12 @@ pwsh -NoProfile -File .\tools\build-release.ps1
 
 ## Runtime verification
 
-`tools/verify.ps1` builds both debug DLLs and redirects installation into
+`tools/verify.ps1` builds the debug framework and private test DLLs and redirects installation into
 `build/verify-mods`. It runs the offline tests including a simulated harness
 with temporary saves, synthetic logs and a mock observer. The separate
-`OSFIdentityObserver.dll` is test-only. It has no install rule. The framework
-DLL is the only plugin in the release archive.
+`OSFIdentityObserver.dll` reads appearances and engine events. The optional
+`OSFIdentityMenuLoad.dll` can request one fixed alternate fixture at the main
+menu. Neither has an install rule. The framework DLL is the only plugin in the release archive.
 
 The live test targets Steam 1.16.244.0. It needs the sibling OSF Test Harness,
 its built plugin and capture helper, the pinned fixture, Auto Load and a
@@ -107,6 +108,38 @@ from an artifact directory, adding `--apply-only` for that shorter run.
 ```powershell
 python .\runtime\compare.py .\appearances
 ```
+
+### Recovery and same-process loads
+
+Add `-Lifecycle` to a full debug or release run. The active session attempts
+an empty-slot quickload, checks all live fields, saves one marked clone, then
+saves a second clone at scale 1.35. It quickloads the single clone, loads the
+pair by name, quickloads the single again, and returns to the main menu.
+The observer counts engine events and captures the actual actors after each
+load. Replay the same `compare.py` command to score these extra snapshots.
+
+For a second character in that process, pass `-AlternateSave` with an absolute
+path to a compatible, unmodded SFS and `-AlternateHash` with its SHA-256.
+The runner copies it into the disposable save directory after reaching the
+menu. The driver requests only `identityalternate` via the engine's named
+load path. The runner checks the changed character ID and a freshly summoned
+clone. Without these options the scenario ends at the menu.
+
+For fault testing, build the private variant and submit its exact hash.
+The build restores normal debug configuration after verification.
+
+```powershell
+pwsh -NoProfile -File .\tools\verify.ps1 -Recovery
+$digest = (Get-Content .\build\verified-debug.json -Raw | ConvertFrom-Json).recovery
+& $submit -Action script -ScriptPath (Resolve-Path '.\tools\test-runtime.ps1').Path `
+    -ScriptArgs @('-Lifecycle','-RecoveryHash',$digest,'-SkipBuild') -TimeoutSeconds 1800
+```
+
+The debug variant delays clone publication across a cell change, rejects one
+application transiently, holds a second template through the real timeout
+and leaves a third composition pending at menu reset. The runner checks
+the returning actor, the unrelated queued assignment and the reset.
+`-RecoveryHash` is incompatible with `-ReleasePackage`.
 
 ### Release and save types
 

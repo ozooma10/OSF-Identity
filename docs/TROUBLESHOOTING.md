@@ -83,7 +83,7 @@ In debug builds, per-NPC startup application and first-encounter AVM compositing
 ```text
 [NPCPresetApplicator] applied preset directly to base=...
 [FaceTextureCompositor] submitted ... generated face-texture requests ...
-[OverlayRuntime] face-texture composition finalized ...
+[FaceTextureCompositor] finalized generated face textures ...
 [OverlayRuntime] face-texture publication barrier cleared ...
 [OverlayRuntime] refreshed actor ref=... base=...
 ```
@@ -91,9 +91,9 @@ In debug builds, per-NPC startup application and first-encounter AVM compositing
 Other relevant messages:
 
 - `leveled actor inherited preset` - the placed actor uses a dynamically created `FFxxxxxx` NPC rather than the configured pack target. The runtime applies the preset with `faceNPC` pointing to the configured plugin base and reuses its composited face textures.
-- `waiting ref ... is no longer loaded; refresh skipped` - the actor unloaded before its catch-up refresh ran. Later 3D builds will use the already-applied `TESNPC` and generated FaceDB textures directly.
-- `native queue dropped task for base=...; retained for retry` - the task reached the wrong drain thread and will retry.
-- `face-texture composition timed out` / `face-texture publication barrier timed out` - the engine did not finish generating textures within 30 seconds; runtime compositing shuts down for safety.
+- `changed or unloaded, refresh skipped` means the actor left before refresh or the reference changed. A returning leveled actor can retry on its next 3D event.
+- `clone application retry` indicates a transient failure. After three attempts, or an incompatible race, the runtime rejects that actor binding for this world.
+- A composition or publication timeout after 30 seconds disables that configured base for this session. Other assignments remain eligible. New texture submissions wait for the engine publication barrier to clear. Affected NPCs can show partial changes until restart.
 - `byte gate failed` / `face-texture compositor contract failed closed; refusing to load the plugin` - the installed Starfield executable does not match the supported compositor contract (1.16.244). Use a matching OSF Identity build.
 - `save protection unavailable` - Identity skipped all assignments. Check the preceding `[FaceSaveGuard]` entry and confirm that the game is Steam 1.16.244.0 with its matching Address Library.
 
