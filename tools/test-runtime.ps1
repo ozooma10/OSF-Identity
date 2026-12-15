@@ -448,6 +448,9 @@ try {
     try { if ($script:Session) { $null = Save-Capture 'failure' } } catch { Write-Warning "Failure capture unavailable: $_" }
 } finally {
     try { if ($script:Session) { Stop-TestGame } } catch { $message += "; cleanup: $_"; $outcome = 'blocked'; $exitCode = 2 }
+    if ($script:SaveRoot -and $script:Run -and (Test-Path -LiteralPath (Join-Path $script:SaveRoot '.osf-test-harness.json'))) {
+        try { Remove-Item -LiteralPath $script:SaveRoot -Recurse -Force } catch { Write-Warning "Save cleanup skipped: $_" }
+    }
     if ($script:Run) { Finish-RunArtifacts $outcome $message }
     if ($lock) { $lock.Dispose() }
 }
