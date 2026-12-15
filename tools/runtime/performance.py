@@ -38,7 +38,8 @@ def decode(data, meta):
     require(0 < origin < meta["burstStart"] <= meta["observed"] <= meta["end"], "Invalid capture window")
     scale = 1e6 / hz
     trace, rows = [], defaultdict(list)
-    tasks, submitted = defaultdict(dict), {}
+    tasks, textures = defaultdict(dict), {}
+    pending = None
     for index, item in enumerate(ENTRY.iter_unpack(memoryview(data)[HEADER.size:]), 1):
         commit, tid, start, elapsed, own, subject, world, raw, ticket = item
         name = raw.partition(b"\0")[0].decode("ascii")
@@ -48,14 +49,36 @@ def decode(data, meta):
         if name in ("queue.run", "queue.wait"):
             require(ticket and ticket not in tasks[name], "Invalid or repeated task ticket")
             tasks[name][ticket] = (tid, subject, start, start + elapsed)
-        key = (subject, world)
+        # Composite jobs are serialized. Record the template, even if its
+        # submission was a continuation of another template's callback.
         if name == "engine.submit":
-            require(key not in submitted, "Duplicate texture submission")
-            submitted[key] = start
-        elif name == "texture.publish" and key in submitted:
-            delta = start + elapsed - submitted.pop(key)
-            require(delta >= 0, "Invalid texture publication order")
-            rows["texture.latency"].append((delta * scale, 0))
+            base = f"{subject:08X}"
+            require(pending is None and base not in textures, "Repeated or overlapping texture jobs")
+            pending = (subject, world)
+            begin, last, split, barrier, polls = start, start + elapsed, None, None, 0
+        elif name in ("engine.poll", "engine.finalize"):
+            require(pending == (subject, world) and split is None and start >= last,
+                    "Unpaired texture poll or finalization")
+            last = start + elapsed
+            if name == "engine.poll":
+                polls += 1
+            else:
+                require(polls, "Missing texture readiness poll")
+                split = last
+        elif name == "engine.barrier" and pending == (subject, world) and split is not None:
+            require(start >= split, "Publication barrier preceded finalization")
+            barrier = (tid, start, start + elapsed)
+        elif name == "texture.publish" and pending is not None:
+            require(pending == (subject, world) and barrier and tid == barrier[0] and start >= barrier[2],
+                    "Invalid texture publication order")
+            end = start + elapsed
+            job = dict(polls=polls, composition_us=(split-begin)*scale,
+                       publication_us=(end-split)*scale, total_us=(end-begin)*scale)
+            textures[base] = (job, split, barrier, end)
+            rows["texture.composition"].append((job["composition_us"], 0))
+            rows["texture.publication"].append((job["publication_us"], 0))
+            rows["texture.latency"].append((job["total_us"], 0))
+            pending = None
         rows[name].append((elapsed * scale, own * scale))
         if start >= meta["burstStart"] and subject == 0x124AD and name in ("engine.refresh", "apply.clone"):
             rows["burst." + name].append((elapsed * scale, own * scale))
@@ -70,7 +93,13 @@ def decode(data, meta):
     for ticket, (tid, subject, start, _) in tasks["queue.run"].items():
         wait = tasks["queue.wait"][ticket]
         require(wait[:2] == (tid, subject) and wait[3] <= start, "Mismatched dispatch")
-    require(not submitted and "texture.latency" in rows, "Unfinished texture publication")
+    require(pending is None and textures, "Unfinished texture publication")
+    for base, (job, split, barrier, end) in textures.items():
+        calls = [(tid, start, stop) for tid, subject, start, stop in tasks["queue.run"].values()
+                 if subject == int(base, 16) and split <= start <= barrier[1]]
+        require(any(tid == barrier[0] and stop >= end for tid, _, stop in calls),
+                "Texture barrier and publication require a later callback")
+        job["dispatches"] = len(calls)
     require(len(rows["burst.engine.refresh"]) >= 8 and len(rows["burst.apply.clone"]) >= 8,
             "Missing burst applications or refreshes")
     require(len(rows["save.suspend"]) == len(rows["engine.save"]) == len(rows["save.restore"])
@@ -78,7 +107,7 @@ def decode(data, meta):
     rows["burst.observed"].append(((meta["observed"] - meta["burstStart"]) * scale, 0))
     trace.append(dict(name="burst.observed", cat="observation", ph="X", pid=pid, tid=-1,
                       ts=(meta["burstStart"]-origin)*scale, dur=rows["burst.observed"][0][0]))
-    return rows, trace
+    return rows, trace, {base: values[0] for base, values in textures.items()}
 
 
 def summarize(rows):
@@ -86,7 +115,8 @@ def summarize(rows):
     for name, samples in rows.items():
         ordered = sorted(v for v, _ in samples)
         category = ("burst subset" if name.startswith("burst.") and name != "burst.observed" else
-                    "latency" if name in ("texture.latency", "queue.wait", "burst.observed") else
+                    "latency" if name in ("texture.composition", "texture.publication", "texture.latency",
+                                          "queue.wait", "burst.observed") else
                     "engine call" if name.startswith("engine.") else "Identity")
         result.append(dict(name=name, group=category, count=len(ordered), inclusive_us=sum(ordered),
                            self_us=sum(s for _, s in samples), mean_us=statistics.fmean(ordered),
@@ -161,9 +191,9 @@ def capture(folder):
     config = dict(machine=meta["machine"], runtime=session["gameVersion"], seed=baseline["fixture"],
                   observer=active["observer"], preset=active["sarahPreset"], all_saves=meta["allSaveTypes"],
                   packs=packs, schema=meta["schema"])
-    rows, trace = decode(data, meta)
+    rows, trace, textures = decode(data, meta)
     return dict(run=run["id"], config=config, dll=active["identity"], capture=meta["sha256"],
-                stages=summarize(rows), dispatch=dispatch_metrics(trace)), trace
+                stages=summarize(rows), dispatch=dispatch_metrics(trace), textures=textures), trace
 
 
 def analyze(folder, baseline=None):
@@ -173,8 +203,9 @@ def analyze(folder, baseline=None):
         old, _ = capture(baseline)
         require(result["run"] != old["run"] and result["capture"] != old["capture"], "Repeated trace")
         require(old["config"] == result["config"], "Incompatible machine, scenario, observer or inputs")
+        require(old["textures"].keys() == result["textures"].keys(), "Incompatible texture jobs")
         result["baseline"] = dict(run=old["run"], dll=old["dll"], capture=old["capture"],
-                                  dispatch=old["dispatch"])
+                                  dispatch=old["dispatch"], textures=old["textures"])
         before = {row["name"]: row for row in old["stages"]}
         for row in result["stages"]:
             ref = before.get(row["name"])
@@ -195,6 +226,19 @@ def report(result):
              "Small samples are descriptive. No FPS, GPU time or statistical significance is inferred."]
     if "baseline" in result:
         lines += ["", f"Compared to {result['baseline']['run']}. Positive timing deltas are slower."]
+    lines += ["", "## Face textures", "",
+              "Composition runs from submission through finalization. Publication runs from that return "
+              "through generated-face enablement. Both include scheduling. Dispatches count native callbacks "
+              "starting during publication. Paired values show before → current.", "",
+              "| Base | Polls | Dispatches | Composition (ms) | Publication (ms) | Total (ms) |",
+              "|---|---:|---:|---:|---:|---:|"]
+    for base, job in result["textures"].items():
+        prior = result.get("baseline", {}).get("textures", {}).get(base)
+        cells = [base]
+        for field in ("polls", "dispatches", "composition_us", "publication_us", "total_us"):
+            cells.append(" → ".join(f"{j[field]/1000:.2f}" if field.endswith("_us") else str(j[field])
+                                   for j in (prior, job) if j))
+        lines.append("| " + " | ".join(cells) + " |")
     lines += ["", "## Eight-clone dispatch", "",
               "The interval starts at the first post and ends when the last callback returns. "
               "Gaps include time before new actors become ready. The time budget limits starting additional "

@@ -86,6 +86,8 @@ Live deltas require matching machine, game version, seed save, preset, pack hash
 
 ### Comparing scheduling changes
 
+The face texture table matches configured base IDs even if actor arrival order changes. Composition starts at submission and ends when finalization returns. Publication ends when Identity enables the generated-face flag. The scorer requires a readiness poll and a later callback containing both the idle check and the flag write. Compare dispatch counts, elapsed times and the order of the initial jobs separately. Neither interval measures GPU time or time to the first visible frame.
+
 The dispatch table pairs each `queue.wait` with one `queue.run` by ticket and counts the leveled template refreshes inside those callbacks. A single callback can contain several steps. Compare the eight refreshes from first post through final callback, total wait, longest gap and longest callback. The gaps include actor arrival and engine scheduling. A longer callback may be doing more work. The console-to-observer interval also includes fixture setup and polling.
 
 The pump skips work during a reservation. `queue.take` includes selection attempts within the drain as well as worker attempts. Use total time and call count together. For an existing capture, use the current scorer with `--output` to derive the same metrics without replacing its original report.

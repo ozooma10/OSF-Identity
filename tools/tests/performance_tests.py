@@ -10,16 +10,22 @@ from tools.runtime import performance as live
 
 def fake_trace(pid, hz, start):
     spans = [(name, 0) for name in sorted(live.REQUIRED - {"queue.run", "queue.wait", "texture.publish",
+                                                         "engine.submit", "engine.finalize", "engine.poll",
                                                          "apply.clone", "engine.refresh"})]
     spans += [("save.suspend", 0), ("engine.save", 0), ("save.restore", 0)] * 2
     spans += [("apply.template", 0)] * 6
-    spans += [("texture.publish", 0)]
+    spans += [("engine.submit", 0), ("engine.poll", 0), ("engine.finalize", 0),
+              ("queue.wait", 5), ("engine.barrier", 0), ("texture.publish", 0), ("queue.run", 5)]
+    pre_burst = len(spans)
     for ticket in range(1, 5):
         spans += [("queue.wait", ticket)] + [("apply.clone", 0), ("engine.refresh", 0)] * 2 + [("queue.run", ticket)]
     data = live.HEADER.pack(b"OSFIDP01", pid, live.LIMIT, hz, max(1, start-10*hz), len(spans), 0)
     for i, (name, ticket) in enumerate(spans, 1):
         task = name == "queue.run"
-        data += live.ENTRY.pack(i, 12, start+i*3 - (12 if task else 0), 14 if task else 2, 0 if name == "queue.wait" else 1,
+        # The publication callback contains the idle check and the flag write.
+        ts = start + (i-pre_burst-1)*3
+        prefix = (6 if ticket == 5 else 12) if task else 0
+        data += live.ENTRY.pack(i, 12, ts-prefix, prefix+2, 0 if name == "queue.wait" else 1,
                                 0x124AD, 2, name.encode(), ticket)
     return data
 
@@ -31,13 +37,15 @@ class TraceTests(unittest.TestCase):
                          allSaveTypes=True)
 
     def test_units_and_latency(self):
-        rows, trace = live.decode(self.data, self.meta)
+        rows, trace, _ = live.decode(self.data, self.meta)
         summary = {r["name"]: r for r in live.summarize(rows)}
         self.assertEqual(summary["engine.save"]["count"], 3)
         self.assertEqual(summary["queue.wait"]["self_us"], 0)
         self.assertEqual(summary["queue.wait"]["median_us"], .2)
         self.assertEqual(summary["apply.template"]["count"], 7)
-        self.assertGreater(summary["texture.latency"]["median_us"], 0)
+        self.assertAlmostEqual(summary["texture.latency"]["median_us"], 1.7)
+        self.assertAlmostEqual(summary["texture.composition"]["median_us"], .8)
+        self.assertAlmostEqual(summary["texture.publication"]["median_us"], .9)
         self.assertEqual(trace[0]["dur"], .2)
         self.assertEqual(trace[0]["args"]["self_us"], .1)
 
@@ -50,8 +58,27 @@ class TraceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             live.decode(self.data[:-1], self.meta)
 
+    def test_texture_jobs(self):
+        _, _, jobs = live.decode(self.data, self.meta)
+        job = jobs["000124AD"]
+        self.assertEqual(job["polls"], 1)
+        self.assertAlmostEqual(job["total_us"], 1.7)
+        self.assertAlmostEqual(job["publication_us"], .9)
+        self.assertEqual(job["dispatches"], 1)
+        with self.assertRaisesRegex(ValueError, "finalization"):
+            live.decode(self.data.replace(b"engine.submit", b"engine.poll\0\0"), self.meta)
+        with self.assertRaisesRegex(ValueError, "publication order"):
+            live.decode(self.data.replace(b"engine.barrier", b"event.observe\0"), self.meta)
+        changed = bytearray(self.data)
+        # Move the publishing callback to a different thread than the idle check.
+        for i, entry in enumerate(live.ENTRY.iter_unpack(memoryview(changed)[live.HEADER.size:])):
+            if entry[-1] == 5:
+                changed[live.HEADER.size + i * live.ENTRY.size + 4] = 13
+        with self.assertRaisesRegex(ValueError, "later callback"):
+            live.decode(changed, self.meta)
+
     def test_burst_counts_refreshes_per_dispatch(self):
-        _, trace = live.decode(self.data, self.meta)
+        _, trace, _ = live.decode(self.data, self.meta)
         summary = live.dispatch_metrics(trace)
         self.assertEqual(summary["posts"], 4)
         self.assertEqual(summary["refreshes"], 8)
