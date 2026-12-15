@@ -7,6 +7,10 @@ param(
     [ValidatePattern('^\d{8}-\d{6}-\d{3}-IdentityBackgroundSmoke$')][string]$ControlForRun,
     [string]$ReleasePackage,
     [switch]$AllSaveTypes,
+    [switch]$Lifecycle,
+    [string]$AlternateSave,
+    [ValidatePattern('^[0-9A-F]{64}$')][string]$AlternateHash,
+    [ValidatePattern('^[0-9A-F]{64}$')][string]$RecoveryHash,
     [switch]$SkipBuild,
     [switch]$SkipRevertCheck
 )
@@ -30,6 +34,7 @@ $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 [IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
 $builtDll = Join-Path $repoRoot 'build\windows\x64\debug\OSF Identity.dll'
 $observer = Join-Path $repoRoot 'build\windows\x64\debug\OSFIdentityObserver.dll'
+$menuDriver = Join-Path $repoRoot 'build\windows\x64\debug\OSFIdentityMenuLoad.dll'
 $harnessDll = Join-Path $HarnessRoot 'build\bin\OSFTestHarness.dll'
 
 function Read-SharedText([string]$Path) {
@@ -135,6 +140,7 @@ $TranslationRegistration = $false
 . (Join-Path $HarnessRoot 'scripts\Reports.ps1')
 . (Join-Path $PSScriptRoot 'runtime\Runtime.ps1')
 . (Join-Path $PSScriptRoot 'runtime\Payload.ps1')
+. (Join-Path $PSScriptRoot 'runtime\Lifecycle.ps1')
 
 $saveOwner = $null
 $script:SaveRoot = $null
@@ -156,6 +162,16 @@ try {
     $script:Run.revertRequested = -not $SkipRevertCheck
     $script:Run.saveCleanup = 'not-created'
     $script:Run.allSaveTypes = [bool]$AllSaveTypes
+    $script:Run.lifecycleRequested = [bool]$Lifecycle
+    if ($AlternateHash -or $AlternateSave) {
+        if (!$Lifecycle -or !$AlternateHash -or !$AlternateSave -or
+            [IO.Path]::GetExtension($AlternateSave) -ine '.sfs' -or
+            (Get-FileHash -LiteralPath $AlternateSave).Hash -cne $AlternateHash) {
+            throw '[blocked] Alternate character requires Lifecycle and a matching pinned SFS.'
+        }
+    }
+    if ($Lifecycle -and ($SkipRevertCheck -or $ControlForRun)) { throw '[blocked] Lifecycle requires a full run.' }
+    if ($RecoveryHash -and (!$Lifecycle -or $ReleasePackage)) { throw '[blocked] Fault injection is private to lifecycle tests.' }
     if ($AllSaveTypes -and ($SkipRevertCheck -or $ControlForRun)) { throw '[blocked] All save types require a full appearance run.' }
     if ($ControlForRun -and $ReleasePackage) { throw '[blocked] A control must run without Identity.' }
     if ($ControlForRun -and $SkipRevertCheck) { throw '[blocked] A control requires a reload.' }
@@ -175,7 +191,7 @@ try {
     Copy-Tree (Join-Path $PSScriptRoot 'runtime') (Join-Path $script:Run.path 'runtime')
 
     if (-not $SkipBuild) {
-        $verification = @{}
+        $verification = @{ Recovery=[bool]$RecoveryHash }
         if (-not $ControlForRun -and $SarahPreset -ne 'Smoke') { $verification.NexusDownloads = Join-Path $script:Config.MO2 'downloads' }
         & (Join-Path $PSScriptRoot 'verify.ps1') @verification
         if ($LASTEXITCODE -ne 0) { throw '[blocked] Verification failed.' }
@@ -184,8 +200,15 @@ try {
     if ($ReleasePackage) {
         $builtDll = Get-IdentityRelease $ReleasePackage
         $expectedHashes['OSF Identity.dll'] = $script:Run.release.dll
+    } elseif ($RecoveryHash) {
+        $builtDll = Join-Path $repoRoot 'build\recovery\OSF Identity.dll'
+        if ($expectedHashes['recovery'] -cne $RecoveryHash) { throw '[blocked] Run tools\verify.ps1 -Recovery and use its recovery hash.' }
+        $expectedHashes['OSF Identity.dll'] = $RecoveryHash
+        $script:Run.recoveryHash = $RecoveryHash
     }
-    foreach ($binary in @($builtDll, $observer)) {
+    $binaries = @($builtDll, $observer)
+    if ($AlternateSave) { $binaries += $menuDriver }
+    foreach ($binary in $binaries) {
         $name = Split-Path $binary -Leaf
         if (-not $expectedHashes -or -not (Test-Path -LiteralPath $binary -PathType Leaf) -or
             (Get-FileHash -LiteralPath $binary).Hash -cne $expectedHashes[$name]) {
@@ -333,7 +356,8 @@ try {
 
         # Freeze AI before summoning so actors stay framed and cannot enter combat or block saving.
         $null = Invoke-ConsoleCommand 'tai'
-        $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1'
+        if ($RecoveryHash) { Invoke-IdentityReentry }
+        else { $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1' }
         $null = Invoke-ConsoleCommand 'player.placeatme 00005638 1'
 
         if ($ReleasePackage) {
@@ -382,6 +406,7 @@ try {
             Assert-Test ((Get-IdentityClonePairs $afterSummonLog)[$firstRef] -eq $firstBase) 'Refresh matched the saved clone'
         }
         if (-not $SkipRevertCheck) {
+            if ($Lifecycle) { Test-IdentityRefusedLoad }
             Save-IdentityGame 'osfidentitytest'
             Assert-IdentityResumed 'save'
             if ($AllSaveTypes) {
@@ -393,6 +418,8 @@ try {
                 }
             }
         }
+
+        if ($Lifecycle) { Invoke-IdentityReloads }
 
         # Teleport to New Atlantis Lodge for natural indoor lighting and capture Sarah (plugin-owned + bold AVM)
         # alongside a second leveled Star Wars NPC clone (000124AD -> second FFxxxxxx, exercising the kReady fast-path).
@@ -431,7 +458,7 @@ try {
         $null = Invoke-ConsoleCommand 'player.setangle x 0'
         $null = Invoke-ConsoleCommand 'player.setangle z 270'
 
-        if ($ReleasePackage) {
+        if ($ReleasePackage -or $Lifecycle) {
             Assert-IdentityLodgeClone $firstRef $firstBase
         } else {
             $afterLodgeLog = Wait-Observed 'Leveled Star Wars NPC Clone 2 refreshed via kReady fast-path in Lodge' {
@@ -452,6 +479,7 @@ try {
         Place-ActorAt '00005986' ($px - 1.25) ($py + 0.05) 90
         Start-Sleep -Seconds 2
         $null = Save-Capture 'active-avm-closeup'
+        if ($Lifecycle) { Invoke-IdentityMenu }
 
         $activeLog = Read-SharedText $identityLogPath
         Copy-Item -LiteralPath $identityLogPath -Destination (Join-Path $script:Run.path 'active.log')
@@ -510,6 +538,10 @@ try {
     $script:Run.appearanceComparison = $comparison
     if ($comparisonCode -eq 2) { throw "[blocked] Incomplete comparison: $($comparison.error)" }
     $mismatches = @($comparison.checks | Where-Object { -not $_.passed } | ForEach-Object { "$($_.phase)/$($_.target)" })
+    if ($Lifecycle) {
+        if (!$comparison.ContainsKey('lifecycle')) { throw '[blocked] Missing lifecycle results.' }
+        $mismatches += @($comparison.lifecycle.Keys | Where-Object { !$comparison.lifecycle[$_] })
+    }
     Assert-Test ($comparisonCode -eq 0 -and $comparison.outcome -eq 'passed') "Appearance comparison. Mismatches [$($mismatches -join ', ')]" $comparison
     $outcome = 'passed'
     $message = if ($ControlForRun) { 'Control matched baseline before and after reloading without Identity.' }
@@ -521,6 +553,11 @@ try {
     $message = $_.Exception.Message
     if ($message.StartsWith('[failed]')) { $outcome = 'failed'; $exitCode = 1 }
     Write-Warning $_.ScriptStackTrace
+    try {
+        if ($script:Session -and (Get-OwnedGame) -and $script:Capture.identity) {
+            Copy-Item -LiteralPath (Join-Path $script:Run.logs 'OSF Identity.log') -Destination (Join-Path $script:Run.path 'failure-identity.log')
+        }
+    } catch { Write-Warning "Identity log unavailable. $_" }
     try { if ($script:Session -and (Get-OwnedGame)) { $null = Save-Capture 'failure' } } catch { Write-Warning "Failure capture unavailable: $_" }
 } finally {
     try {
@@ -571,6 +608,15 @@ try {
                         "| $($check.phase) | $($check.target) | $status | $($check.detail.changedFields -join ', ') |"
                     }
                     foreach ($skipped in $comparison.skipped) { "| $skipped | All | Skipped | |" }
+                    if ($comparison.ContainsKey('lifecycle')) {
+                        ''
+                        '## Same-process checks'
+                        ''
+                        foreach ($test in $comparison.lifecycle.Keys) {
+                            $status = if ($comparison.lifecycle[$test]) { 'Pass' } else { 'Fail' }
+                            "- $test — $status"
+                        }
+                    }
                 )
                 Add-Content -LiteralPath $report -Value $rows
             }

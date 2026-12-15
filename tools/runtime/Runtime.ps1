@@ -64,7 +64,9 @@ function Start-IdentitySession([string]$Phase, [bool]$WithIdentity, [string]$Cap
     $null = Start-TestGame -RequiredTestMods @($testName)
     $game = Get-OwnedGame
     $hashes = @{}
-    foreach ($dll in @('OSFIdentityObserver.dll','OSF Identity.dll')) {
+    $modules = @('OSFIdentityObserver.dll','OSF Identity.dll')
+    if ($AlternateSave -and $Phase -eq 'active') { $modules += 'OSFIdentityMenuLoad.dll' }
+    foreach ($dll in $modules) {
         $loaded = @($game.Modules | Where-Object ModuleName -IEQ $dll)
         if ($dll -eq 'OSF Identity.dll' -and -not $WithIdentity) {
             Assert-Test ($loaded.Count -eq 0) "$Phase has no Identity framework loaded"
@@ -83,6 +85,12 @@ function Start-IdentitySession([string]$Phase, [bool]$WithIdentity, [string]$Cap
         identity=$hashes['OSF Identity.dll']; observer=$hashes['OSFIdentityObserver.dll']
     }
     if ($ControlForRun) { $script:Capture.sourceRun = $ControlForRun }
+    if ($Phase -eq 'active' -and $Lifecycle) {
+        $script:Capture.lifecycle = $true
+        $script:Capture.recovery = [bool]$RecoveryHash
+        $script:Capture.alternate = $AlternateHash
+        $script:Capture.driver = $hashes['OSFIdentityMenuLoad.dll']
+    }
     Write-JsonFile (Join-Path $script:Run.path "$CaptureName-session.json") $script:Session
 }
 
@@ -245,8 +253,10 @@ function Save-IdentitySlot([ValidateSet('quick','auto')][string]$Kind) {
 function Assert-IdentityResumed([string]$Kind) {
     $resumed = Get-IdentitySnapshot
     Write-JsonFile (Join-Path $snapshotDir "after-$Kind.json") $resumed
+    $message = if ($Kind -eq 'refusal') { 'All live appearances survived a refused load' }
+        else { "All live appearances survived the save ($Kind)" }
     Assert-Test (($resumed | ConvertTo-Json -Depth 20 -Compress) -ceq
-        ($script:Capture.snapshot | ConvertTo-Json -Depth 20 -Compress)) "All live appearances survived the save ($Kind)"
+        ($script:Capture.snapshot | ConvertTo-Json -Depth 20 -Compress)) $message
 }
 
 function Set-IdentityFixture([string]$Name, [string]$Expected=$script:Capture.saved, [string]$Label=$Name) {

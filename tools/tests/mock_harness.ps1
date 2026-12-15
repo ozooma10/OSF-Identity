@@ -83,6 +83,27 @@ function Stop-TestGame {
     $script:Session=$null
 }
 function Invoke-ConsoleCommand($Text) {
+    if ($Lifecycle -and $script:currentPhase -eq 'active') {
+        if ($Text -in @('qload','load identitypair','savequit')) {
+            $mail = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\OSFIdentityObserver-$($script:Session.pid)")
+            $view = $mail.CreateViewAccessor()
+            try {
+                if ($Text -eq 'savequit') {
+                    $view.Write(1MB-8, [int]1)
+                    $view.Write(1MB-4, [int]1)
+                } elseif (!(Test-Path "$script:SaveRoot\Quicksave0_123.sfs")) {
+                    $view.Write(1MB-12, [int]1)
+                } else {
+                    $view.Write(1MB-16, [int]($view.ReadInt32(1MB-16) + 1))
+                    $sample = if ($Text -eq 'qload') { 'active' } else { 'pair' }
+                    if ($Text -eq 'qload' -and $script:mode -eq 'lost-after-quickload') { $sample = 'lost' }
+                    [IO.File]::WriteAllText("$HarnessRoot\phase", $sample)
+                }
+            } finally { $view.Dispose(); $mail.Dispose() }
+        }
+        if ($Text -eq 'player.placeatme 000124AD 1 1') { [IO.File]::WriteAllText("$HarnessRoot\phase", 'unmarked') }
+        if ($Text -like '*.setscale 1.35') { [IO.File]::WriteAllText("$HarnessRoot\phase", 'pair') }
+    }
     if ($Text -like '*.setscale 1.25') { [IO.File]::WriteAllText("$HarnessRoot\phase", 'baseline') }
     if ($Text -match '^save (\w+)$') { $Text | Set-Content "$script:SaveRoot\$($Matches[1]).sfs" }
     if ($Text -eq 'qsave') { $Text | Set-Content "$script:SaveRoot\Quicksave0_123.sfs" }
@@ -92,7 +113,7 @@ function Invoke-ConsoleCommand($Text) {
     }
     if ($Text -like 'coc *') { $script:cell=80 }
     if ($script:cell -eq 80 -and $Text -like 'player.placeatme*') {
-        if ($ReleasePackage) { [IO.File]::WriteAllText("$HarnessRoot\phase", 'lodge') }
+        if ($ReleasePackage -or $Lifecycle) { [IO.File]::WriteAllText("$HarnessRoot\phase", 'lodge') }
         Get-Content "$HarnessRoot\lodge.log" | Add-Content "$script:ArtifactRoot\OSF Identity.log"
     }
 }

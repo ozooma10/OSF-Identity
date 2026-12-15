@@ -189,6 +189,64 @@ def compare(samples, apply_only=False, presets=None, control=False, all_saves=Fa
     return results
 
 
+def score_lifecycle(directory, active):
+    def read(name):
+        return json.loads((directory / f"{name}.json").read_text(encoding="utf-8-sig"))
+
+    events = read("lifecycle")
+    require(events["session"] == active["session"], "Lifecycle session changed")
+    expected = active["snapshot"]
+    clone = expected["clones"][0]
+    quick = active.get("extraSaves", events)["quick"]
+    require(quick["command"] == "qsave" and digest(quick["sha256"]) and digest(events["pair"])
+            and len({events["pair"], quick["sha256"], active["saved"], active["fixture"]}) == 4,
+            "Missing distinct lifecycle saves")
+    checks = {}
+    start, last = events["start"], events["refused"]
+    checks["refusal"] = (last["refusals"] > start["refusals"] and last["loads"] == start["loads"]
+                         and last["resets"] == start["resets"] and read("after-refusal") == expected)
+    for label, scales in (("pair", [125, 135]), ("quick-one", [125]),
+                          ("named-pair", [125, 135]), ("quick-two", [125])):
+        snapshot = read(label)
+        rows = snapshot["clones"]
+        require(len(rows) == len(scales), f"{label}: missing or ambiguous clones")
+        valid = (snapshot["cell"] == expected["cell"] and snapshot["actors"] == expected["actors"]
+                 and sorted(row["scale"] for row in rows) == scales
+                 and all(len({row[k] for row in rows}) == len(rows) for k in ("base", "ref"))
+                 and all(row["loaded"] is True and row["appearance"] == clone["appearance"]
+                         and all(0xFF000000 < row[k] <= 0xFFFFFFFF for k in ("base", "ref")) for row in rows))
+        if label != "pair":
+            current = events[label]
+            valid = valid and current["loads"] == last["loads"] + 1
+            last = current
+        checks[label] = valid
+    lodge = read("lodge-clone")
+    checks["lodge"] = (lodge["loaded"] is True and lodge["appearance"] == clone["appearance"]
+                       and all(lodge[k] != clone[k] for k in ("base", "ref")))
+    menu = events["menu"]
+    checks["menu"] = menu["menus"] > last["menus"] and menu["resets"] > last["resets"]
+    if active.get("alternate"):
+        require(digest(active["alternate"]) and digest(active["driver"]), "Unverified alternate save or driver")
+        other = read("alternate")
+        require(len(other["clones"]) == 1, "Missing alternate clone")
+        spawned = other["clones"][0]
+        checks["alternate"] = (other["character"] & 0xFFFFFFFF != expected["character"] & 0xFFFFFFFF
+                               and other["cell"] != 0
+                               and events["alternate"]["loads"] == menu["loads"] + 1
+                               and spawned["loaded"] is True and spawned["appearance"] == clone["appearance"])
+    if active["recovery"]:
+        fault = events["recovery"]
+        held, returned = read("held"), read("returned")
+        require(len(held["clones"]) == len(returned["clones"]) == 1, "Missing recovery actor")
+        checks["reentry"] = (held["cell"] == returned["cell"] == fault["cell"] != fault["away"]
+                             and held["clones"][0]["ref"] == clone["ref"]
+                             and returned["clones"][0] == clone)
+        post = read("timeout")
+        checks["timeout"] = (post["timeoutBaseGenerated"] is False and fault["timeoutBase"] == 0x124A4
+                             and post["actors"]["json"]["appearance"] == expected["actors"]["json"]["appearance"])
+    return checks
+
+
 def score(directory, apply_only=False, control=False, all_saves=False):
     report = {"skipped": PHASES[2:] if apply_only else [], "checks": []}
     try:
@@ -210,6 +268,9 @@ def score(directory, apply_only=False, control=False, all_saves=False):
             report["liveAfterSave"] = live
             report["afterSaveMatches"] = all(live.values())
             passed = passed and report["afterSaveMatches"]
+            if inputs["active"].get("lifecycle"):
+                report["lifecycle"] = score_lifecycle(directory, inputs["active"])
+                passed = passed and all(report["lifecycle"].values())
         report["outcome"] = "passed" if passed else "failed"
     except (ValueError, OSError, KeyError, TypeError, OverflowError) as exc:
         report.update(outcome="blocked", error=str(exc))

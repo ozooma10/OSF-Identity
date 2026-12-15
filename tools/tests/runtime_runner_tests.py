@@ -122,6 +122,29 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report["saveCleanup"], "removed")
         self.assertFalse((self.shared / "test-run").exists())
 
+    def setup_lifecycle(self):
+        one = self.snapshots["active"]
+        new = dict(one["clones"][0], ref=0xFF001230, base=0xFF001231, scale=100)
+        self.snapshots["unmarked"] = dict(one, clones=[*one["clones"], new])
+        self.snapshots["pair"] = dict(one, clones=[*one["clones"], dict(new, scale=135)])
+        self.snapshots["lodge"] = dict(one, cell=80, clones=[new])
+
+    def test_lifecycle_run_and_replay(self):
+        self.setup_lifecycle()
+        result = self.run_mock("normal", 0, "-Lifecycle", "-AllSaveTypes")
+        report = result["appearanceComparison"]
+        self.assertTrue(all(report["lifecycle"].values()))
+        self.assertEqual(len(report["checks"]), 60)
+        self.assertEqual(json.loads(json.dumps(score(self.root / "out/appearances"))), report)
+
+    def test_lifecycle_catches_loss_on_quickload(self):
+        self.setup_lifecycle()
+        lost = self.snapshots["lost"] = json.loads(json.dumps(self.snapshots["active"]))
+        lost["actors"]["andreja"]["appearance"]["generatedFace"] = False
+        result = self.run_mock("lost-after-quickload", 1, "-Lifecycle")
+        self.assertIn("andreja appearance changed in quick-one [generatedFace]", result["message"])
+        self.assertEqual(result["saveCleanup"], "removed")
+
     def release_package(self, data=b"release"):
         dll = self.root / "build/windows/x64/releasedbg/OSF Identity.dll"
         dll.parent.mkdir()
@@ -135,6 +158,22 @@ class RunnerTests(unittest.TestCase):
     def test_release_mismatch_blocks_before_launch(self):
         result = self.run_mock("normal", 2, "-ReleasePackage", self.release_package(b"changed"))
         self.assertIn("Release DLL hash mismatch", result["message"])
+        self.assertEqual(result["saveCleanup"], "not-created")
+
+    def test_lifecycle_preflight(self):
+        result = self.run_mock("normal", 2, "-Lifecycle", "-SkipRevertCheck")
+        self.assertIn("Lifecycle requires a full run", result["message"])
+        self.assertEqual(result["saveCleanup"], "not-created")
+
+    def test_injection_rejects_release(self):
+        result = self.run_mock("normal", 2, "-Lifecycle", "-RecoveryHash", "A"*64,
+                               "-ReleasePackage", self.release_package())
+        self.assertIn("Fault injection is private", result["message"])
+        self.assertEqual(result["saveCleanup"], "not-created")
+
+    def test_alternate_needs_pin(self):
+        result = self.run_mock("normal", 2, "-Lifecycle", "-AlternateSave", "unknown.sfs")
+        self.assertIn("matching pinned SFS", result["message"])
         self.assertEqual(result["saveCleanup"], "not-created")
 
     def test_release_with_three_distinct_save_types(self):

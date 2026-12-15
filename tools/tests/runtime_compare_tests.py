@@ -58,6 +58,58 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(len(checks), 24)
         self.assertTrue(all(c["passed"] for c in checks))
 
+    def test_lifecycle_requires_actual_world_changes_and_matching_actors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            def write(name, sample):
+                (root / f"{name}.json").write_text(json.dumps(sample))
+
+            active = self.samples["active"]
+            active.update(lifecycle=True, recovery=True, alternate="D"*64, driver="E"*64)
+            snap = active["snapshot"]
+            snap.update(character=100, timeoutBaseGenerated=False)
+            clone = snap["clones"][0]
+            pair = dict(snap, clones=[clone, dict(clone, ref=0xFF007777, base=0xFF007778, scale=135)])
+            for name, sample in self.samples.items():
+                write(name, sample)
+            for name in ("after-save", "after-refusal", "quick-one", "quick-two", "returned", "timeout"):
+                write(name, snap)
+            write("held", dict(snap, clones=[dict(clone, appearance=original())]))
+            write("pair", pair)
+            write("named-pair", pair)
+            write("alternate", dict(snap, character=101))
+            write("lodge-clone", pair["clones"][1])
+            events = dict(session=active["session"], pair="A"*64,
+                          quick=dict(command="qsave", sha256="F"*64),
+                          recovery=dict(cell=42, away=85, timeoutBase=0x124A4))
+            for index, name in enumerate(("start", "refused", "quick-one", "named-pair", "quick-two", "menu", "alternate")):
+                events[name] = dict(loads=(1, 1, 2, 3, 4, 4, 5)[index], refusals=int(index > 0),
+                                    menus=int(index >= 5), resets=int(index >= 5))
+            write("lifecycle", events)
+            self.assertEqual(score(root)["outcome"], "passed")
+            # First same-process live quickload kept the clone and all morphs
+            # intact but restored the on-disk bit on four plugin-owned bases.
+            lost = copy.deepcopy(snap)
+            for name in ("sarah", "andreja", "json", "noLayers"):
+                lost["actors"][name]["appearance"]["generatedFace"] = False
+            write("quick-one", lost)
+            self.assertEqual(score(root)["outcome"], "failed")
+            self.assertFalse(score(root)["lifecycle"]["quick-one"])
+            write("quick-one", snap)
+            events["quick-one"]["loads"] = 1
+            write("lifecycle", events)
+            write("alternate", dict(snap, character=100 + 2**32))
+            write("timeout", dict(snap, timeoutBaseGenerated=True))
+            pair["clones"][1]["scale"] = 125
+            write("named-pair", pair)
+            result = score(root)
+            self.assertEqual(result["outcome"], "failed")
+            for key in ("quick-one", "named-pair", "alternate", "timeout"):
+                self.assertFalse(result["lifecycle"][key])
+            (root / "quick-two.json").unlink()
+            self.assertEqual(score(root)["outcome"], "blocked")
+
     def test_retained_clone_even_when_log_reports_empty(self):
         self.samples["removed"]["snapshot"]["clones"][0]["appearance"] = (
             self.samples["active"]["snapshot"]["clones"][0]["appearance"])

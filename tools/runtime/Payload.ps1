@@ -53,6 +53,9 @@ function Get-IdentityPayload {
     $fallbackFile = if ($SarahPreset -eq 'Hana') { '00005983.json' } else { '00005983.npc' }
     $entries = @(
         @{source=$builtDll; relative='SFSE\Plugins\OSF Identity.dll'; phases=@('active','fallback','removed')}
+        if ($AlternateSave) {
+            @{source=$menuDriver; relative='SFSE\Plugins\OSFIdentityMenuLoad.dll'; phases=@('active')}
+        }
         foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File) {
             $relative = [IO.Path]::GetRelativePath($root, $file.FullName)
             $phases = @('active')
