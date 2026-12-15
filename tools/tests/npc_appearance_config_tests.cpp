@@ -2,6 +2,7 @@
 #include "Config/Config.h"
 #include "Config/RuntimeFormID.h"
 #include "Runtime/GeneratedFaceFlags.h"
+#include "Runtime/OverlayPlan.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -76,6 +77,108 @@ namespace
 
 int main()
 {
+    {
+        using Plan = Runtime::OverlayPlan;
+        using R = Plan::Result;
+        using T = Plan::Transition;
+        using S = Plan::Stage;
+        Plan plan;
+        const Plan::Binding clone{ 11, 0xFF001111, 1, 10, 20 };
+        const Plan::Binding next{ 12, 0xFF001112, 2, 30, 40 };
+        const Plan::Binding third{ 13, 0xFF001113, 3, 50, 60 };
+        const auto take = [&] { return plan.Take().value(); };
+        plan.Add(1, 101, true);
+        plan.Add(2, 102, false);
+        plan.Add(3, 103, true);
+        Check(plan.Observe(clone) && !plan.Observe(clone), "duplicate 3D coalesced");
+        auto step = take();
+        Check(step.stage == S::Submit && !plan.Take(), "only one actor task dispatched");
+        plan.Drop(step);
+        Check(!plan.Finish(step, R::Submitted) && plan.Pending(), "dropped step cannot complete");
+        const auto start = Plan::Clock::now();
+        plan.Finish(take(), R::Submitted, start);
+        step = take();
+        Check(step.stage == S::Compose && !step.Expired(start + std::chrono::seconds(29)) &&
+              step.Expired(start + std::chrono::seconds(30)), "composition deadline");
+        plan.Finish(step, R::Finalized);
+        step = take();
+        Check(step.stage == S::Publish && !step.barrierArmed, "first publication step waits");
+        plan.Finish(step, R::Wait);
+        step = take();
+        Check(step.barrierArmed, "publication barrier armed on later drain");
+        plan.Finish(step, R::Ready);
+        plan.Finish(take(), R::Unloaded);
+        Check(!plan.Pending() && !plan.Outcome(clone) && plan.Observe(clone), "unloaded clone eligible on return");
+        step = take();
+        Check(step.stage == S::Ready && step.attempt == 1, "reentry reuses published template");
+        plan.Observe(clone);
+        plan.Finish(step, R::Unloaded);
+        Check(plan.Pending() && !plan.Outcome(clone), "3D event during unload check survives");
+        step = take();
+        plan.Finish(step, R::Retry);
+        Check(!plan.Outcome(clone) && plan.Pending(), "failed clone not marked complete");
+        step = take();
+        Check(step.attempt == 2, "transient failure retried");
+        plan.Observe(clone);
+        plan.Finish(step, R::Applied);
+        Check(!plan.Pending(), "own refresh event does not repeat a completed application");
+        Check(plan.Outcome(clone) == R::Applied && !plan.Observe(clone), "success coalesces later event");
+        plan.Observe(next);
+        step = take();
+        plan.TransitionWorld(T::BeginLoad);
+        Check(!plan.Current(step) && !plan.Take(), "load suspends dispatch and fences old callback");
+        plan.TransitionWorld(T::Refused);
+        Check(plan.Outcome(clone) == R::Applied && plan.Pending(), "refused load preserves pending work and receipts");
+        step = take();
+        plan.Finish(step, R::Rejected);
+        Check(plan.Outcome(next) == R::Rejected && !plan.Pending(), "rejection is terminal and distinct from success");
+        auto replacement = next;
+        ++replacement.baseToken;
+        Check(plan.Observe(replacement), "new base token retries same ID");
+        for (unsigned i = 0; i < Plan::maxAttempts; ++i) plan.Finish(take(), R::Retry);
+        Check(plan.Outcome(replacement) == R::Rejected && !plan.Pending(), "transient retries bounded");
+        plan.TransitionWorld(T::BeginLoad);
+        plan.TransitionWorld(T::Reset);
+        plan.Observe(clone);
+        Check(plan.Loading() && !plan.Take(), "reset during load preserves suspension");
+        plan.TransitionWorld(T::Loaded);
+        unsigned rebound{};
+        while ((step = take()).stage == S::Rebind) {
+            rebound |= 1u << step.id;
+            plan.Finish(step, R::Ready);
+        }
+        Check(rebound == 6, "ready bases regain their generated flags even without 3D events");
+        Check(!plan.Outcome(clone) && step.actor == clone, "new-world event survives reuse of identical IDs and addresses");
+        plan.TransitionWorld(T::Reset);
+        Check(!plan.Pending() && !plan.Loading(), "standalone reset retires old work");
+        plan.Observe(third);
+        auto fresh = take();
+        plan.Drop(step);
+        Check(plan.Current(fresh) && !plan.Finish(step, R::Applied), "retired task cannot release new owner");
+        plan.Finish(fresh, R::Submitted);
+        plan.Observe(next);
+        step = take();
+        Check(step.id == 2 && step.stage == S::Ready, "ready clone can bypass a stalled composite");
+        plan.Finish(step, R::Applied);
+        plan.Finish(take(), R::Disable);
+        Check(!plan.Observe(third) && plan.Observe(clone) && take().id == 1, "isolated failure leaves unrelated bases usable");
+        plan.TransitionWorld(T::Reset);
+        plan.Add(3, 103, true);
+        plan.Observe(third);
+        plan.Finish(take(), R::Submitted);
+        const auto poll = take();
+        plan.TransitionWorld(T::BeginLoad);
+        plan.TransitionWorld(T::Reset);
+        plan.Observe(third);
+        plan.TransitionWorld(T::Loaded);
+        while ((fresh = take()).stage == S::Rebind) plan.Finish(fresh, R::Ready);
+        Check(!plan.Finish(poll, R::Finalized) && fresh.stage == S::Submit && plan.Current(fresh),
+              "reset discards pending composition and its stale result");
+        plan.Finish(fresh, R::Submitted);
+        plan.TransitionWorld(T::BeginLoad);
+        plan.TransitionWorld(T::Refused);
+        Check(take().stage == S::Compose, "refusal keeps the original composition alive");
+    }
     {
         using Flags = Runtime::GeneratedFaceFlags;
         Flags state;
