@@ -216,6 +216,7 @@ namespace IdentityObserver
                 snapshot.actors.emplace(name, Sample(*actor, *npc));
         }
         for (const auto& [name, id] : { std::pair{ "template", templateID }, { "json", 0x143A0U }, { "noLayers", 0x5638U } }) {
+            if (!id) continue;
             if (auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(id))
                 snapshot.actors.emplace(name, ActorSample{ 0, id, 0, false, ReadAppearance(*npc) });
         }
@@ -229,6 +230,8 @@ namespace IdentityObserver
         });
         using Original = RE::TESBoundObject* (*)(RE::ExtraDataList*);
         static REL::Relocation<Original> original{ REL::ID(44957) };
+        std::array<ID, 16> targets{};
+        if (!templateID) std::memcpy(targets.data(), box->data, sizeof(targets));
         for (auto id : refs) {
             auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
             if (!actor || actor->parentCell != cell || !actor->extraDataList) continue;
@@ -236,7 +239,15 @@ namespace IdentityObserver
             auto* npc = object ? object->As<RE::TESNPC>() : nullptr;
             if (!npc || !npc->IsCreated()) continue;
             auto* source = original(actor->extraDataList.get());
-            if (source && source->GetFormID() == templateID) snapshot.clones.push_back(Sample(*actor, *npc));
+            // Zero requests the mixed-template Neon crowd. Bound the response and
+            // retain the original template independently of the observed face.
+            if (source && !templateID && snapshot.cell == 0x71D5A) {
+                if (std::ranges::find(targets, source->GetFormID()) == targets.end()) continue;
+                if (snapshot.actors.size() >= 64) throw std::runtime_error("Too many Neon actors");
+                snapshot.actors.emplace(std::format("{:08X}/{:08X}", source->GetFormID(), id), Sample(*actor, *npc));
+            } else if (source && source->GetFormID() == templateID) {
+                snapshot.clones.push_back(Sample(*actor, *npc));
+            }
         }
         return snapshot;
     }
@@ -247,7 +258,7 @@ namespace IdentityObserver
             if (GetTickCount64() < box->deadline && Queue::IsQueueEnabled() &&
                 Queue::GetDrainOwnerThreadID() == GetCurrentThreadId()) {
                 const auto requested = box->templateOrLength;
-                if (requested != 0x124AD && requested != 0x124A4) {
+                if (requested != 0 && requested != 0x124AD && requested != 0x124A4) {
                     InterlockedExchange(&box->state, -1);
                     return;
                 }

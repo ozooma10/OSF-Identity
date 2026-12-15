@@ -6,7 +6,7 @@ param(
     [ValidateSet('Smoke','Stella','Hana', IgnoreCase=$false)][string]$SarahPreset = 'Smoke',
     [ValidatePattern('^\d{8}-\d{6}-\d{3}-IdentityBackgroundSmoke$')][string]$ControlForRun,
     [string]$ReleasePackage,
-    [ValidateSet('Off','Empty','Vanilla','On', IgnoreCase=$false)][string]$CityFrames,
+    [ValidateSet('Off','Empty','Vanilla','On','ScaleEmpty','ScaleActive','ScaleTrace', IgnoreCase=$false)][string]$CityFrames,
     [string]$CityBaseline,
     [switch]$StellaCrowd,
     [ValidatePattern('^[0-9A-F]{64}$')][string]$FrameHash,
@@ -98,6 +98,13 @@ function Add-HighContrastAvmLayers([string]$SourcePath, [string]$DestPath) {
 
 function Stage-IdentityPacks([string]$PacksRoot) {
     [IO.Directory]::CreateDirectory($PacksRoot) | Out-Null
+    if ($scale) {
+        if ($CityFrames -ne 'ScaleEmpty') {
+            $problem = & python -B (Join-Path $PSScriptRoot 'runtime\scale_preset.py') $CityBaseline $PacksRoot 2>&1
+            if ($LASTEXITCODE) { throw "[blocked] Invalid scale reference: $problem" }
+        }
+        return
+    }
 
     # Pack 01: CK .npc presets for Sarah (00005983, HeadpartOnly + high-contrast AVM) and Andreja (000059A7, Sarah composite).
     $pack01 = Join-Path $PacksRoot '01-smoke-npc\Starfield.esm'
@@ -177,12 +184,15 @@ try {
     $script:Run.allSaveTypes = [bool]$AllSaveTypes
     $script:Run.lifecycleRequested = [bool]$Lifecycle
     $optimized = [bool]($ReleasePackage -or $ProfileHash)
+    $scale = $CityFrames -like 'Scale*'
     if ($CityFrames -or $FrameHash -or $CityBaseline -or $StellaCrowd) {
-        $cityTemplate = if ($StellaCrowd) { '000124A4' } else { '000124AD' }
-        if (!$CityFrames -or !$FrameHash -or !$ReleasePackage -or $SarahPreset -ne 'Stella' -or
-            (($CityFrames -eq 'Vanilla') -ne [bool]$CityBaseline) -or
-            $AllSaveTypes -or $Lifecycle -or $ControlForRun -or $SkipRevertCheck -or $ProfileHash -or $RecoveryHash) {
-            throw '[blocked] City frames requires a release, Stella and a verified frame observer. Supply CityBaseline only for Vanilla.'
+        $cityTemplate = if ($scale) { '00000000' } elseif ($StellaCrowd) { '000124A4' } else { '000124AD' }
+        if (!$CityFrames -or !$FrameHash -or (($CityFrames -eq 'ScaleTrace') -ne [bool]$ProfileHash) -or
+            ([bool]$ProfileHash -eq [bool]$ReleasePackage) -or
+            ($scale -and ($StellaCrowd -or $SarahPreset -ne 'Smoke')) -or (!$scale -and $SarahPreset -ne 'Stella') -or
+            (($CityFrames -in 'Vanilla','ScaleActive','ScaleTrace') -ne [bool]$CityBaseline) -or
+            $AllSaveTypes -or $Lifecycle -or $ControlForRun -or $SkipRevertCheck -or $RecoveryHash) {
+            throw '[blocked] City frames requires matching build, observer and scenario. Supply CityBaseline for Vanilla, ScaleActive or ScaleTrace.'
         }
         $script:Run.revertRequested = $false
     }
@@ -228,6 +238,10 @@ try {
         $expectedHashes['OSF Identity.dll'] = $script:Run.release.dll
     } elseif ($ProfileHash) {
         $builtDll = Join-Path $repoRoot 'build\identity-profile\OSF Identity.dll'
+        if ($scale) {
+            Copy-Item -LiteralPath $builtDll -Destination $script:Run.path
+            $builtDll = Join-Path $script:Run.path 'OSF Identity.dll'
+        }
         $expectedHashes['OSF Identity.dll'] = $ProfileHash
         $script:Run.profileHash = $ProfileHash
     } elseif ($RecoveryHash) {
@@ -666,7 +680,7 @@ try {
                 )
                 Add-Content -LiteralPath $report -Value $rows
             }
-            if ($ProfileHash -and $exitCode -eq 0) {
+            if ($ProfileHash -and !$scale -and $exitCode -eq 0) {
                 try {
                     & python -B (Join-Path $script:Run.path 'runtime\performance.py') $script:Run.path
                     if ($LASTEXITCODE) { throw 'Incomplete performance capture. See performance.json.' }

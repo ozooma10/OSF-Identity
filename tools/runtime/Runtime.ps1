@@ -125,7 +125,7 @@ function Invoke-IdentityControl {
     Stop-TestGame
 }
 
-function Read-IdentitySnapshot([int]$TemplateID=0x124AD) {
+function Read-IdentitySnapshot([int]$TemplateID=0x124AD, [string[]]$Targets) {
     $game = Get-OwnedGame
     if (-not $game -or $game.Id -ne $script:Session.pid) { throw '[blocked] Observer session changed.' }
     $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\OSFIdentityObserver-$($game.Id)")
@@ -135,6 +135,10 @@ function Read-IdentitySnapshot([int]$TemplateID=0x124AD) {
             if ($view.Capacity -ne 1MB -or $view.ReadInt32(0) -notin @(0,3)) { throw '[blocked] Observer unavailable.' }
             $deadline = [Environment]::TickCount64 + 5000
             $view.Write(4, $TemplateID)
+            if (!$TemplateID) {
+                if ($Targets.Count -ne 16) { throw '[blocked] Missing mixed crowd targets.' }
+                for ($i=0; $i -lt 16; $i++) { $view.Write(16+4*$i, [Convert]::ToInt32($Targets[$i],16)) }
+            }
             $view.Write(8, [long]$deadline)
             [Threading.Thread]::MemoryBarrier()
             $view.Write(0, [int]1)
@@ -144,7 +148,7 @@ function Read-IdentitySnapshot([int]$TemplateID=0x124AD) {
             } while ($state -in @(1,2) -and [Environment]::TickCount64 -lt $deadline)
             [Threading.Thread]::MemoryBarrier()
             $length = $view.ReadInt32(4)
-            if ($state -ne 3 -or $length -le 0 -or $length -gt 1MB - 32) { throw '[blocked] Missing or incomplete observer response.' }
+            if ($state -ne 3 -or $length -le 0 -or $length -gt 1MB - 32) { throw "[blocked] Missing or incomplete observer response. State=$state length=$length" }
             $data = [byte[]]::new($length)
             if ($view.ReadArray(16,$data,0,$length) -ne $length) { throw '[blocked] Truncated observer response.' }
             return [Text.Encoding]::UTF8.GetString($data) | ConvertFrom-Json -AsHashtable
