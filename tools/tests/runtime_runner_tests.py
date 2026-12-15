@@ -137,6 +137,18 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report["saveCleanup"], "removed")
         self.assertFalse((self.shared / "test-run").exists())
 
+    def test_city_rejects_mixed_scenarios_before_staging(self):
+        report = self.run_mock("normal", 2, "-CityFrames", "Off", "-FrameHash", "A"*64,
+                               "-ReleasePackage", "unused.zip", "-SarahPreset", "Stella", "-AllSaveTypes")
+        self.assertIn("City frames requires", report["message"])
+        self.assertEqual(report["saveCleanup"], "not-created")
+
+    def test_vanilla_requires_a_reference_before_staging(self):
+        report = self.run_mock("normal", 2, "-CityFrames", "Vanilla", "-FrameHash", "A"*64,
+                               "-ReleasePackage", "unused.zip", "-SarahPreset", "Stella")
+        self.assertIn("CityBaseline", report["message"])
+        self.assertEqual(report["saveCleanup"], "not-created")
+
     def setup_lifecycle(self):
         one = self.snapshots["active"]
         new = dict(one["clones"][0], ref=0xFF001230, base=0xFF001231, scale=100)

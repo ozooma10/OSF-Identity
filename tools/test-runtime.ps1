@@ -6,6 +6,10 @@ param(
     [ValidateSet('Smoke','Stella','Hana', IgnoreCase=$false)][string]$SarahPreset = 'Smoke',
     [ValidatePattern('^\d{8}-\d{6}-\d{3}-IdentityBackgroundSmoke$')][string]$ControlForRun,
     [string]$ReleasePackage,
+    [ValidateSet('Off','Empty','Vanilla','On', IgnoreCase=$false)][string]$CityFrames,
+    [string]$CityBaseline,
+    [switch]$StellaCrowd,
+    [ValidatePattern('^[0-9A-F]{64}$')][string]$FrameHash,
     [ValidatePattern('^[0-9A-F]{64}$')][string]$ProfileHash,
     [switch]$AllSaveTypes,
     [switch]$Lifecycle,
@@ -120,7 +124,12 @@ function Stage-IdentityPacks([string]$PacksRoot) {
     $pack03 = Join-Path $PacksRoot '03-starwars\Starfield.esm'
     [IO.Directory]::CreateDirectory($pack03) | Out-Null
     foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\starwars-test\Starfield.esm') -Filter '*.npc' -File) {
-        if ($file.Name -ieq '000124AD.npc') {
+        if ($CityFrames -eq 'Vanilla' -and $file.Name -ieq "$cityTemplate.npc") {
+            $problem = & python -B (Join-Path $PSScriptRoot 'runtime\city_preset.py') $CityBaseline $pack03 $cityTemplate 2>&1
+            if ($LASTEXITCODE) { throw "[blocked] Invalid city reference: $problem" }
+        } elseif ($StellaCrowd -and $CityFrames -eq 'On' -and $file.Name -ieq "$cityTemplate.npc") {
+            Copy-Item -LiteralPath (Join-Path $PacksRoot '01-stella\Starfield.esm\00005983.json') -Destination (Join-Path $pack03 "$cityTemplate.json")
+        } elseif ($file.Name -ieq '000124AD.npc') {
             Add-HighContrastAvmLayers $file.FullName (Join-Path $pack03 $file.Name)
         } else {
             Copy-Item -LiteralPath $file.FullName -Destination $pack03 -Force
@@ -133,7 +142,7 @@ function Stage-IdentityPacks([string]$PacksRoot) {
     Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\lovely-companions\Starfield.esm\00005983.json') -Destination $pack04 -Force
 }
 
-$Scenario = 'IdentityBackgroundSmoke'
+$Scenario = if ($CityFrames) { 'IdentityNeon' } else { 'IdentityBackgroundSmoke' }
 $Interactive = $false
 $TranslationRegistration = $false
 
@@ -144,6 +153,7 @@ $TranslationRegistration = $false
 . (Join-Path $PSScriptRoot 'runtime\Payload.ps1')
 . (Join-Path $PSScriptRoot 'runtime\Lifecycle.ps1')
 . (Join-Path $PSScriptRoot 'runtime\Performance.ps1')
+. (Join-Path $PSScriptRoot 'runtime\City.ps1')
 
 $saveOwner = $null
 $script:SaveRoot = $null
@@ -167,6 +177,15 @@ try {
     $script:Run.allSaveTypes = [bool]$AllSaveTypes
     $script:Run.lifecycleRequested = [bool]$Lifecycle
     $optimized = [bool]($ReleasePackage -or $ProfileHash)
+    if ($CityFrames -or $FrameHash -or $CityBaseline -or $StellaCrowd) {
+        $cityTemplate = if ($StellaCrowd) { '000124A4' } else { '000124AD' }
+        if (!$CityFrames -or !$FrameHash -or !$ReleasePackage -or $SarahPreset -ne 'Stella' -or
+            (($CityFrames -eq 'Vanilla') -ne [bool]$CityBaseline) -or
+            $AllSaveTypes -or $Lifecycle -or $ControlForRun -or $SkipRevertCheck -or $ProfileHash -or $RecoveryHash) {
+            throw '[blocked] City frames requires a release, Stella and a verified frame observer. Supply CityBaseline only for Vanilla.'
+        }
+        $script:Run.revertRequested = $false
+    }
     if ($ProfileHash -and ($ReleasePackage -or $RecoveryHash -or $ControlForRun -or $SkipRevertCheck -or $Lifecycle)) {
         throw '[blocked] Profiling requires its own full appearance run without lifecycle, control, recovery or release options.'
     }
@@ -218,6 +237,11 @@ try {
         $script:Run.recoveryHash = $RecoveryHash
     }
     $binaries = @($builtDll, $observer)
+    if ($CityFrames) {
+        $frameDll = Join-Path $repoRoot 'build\windows\x64\debug\OSFIdentityFrames.dll'
+        $expectedHashes['OSFIdentityFrames.dll'] = $FrameHash
+        $binaries += $frameDll
+    }
     if ($AlternateSave) { $binaries += $menuDriver }
     foreach ($binary in $binaries) {
         $name = Split-Path $binary -Leaf
@@ -270,6 +294,7 @@ try {
     [IO.Directory]::CreateDirectory($pluginsDir) | Out-Null
     Copy-Item -LiteralPath $harnessDll -Destination $pluginsDir -Force
     Copy-Item -LiteralPath $observer -Destination $pluginsDir
+    if ($CityFrames) { Copy-Item -LiteralPath $frameDll -Destination $pluginsDir }
     # Refuse shared overwrite shadowing our staged test DLL or packs.
     foreach ($file in Get-ChildItem -LiteralPath $stagedModDir -Recurse -File) {
         $relative = [IO.Path]::GetRelativePath($stagedModDir, $file.FullName)
@@ -306,17 +331,21 @@ try {
 
     $compareArgs = @((Join-Path $PSScriptRoot 'runtime\compare.py'), $snapshotDir)
     if ($AllSaveTypes) { $compareArgs += '--all-saves' }
-    if ($ControlForRun) {
-        Invoke-IdentityControl
-        $compareArgs += '--control'
-    } else {
+    if (!$ControlForRun) {
         # Copy pinned baseline fixture save into a per-run fixture folder.
         $seedFixture = $script:FixtureRoot
         $script:FixtureRoot = Join-Path $script:Run.path 'fixture'
         Copy-Tree (Join-Path $seedFixture 'saves') (Join-Path $script:FixtureRoot 'saves')
         Copy-Item -LiteralPath (Join-Path $seedFixture 'fixture.json') -Destination $script:FixtureRoot -Force
         [IO.Directory]::CreateDirectory((Join-Path $script:FixtureRoot 'settings-values')) | Out-Null
+    }
 
+    if ($CityFrames) {
+        Invoke-IdentityCity
+    } elseif ($ControlForRun) {
+        Invoke-IdentityControl
+        $compareArgs += '--control'
+    } else {
         # Create the control save with no framework loaded. All later phases
         # observe this same spawned actor, including after a runtime ID remap.
         Start-IdentitySession baseline $false
@@ -543,23 +572,28 @@ try {
         }
     }
 
-    $json = & python @compareArgs
-    $comparisonCode = $LASTEXITCODE
-    $comparison = $json -join [Environment]::NewLine | ConvertFrom-Json -AsHashtable
-    Write-JsonFile (Join-Path $script:Run.path 'comparison.json') $comparison
-    $script:Run.appearanceComparison = $comparison
-    if ($comparisonCode -eq 2) { throw "[blocked] Incomplete comparison: $($comparison.error)" }
-    $mismatches = @($comparison.checks | Where-Object { -not $_.passed } | ForEach-Object { "$($_.phase)/$($_.target)" })
-    if ($Lifecycle) {
-        if (!$comparison.ContainsKey('lifecycle')) { throw '[blocked] Missing lifecycle results.' }
-        $mismatches += @($comparison.lifecycle.Keys | Where-Object { !$comparison.lifecycle[$_] })
+    if ($CityFrames) {
+        $outcome = 'passed'
+        $message = "Neon Core with Identity $CityFrames. Captured ambient, spawn and crowded frames."
+    } else {
+        $json = & python @compareArgs
+        $comparisonCode = $LASTEXITCODE
+        $comparison = $json -join [Environment]::NewLine | ConvertFrom-Json -AsHashtable
+        Write-JsonFile (Join-Path $script:Run.path 'comparison.json') $comparison
+        $script:Run.appearanceComparison = $comparison
+        if ($comparisonCode -eq 2) { throw "[blocked] Incomplete comparison: $($comparison.error)" }
+        $mismatches = @($comparison.checks | Where-Object { -not $_.passed } | ForEach-Object { "$($_.phase)/$($_.target)" })
+        if ($Lifecycle) {
+            if (!$comparison.ContainsKey('lifecycle')) { throw '[blocked] Missing lifecycle results.' }
+            $mismatches += @($comparison.lifecycle.Keys | Where-Object { !$comparison.lifecycle[$_] })
+        }
+        Assert-Test ($comparisonCode -eq 0 -and $comparison.outcome -eq 'passed') "Appearance comparison. Mismatches [$($mismatches -join ', ')]" $comparison
+        $outcome = 'passed'
+        $message = if ($ControlForRun) { 'Control matched baseline before and after reloading without Identity.' }
+            elseif ($SkipRevertCheck) { 'Baseline and application passed. Fallback, removal and uninstall skipped by request.' }
+            elseif ($AllSaveTypes) { 'Application and all three reload scenarios passed for named saves, quicksaves and autosaves.' }
+            else { 'Baseline, application, fallback, pack removal and framework removal passed.' }
     }
-    Assert-Test ($comparisonCode -eq 0 -and $comparison.outcome -eq 'passed') "Appearance comparison. Mismatches [$($mismatches -join ', ')]" $comparison
-    $outcome = 'passed'
-    $message = if ($ControlForRun) { 'Control matched baseline before and after reloading without Identity.' }
-        elseif ($SkipRevertCheck) { 'Baseline and application passed. Fallback, removal and uninstall skipped by request.' }
-        elseif ($AllSaveTypes) { 'Application and all three reload scenarios passed for named saves, quicksaves and autosaves.' }
-        else { 'Baseline, application, fallback, pack removal and framework removal passed.' }
     $exitCode = 0
 } catch {
     $message = $_.Exception.Message
