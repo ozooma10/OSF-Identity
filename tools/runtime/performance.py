@@ -40,6 +40,7 @@ def decode(data, meta):
     trace, rows = [], defaultdict(list)
     tasks, textures = defaultdict(dict), {}
     pending = None
+    published = origin
     for index, item in enumerate(ENTRY.iter_unpack(memoryview(data)[HEADER.size:]), 1):
         commit, tid, start, elapsed, own, subject, world, raw, ticket = item
         name = raw.partition(b"\0")[0].decode("ascii")
@@ -53,7 +54,7 @@ def decode(data, meta):
         # submission was a continuation of another template's callback.
         if name == "engine.submit":
             base = f"{subject:08X}"
-            require(pending is None and base not in textures, "Repeated or overlapping texture jobs")
+            require(pending is None and start >= published and base not in textures, "Repeated or overlapping texture jobs")
             pending = (subject, world)
             begin, last, split, barrier, polls = start, start + elapsed, None, None, 0
         elif name in ("engine.poll", "engine.finalize"):
@@ -71,7 +72,7 @@ def decode(data, meta):
         elif name == "texture.publish" and pending is not None:
             require(pending == (subject, world) and barrier and tid == barrier[0] and start >= barrier[2],
                     "Invalid texture publication order")
-            end = start + elapsed
+            published = end = start + elapsed
             job = dict(polls=polls, composition_us=(split-begin)*scale,
                        publication_us=(end-split)*scale, total_us=(end-begin)*scale)
             textures[base] = (job, split, barrier, end)
@@ -123,6 +124,31 @@ def summarize(rows):
                            median_us=statistics.median(ordered), p95_us=ordered[math.ceil(.95*len(ordered))-1],
                            max_us=max(ordered)))
     return sorted(result, key=lambda row: -row["self_us"])
+
+
+def pipeline_metrics(trace):
+    # The three initial templates are already present before the separate
+    # console spawn and clone burst. Use their first refresh per base.
+    initial = {0x124AD, 0x59A7, 0x5983}
+    submitted, refreshed, published = {}, {}, {}
+    for event in trace:
+        if event["name"] not in ("engine.submit", "engine.refresh", "texture.publish"):
+            continue
+        base = event["args"]["subject"]
+        if base in initial:
+            if event["name"] == "engine.submit":
+                submitted[base] = event["ts"]
+            elif event["name"] == "texture.publish":
+                published[base] = event["ts"] + event["dur"]
+            elif base in submitted:
+                require(base in published and event["ts"] >= published[base] - .001, "Refresh before publication")
+                refreshed.setdefault(base, event["ts"] + event["dur"])
+    require(refreshed.keys() == initial, "Missing initial face refresh")
+    order = sorted(initial, key=submitted.get)
+    gaps = [submitted[b] - published[a] for a, b in zip(order, order[1:])]
+    return dict(initial_refresh_us=max(refreshed.values()) - submitted[order[0]],
+                handoff_us=sum(gaps), max_handoff_us=max(gaps),
+                refreshes_during_wait=sum(refreshed[a] > submitted[b] for a, b in zip(order, order[1:])))
 
 
 def dispatch_metrics(trace):
@@ -193,7 +219,8 @@ def capture(folder):
                   packs=packs, schema=meta["schema"])
     rows, trace, textures = decode(data, meta)
     return dict(run=run["id"], config=config, dll=active["identity"], capture=meta["sha256"],
-                stages=summarize(rows), dispatch=dispatch_metrics(trace), textures=textures), trace
+                stages=summarize(rows), pipeline=pipeline_metrics(trace),
+                dispatch=dispatch_metrics(trace), textures=textures), trace
 
 
 def analyze(folder, baseline=None):
@@ -205,7 +232,7 @@ def analyze(folder, baseline=None):
         require(old["config"] == result["config"], "Incompatible machine, scenario, observer or inputs")
         require(old["textures"].keys() == result["textures"].keys(), "Incompatible texture jobs")
         result["baseline"] = dict(run=old["run"], dll=old["dll"], capture=old["capture"],
-                                  dispatch=old["dispatch"], textures=old["textures"])
+                                  pipeline=old["pipeline"], dispatch=old["dispatch"], textures=old["textures"])
         before = {row["name"]: row for row in old["stages"]}
         for row in result["stages"]:
             ref = before.get(row["name"])
@@ -230,7 +257,17 @@ def report(result):
               "Composition runs from submission through finalization. Publication runs from that return "
               "through generated-face enablement. Both include scheduling. Dispatches count native callbacks "
               "starting during publication. Paired values show before → current.", "",
-              "| Base | Polls | Dispatches | Composition (ms) | Publication (ms) | Total (ms) |",
+              "Initial refresh runs from the first submission until Sarah, Andreja "
+              "and the leveled template have each refreshed. Handoff measures the gap from publication to the next submission. "
+              "The last column counts earlier refreshes finishing after the next submission starts.", "",
+              "| Run | Initial refresh (ms) | Total handoff (µs) | Longest handoff (µs) | Refreshes during next job |",
+              "|---|---:|---:|---:|---:|"]
+    for run in (result.get("baseline"), result):
+        if run:
+            m = run["pipeline"]
+            lines.append(f"| {run['run']} | {m['initial_refresh_us']/1000:.2f} | {m['handoff_us']:.2f} | "
+                         f"{m['max_handoff_us']:.2f} | {m['refreshes_during_wait']} |")
+    lines += ["", "| Base | Polls | Dispatches | Composition (ms) | Publication (ms) | Total (ms) |",
               "|---|---:|---:|---:|---:|---:|"]
     for base, job in result["textures"].items():
         prior = result.get("baseline", {}).get("textures", {}).get(base)

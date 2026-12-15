@@ -14,19 +14,22 @@ def fake_trace(pid, hz, start):
                                                          "apply.clone", "engine.refresh"})]
     spans += [("save.suspend", 0), ("engine.save", 0), ("save.restore", 0)] * 2
     spans += [("apply.template", 0)] * 6
-    spans += [("engine.submit", 0), ("engine.poll", 0), ("engine.finalize", 0),
-              ("queue.wait", 5), ("engine.barrier", 0), ("texture.publish", 0), ("queue.run", 5)]
+    for ticket, base in enumerate((0x124AD, 0x59A7, 0x5983), 5):
+        spans += [(name, dispatch, base) for name, dispatch in (
+            ("engine.submit", 0), ("engine.poll", 0), ("engine.finalize", 0),
+            ("queue.wait", ticket), ("engine.barrier", 0), ("texture.publish", 0),
+            ("queue.run", ticket), ("engine.refresh", 0))]
     pre_burst = len(spans)
     for ticket in range(1, 5):
         spans += [("queue.wait", ticket)] + [("apply.clone", 0), ("engine.refresh", 0)] * 2 + [("queue.run", ticket)]
     data = live.HEADER.pack(b"OSFIDP01", pid, live.LIMIT, hz, max(1, start-10*hz), len(spans), 0)
-    for i, (name, ticket) in enumerate(spans, 1):
+    for i, (name, ticket, *base) in enumerate(spans, 1):
         task = name == "queue.run"
         # The publication callback contains the idle check and the flag write.
         ts = start + (i-pre_burst-1)*3
-        prefix = (6 if ticket == 5 else 12) if task else 0
+        prefix = (6 if ticket >= 5 else 12) if task else 0
         data += live.ENTRY.pack(i, 12, ts-prefix, prefix+2, 0 if name == "queue.wait" else 1,
-                                0x124AD, 2, name.encode(), ticket)
+                                base[0] if base else 0x124AD, 2, name.encode(), ticket)
     return data
 
 
@@ -77,6 +80,27 @@ class TraceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "later callback"):
             live.decode(changed, self.meta)
 
+    def test_serial_texture_handoffs(self):
+        _, trace, _ = live.decode(self.data, self.meta)
+        metrics = live.pipeline_metrics(trace)
+        self.assertAlmostEqual(metrics["initial_refresh_us"], 7.1)
+        self.assertAlmostEqual(metrics["handoff_us"], 1.4)
+        self.assertEqual(metrics["refreshes_during_wait"], 0)
+        refresh = next(e for e in trace if e["name"] == "engine.refresh")
+        refresh["ts"] += .6
+        self.assertEqual(live.pipeline_metrics(trace)["refreshes_during_wait"], 1)
+        refresh["ts"] -= 2
+        with self.assertRaisesRegex(ValueError, "Refresh before publication"):
+            live.pipeline_metrics(trace)
+        # A premature submission may be committed after the earlier publication.
+        changed = bytearray(self.data)
+        for i, entry in enumerate(live.ENTRY.iter_unpack(memoryview(changed)[live.HEADER.size:])):
+            if entry[5] == 0x59A7 and entry[7].startswith(b"engine.submit"):
+                live.ENTRY.pack_into(changed, live.HEADER.size+i*live.ENTRY.size,
+                                     *entry[:2], entry[2]-9, *entry[3:])
+        with self.assertRaisesRegex(ValueError, "overlapping texture jobs"):
+            live.decode(changed, self.meta)
+
     def test_burst_counts_refreshes_per_dispatch(self):
         _, trace, _ = live.decode(self.data, self.meta)
         summary = live.dispatch_metrics(trace)
@@ -87,7 +111,7 @@ class TraceTests(unittest.TestCase):
         self.assertAlmostEqual(summary["callbacks_us"], 5.6)
         self.assertAlmostEqual(summary["queue_wait_us"], .8)
         self.assertAlmostEqual(summary["between_posts_us"], .3)
-        next(r for r in trace if r["name"] == "engine.refresh")["tid"] = 19
+        next(r for r in reversed(trace) if r["name"] == "engine.refresh")["tid"] = 19
         with self.assertRaisesRegex(ValueError, "eight clone refreshes"):
             live.dispatch_metrics(trace)
 
