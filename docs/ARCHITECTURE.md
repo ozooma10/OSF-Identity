@@ -17,12 +17,12 @@ SFSE kPostPostDataLoad
 
 Starfield ReferenceSet3d event
   -> if the actor's base is a dynamically created leveled TESNPC (FFxxxxxx),
-     recover its configured base via ExtraLeveledCreature and inherit the assignment
-  -> if the base is already ready, do nothing
+     recover its configured plugin base via ExtraLeveledCreature and route it to that configured base
+  -> if the base (and any leveled runtime base) is already ready, do nothing
   -> otherwise record the actor reference and queue single-flight work on the native main-thread queue:
-       - apply preset if this is a newly encountered leveled FFxxxxxx base
-       - if the NPC has AVM post-blend layers:
-           -> submit the TESNPC directly to the engine CharGen face-texture compositor
+       - for newly encountered leveled FFxxxxxx bases, apply preset with faceNPC = configured plugin base
+       - if the configured plugin base still needs AVM post-blend layers:
+           -> submit the plugin-owned configured TESNPC to the engine CharGen face-texture compositor
            -> poll until all generated texture resources report ready
            -> finalize into FaceDB, advance one native drain tick, and wait for the publication barrier
        - enable actorBaseFlags |= 0x8000 (without calling AddChange)
@@ -63,4 +63,4 @@ Because Starfield's normal actor 3D rebuild does not composite `TESNPC::tintAVMD
 
 ## Leveled / dynamically created NPCs
 
-When an actor spawns with a dynamically created `FFxxxxxx` `TESNPC` (`base->IsCreated()`), `OverlayRuntime::OnReferenceSet3d` queries `ExtraLeveledCreature` for its configured plugin base. If that base has a winning assignment, the generated runtime `TESNPC` inherits it and runs through the same direct apply + optional single-flight AVM composite + refresh path. Tracking the expected `TESNPC*` pointer alongside the runtime FormID ensures a newly loaded save's regenerated `FFxxxxxx` NPC is handled cleanly without stale bindings.
+When an actor spawns with a dynamically created `FFxxxxxx` `TESNPC` (`base->IsCreated()`), `OverlayRuntime::OnReferenceSet3d` queries `ExtraLeveledCreature` for its configured plugin base. Dynamic `FFxxxxxx` forms have no owning plugin file (`loadOrderIndex = 0xFFFF`), so generated FaceDB texture paths do not resolve if composited directly on the `FFxxxxxx` base. Instead, `OverlayRuntime` applies the preset to the runtime `FFxxxxxx` `TESNPC` with `faceNPC` set to the plugin-owned configured `TESNPC` and composites generated face textures once on that configured base. Starfield's native `GetRootFaceNPC()` resolution then loads the composited AVM face textures onto every leveled clone without hooks and without re-compositing per clone. Tracking the handled `TESNPC*` pointer alongside each runtime FormID ensures a newly loaded save's regenerated `FFxxxxxx` NPC is handled cleanly without stale bindings.

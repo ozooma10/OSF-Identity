@@ -70,7 +70,8 @@ namespace Runtime
         void ApplyVisuals(
             RE::TESNPC* a_target,
             const Config::AppearancePreset& a_preset,
-            const Config::ResolvedAppearanceDependencies& a_dependencies)
+            const Config::ResolvedAppearanceDependencies& a_dependencies,
+            RE::TESNPC* a_faceNPC)
         {
             std::vector<RE::BGSHeadPart*> originalHeadParts;
             {
@@ -137,7 +138,7 @@ namespace Runtime
                 a_target->SetAVMData(avm);
             }
 
-            a_target->faceNPC = nullptr;
+            a_target->faceNPC = a_faceNPC;
         }
     }
 
@@ -155,7 +156,8 @@ namespace Runtime
         const Config::AppearancePreset& a_preset,
         const Config::ResolvedAppearanceDependencies& a_dependencies,
         const bool a_allowMissingRace,
-        const bool a_enableRuntimeGeneratedFace)
+        const bool a_enableRuntimeGeneratedFace,
+        RE::TESNPC* a_faceNPC)
     {
         if (!a_target) {
             REX::WARN("[NPCPresetApplicator] direct preset application received a null target");
@@ -186,10 +188,11 @@ namespace Runtime
 
         const auto beforeFormChangeFlags = a_target->formChangeFlags;
         const auto beforeChangeFlags = a_target->changeFlags;
+        const auto beforeFaceNPC = a_target->faceNPC ? a_target->faceNPC->GetFormID() : RE::TESFormID{ 0 };
 
         try {
             ApplyMorphs(a_target, a_preset);
-            ApplyVisuals(a_target, a_preset, a_dependencies);
+            ApplyVisuals(a_target, a_preset, a_dependencies, a_faceNPC);
 
             if (a_enableRuntimeGeneratedFace) {
                 EnableRuntimeGeneratedFace(a_target);
@@ -198,10 +201,13 @@ namespace Runtime
                     a_target->actorData.actorBaseFlags.underlying() & ~kRuntimeGeneratedFaceFlag);
             }
 
-            REX::DEBUG("[NPCPresetApplicator] applied preset directly to base=0x{:08X} avmLayers={} runtimeFaceFlag={} formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
+            const auto afterFaceNPC = a_target->faceNPC ? a_target->faceNPC->GetFormID() : RE::TESFormID{ 0 };
+            REX::DEBUG("[NPCPresetApplicator] applied preset directly to base=0x{:08X} avmLayers={} runtimeFaceFlag={} faceNPC=0x{:08X}->0x{:08X} formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
                 a_target->GetFormID(),
                 a_dependencies.avmLayers.size(),
                 a_enableRuntimeGeneratedFace,
+                beforeFaceNPC,
+                afterFaceNPC,
                 beforeFormChangeFlags,
                 a_target->formChangeFlags,
                 static_cast<std::uint32_t>(beforeChangeFlags),
