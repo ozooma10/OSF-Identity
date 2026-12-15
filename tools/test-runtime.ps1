@@ -293,13 +293,39 @@ try {
     $pz = [double]$lodgeState.position.z
 
     $null = Invoke-ConsoleCommand 'tai'
-    $null = Invoke-ConsoleCommand 'player.setangle x 0'
-    $null = Invoke-ConsoleCommand 'player.setangle z 0'
     $null = Invoke-ConsoleCommand '00005986.moveto player'
     $null = Invoke-ConsoleCommand '000059A9.moveto player'
+
+    function Place-ActorAt([string]$RefHex, [double]$X, [double]$Y, [double]$Yaw) {
+        $null = Invoke-ConsoleCommand "prid $RefHex"
+        $null = Invoke-ConsoleCommand ('setpos x ' + $X.ToString('F3', $inv))
+        $null = Invoke-ConsoleCommand ('setpos y ' + $Y.ToString('F3', $inv))
+        $null = Invoke-ConsoleCommand "setpos z $floorZ"
+        $null = Invoke-ConsoleCommand ('setangle z ' + $Yaw.ToString('F0', $inv))
+    }
+
+    $floorZ = $pz.ToString('F3', $inv)
+
+    # Spawn secondary test actors slightly off to the left so the open Lodge doorway stays clear for the close-up pair.
+    $null = Invoke-ConsoleCommand ('player.setpos y ' + ($py - 1.80).ToString('F3', $inv))
     $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1'
-    $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1'
     $null = Invoke-ConsoleCommand 'player.placeatme 00005638 1'
+
+    # Move player directly to the right-center portrait spot (-X is forward, +Y is right, yaw=90 faces camera)
+    # so `player.placeatme 000124AD 1` spawns the leveled FFxxxxxx Star Wars NPC in-frame without needing `prid FFxxxxxx`.
+    $null = Invoke-ConsoleCommand ('player.setpos x ' + ($px - 1.25).ToString('F3', $inv))
+    $null = Invoke-ConsoleCommand ('player.setpos y ' + ($py + 0.55).ToString('F3', $inv))
+    $null = Invoke-ConsoleCommand "player.setpos z $floorZ"
+    $null = Invoke-ConsoleCommand 'player.setangle z 90'
+    Start-Sleep -Milliseconds 300
+    $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1'
+
+    # Restore player to Lodge spawn framing position.
+    $null = Invoke-ConsoleCommand ('player.setpos x ' + $px.ToString('F3', $inv))
+    $null = Invoke-ConsoleCommand ('player.setpos y ' + $py.ToString('F3', $inv))
+    $null = Invoke-ConsoleCommand "player.setpos z $floorZ"
+    $null = Invoke-ConsoleCommand 'player.setangle x 0'
+    $null = Invoke-ConsoleCommand 'player.setangle z 270'
 
     $afterSummonLog = Wait-Observed 'AVM compositing and actor refreshes complete for Sarah, Andreja, CharGen JSON (000143A0), and leveled Star Wars 15-AVM NPC (000124AD)' {
         Read-SharedText $identityLogPath
@@ -319,19 +345,6 @@ try {
     $leveledMatch = [regex]::Match($afterSummonLog, 'leveled actor inherited preset: ref=(0x[0-9A-Fa-f]+) configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)')
     Assert-Test $leveledMatch.Success 'Leveled Star Wars NPC (0x000124AD) inherited preset onto dynamic FFxxxxxx runtime base and completed 15-layer AVM compositing' $null
 
-    # Position Sarah (plugin-owned + bold AVM) and leveled Star Wars NPC (FFxxxxxx + bold AVM) side-by-side
-    # using explicit `prid` + `setpos`, capturing cardinal orientations at fov 30 so the hallway direction is guaranteed framed.
-    $leveledRefHex = $leveledMatch.Groups[1].Value.Substring(2)
-    $floorZ = $pz.ToString('F3', $inv)
-
-    function Place-ActorAt([string]$RefHex, [double]$X, [double]$Y, [double]$Yaw) {
-        $null = Invoke-ConsoleCommand "prid $RefHex"
-        $null = Invoke-ConsoleCommand ('setpos x ' + $X.ToString('F3', $inv))
-        $null = Invoke-ConsoleCommand ('setpos y ' + $Y.ToString('F3', $inv))
-        $null = Invoke-ConsoleCommand "setpos z $floorZ"
-        $null = Invoke-ConsoleCommand ('setangle z ' + $Yaw.ToString('F0', $inv))
-    }
-
     Assert-Test (-not ($afterSummonLog -match '\[(critical|error)\]')) 'No error or critical messages during compositing and refresh' $null
     Assert-Test (-not $afterSummonLog.Contains('[NativeMainThreadQueue] DROP')) 'No native main-thread queue drops observed' $null
 
@@ -347,10 +360,10 @@ try {
         Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "RefreshAppearance on $refHex ($baseHex) did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
     }
 
-    $null = Invoke-ConsoleCommand 'fov 24 24'
-    # In avm-west framing, -X is closer in front of the Lodge camera, -Y goes right into the open doorway, and yaw=90 faces the camera.
-    Place-ActorAt '00005986' ($px - 1.65) ($py - 0.05) 90
-    Place-ActorAt $leveledRefHex ($px - 1.65) ($py - 0.58) 90
+    # Place Sarah (plugin-owned + bold AVM) right beside the leveled Star Wars NPC (FFxxxxxx + bold AVM)
+    # in the open Lodge doorway (-X is forward, +Y is right, yaw=90 faces camera), and move Andreja out of the foreground.
+    Place-ActorAt '000059A9' ($px - 1.25) ($py - 1.80) 90
+    Place-ActorAt '00005986' ($px - 1.25) ($py + 0.05) 90
     Start-Sleep -Seconds 2
     $null = Save-Capture 'session1-avm-closeup'
 
