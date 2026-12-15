@@ -320,28 +320,17 @@ try {
     Assert-Test $leveledMatch.Success 'Leveled Star Wars NPC (0x000124AD) inherited preset onto dynamic FFxxxxxx runtime base and completed 15-layer AVM compositing' $null
 
     # Position Sarah (plugin-owned + bold AVM) and leveled Star Wars NPC (FFxxxxxx + bold AVM) side-by-side
-    # in the open center-right of the North-facing (+Y) Lodge foyer using exact meter coordinates.
+    # using explicit `prid` + `setpos`, capturing cardinal orientations at fov 30 so the hallway direction is guaranteed framed.
     $leveledRefHex = $leveledMatch.Groups[1].Value.Substring(2)
-    $sarahX = ($px + 0.15).ToString('F3', $inv)
-    $leveledX = ($px + 0.72).ToString('F3', $inv)
-    $andrejaX = ($px + 1.28).ToString('F3', $inv)
-    $frontY = ($py + 1.75).ToString('F3', $inv)
     $floorZ = $pz.ToString('F3', $inv)
 
-    $null = Invoke-ConsoleCommand "00005986.setpos x $sarahX"
-    $null = Invoke-ConsoleCommand "00005986.setpos y $frontY"
-    $null = Invoke-ConsoleCommand "00005986.setpos z $floorZ"
-    $null = Invoke-ConsoleCommand '00005986.setangle z 180'
-
-    $null = Invoke-ConsoleCommand "$leveledRefHex.setpos x $leveledX"
-    $null = Invoke-ConsoleCommand "$leveledRefHex.setpos y $frontY"
-    $null = Invoke-ConsoleCommand "$leveledRefHex.setpos z $floorZ"
-    $null = Invoke-ConsoleCommand "$leveledRefHex.setangle z 180"
-
-    $null = Invoke-ConsoleCommand "000059A9.setpos x $andrejaX"
-    $null = Invoke-ConsoleCommand "000059A9.setpos y $frontY"
-    $null = Invoke-ConsoleCommand "000059A9.setpos z $floorZ"
-    $null = Invoke-ConsoleCommand '000059A9.setangle z 180'
+    function Place-ActorAt([string]$RefHex, [double]$X, [double]$Y, [double]$Yaw) {
+        $null = Invoke-ConsoleCommand "prid $RefHex"
+        $null = Invoke-ConsoleCommand ('setpos x ' + $X.ToString('F3', $inv))
+        $null = Invoke-ConsoleCommand ('setpos y ' + $Y.ToString('F3', $inv))
+        $null = Invoke-ConsoleCommand "setpos z $floorZ"
+        $null = Invoke-ConsoleCommand ('setangle z ' + $Yaw.ToString('F0', $inv))
+    }
 
     Assert-Test (-not ($afterSummonLog -match '\[(critical|error)\]')) 'No error or critical messages during compositing and refresh' $null
     Assert-Test (-not $afterSummonLog.Contains('[NativeMainThreadQueue] DROP')) 'No native main-thread queue drops observed' $null
@@ -358,10 +347,19 @@ try {
         Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "RefreshAppearance on $refHex ($baseHex) did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
     }
 
-    # Capture crisp close-up portrait of Sarah (plugin-owned + bold AVM) and leveled Star Wars NPC (FFxxxxxx + bold AVM).
-    $null = Invoke-ConsoleCommand 'fov 35 35'
-    Start-Sleep -Seconds 3
-    $null = Save-Capture 'session1-avm-closeup'
+    $null = Invoke-ConsoleCommand 'fov 30 30'
+    $directions = @(
+        @{ name = 'avm-north'; sx = $px + 0.15; sy = $py + 1.55; lx = $px + 0.65; ly = $py + 1.55; yaw = 180 }
+        @{ name = 'avm-south'; sx = $px - 0.15; sy = $py - 1.55; lx = $px - 0.65; ly = $py - 1.55; yaw = 0 }
+        @{ name = 'avm-east';  sx = $px + 1.55; sy = $py - 0.15; lx = $px + 1.55; ly = $py - 0.65; yaw = 270 }
+        @{ name = 'avm-west';  sx = $px - 1.55; sy = $py + 0.15; lx = $px - 1.55; ly = $py + 0.65; yaw = 90 }
+    )
+    foreach ($dir in $directions) {
+        Place-ActorAt '00005986' $dir.sx $dir.sy $dir.yaw
+        Place-ActorAt $leveledRefHex $dir.lx $dir.ly $dir.yaw
+        Start-Sleep -Milliseconds 900
+        $null = Save-Capture $dir.name
+    }
 
     # Save cleanly in Session 1 only when Session 2 revert check is requested.
     $saveName = 'osfidentitytest'
