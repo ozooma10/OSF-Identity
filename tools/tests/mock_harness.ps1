@@ -38,6 +38,7 @@ function Start-RunArtifacts {
 function Finish-RunArtifacts($Outcome,$Message) {
     $script:Run.outcome=$Outcome
     $script:Run.message=$Message
+    $script:Run.temporaryCleanup=@{status='removed'}
     if ($script:mode -eq 'cleanup') { $script:Run.temporaryCleanup=@{status='deferred'} }
     Write-JsonFile "$script:ArtifactRoot\result.json" $script:Run
     "**$Outcome** — $Message" | Set-Content "$script:ArtifactRoot\report.md"
@@ -59,7 +60,7 @@ function Get-GameState {
 }
 function Start-TestGame {
     $script:cell = 42
-    $script:Session = @{sessionId=$CaptureName; pid=[int]$env:IDENTITY_FAKE_PID; processStartFileTime=$CaptureName}
+    $script:Session = @{sessionId=$CaptureName; pid=[int]$env:IDENTITY_FAKE_PID; processStartFileTime=$CaptureName; gameVersion='mock'}
     $script:currentPhase = $Phase
     $count = @(Get-ChildItem -LiteralPath $pluginsDir -Recurse -File | Where-Object Extension -in @('.json','.npc')).Count
     $activeCount = if ($SarahPreset -eq 'Smoke') { 10 } else { 11 }
@@ -113,7 +114,8 @@ function Invoke-ConsoleCommand($Text) {
     }
     if ($Text -like 'coc *') { $script:cell=80 }
     if ($script:cell -eq 80 -and $Text -like 'player.placeatme*') {
-        if ($ReleasePackage -or $Lifecycle) { [IO.File]::WriteAllText("$HarnessRoot\phase", 'lodge') }
+        if ($optimized -or $Lifecycle) { [IO.File]::WriteAllText("$HarnessRoot\phase", 'lodge') }
+        if ($Text -eq 'player.placeatme 000124AD 8') { [IO.File]::WriteAllText("$HarnessRoot\phase", 'burst') }
         Get-Content "$HarnessRoot\lodge.log" | Add-Content "$script:ArtifactRoot\OSF Identity.log"
     }
 }

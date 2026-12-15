@@ -1,5 +1,7 @@
 """Run the actual PowerShell orchestrator against a disposable, game-free harness."""
 import hashlib
+import ctypes
+from contextlib import ExitStack
 import json
 import mmap
 import os
@@ -16,6 +18,8 @@ import zipfile
 from tools.runtime import nexus
 from tools.runtime.compare import score
 from tools.tests.runtime_compare_tests import captures
+from tools.tests.performance_tests import fake_trace
+from tools.runtime import performance
 
 
 REPO = Path(__file__).resolve().parents[2]
@@ -92,12 +96,23 @@ class RunnerTests(unittest.TestCase):
                 if box[:4] != struct.pack("<i", 1):
                     continue
                 phase = (root / "phase").read_text()
+                if phase == "burst":
+                    now, hz = ctypes.c_int64(), ctypes.c_int64()
+                    ctypes.windll.kernel32.QueryPerformanceCounter(ctypes.byref(now))
+                    ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(hz))
+                    data = fake_trace(pid, hz.value, now.value)
+                    profile[:len(data)] = data
+                    if mode == "stale":
+                        profile[8:12] = struct.pack("<I", pid+1)
                 data = json.dumps(self.snapshots[phase]).encode()
                 box[16:16+len(data)] = data
                 box[4:8] = struct.pack("<I", len(data))
                 box[:4] = struct.pack("<i", 3)
 
-        with mmap.mmap(-1, 1024*1024, tagname=fr"Local\OSFIdentityObserver-{pid}") as box:
+        with ExitStack() as stack:
+            box = stack.enter_context(mmap.mmap(-1, 1024*1024, tagname=fr"Local\OSFIdentityObserver-{pid}"))
+            if "-ProfileHash" in args:
+                profile = stack.enter_context(mmap.mmap(-1, 40+80*performance.LIMIT, tagname=fr"Local\OSFIdentityPerf-{pid}"))
             thread = threading.Thread(target=respond)
             thread.start()
             try:
@@ -158,6 +173,47 @@ class RunnerTests(unittest.TestCase):
     def test_release_mismatch_blocks_before_launch(self):
         result = self.run_mock("normal", 2, "-ReleasePackage", self.release_package(b"changed"))
         self.assertIn("Release DLL hash mismatch", result["message"])
+        self.assertEqual(result["saveCleanup"], "not-created")
+
+    def profile_dll(self):
+        self.setup_lifecycle()
+        lodge = self.snapshots["lodge"]
+        clone = lodge["clones"][0]
+        self.snapshots["burst"] = dict(lodge, clones=[dict(clone, ref=clone["ref"]+2*i,
+                                                           base=clone["base"]+2*i) for i in range(9)])
+        dll = self.root / "build/identity-profile/OSF Identity.dll"
+        dll.parent.mkdir()
+        dll.write_bytes(b"profile")
+        return hashlib.sha256(dll.read_bytes()).hexdigest().upper()
+
+    def test_profile_capture_and_replay(self):
+        self.run_mock("normal", 0, "-ProfileHash", self.profile_dll(), "-AllSaveTypes")
+        out = self.root / "out"
+        # PowerShell may otherwise randomize generated layer key order per process.
+        generated = out / "packs/03-starwars/Starfield.esm/000124AD.npc"
+        self.assertEqual(hashlib.sha256(generated.read_bytes()).hexdigest().upper(),
+                         "943B57074D62162EF73527581199C975A5FD949911B6B91C3989A93D48ECDF8D")
+        prior = json.loads((out / "performance.json").read_text())
+        current, trace = performance.analyze(out)
+        self.assertEqual(prior, current)
+        self.assertEqual(current["outcome"], "measured")
+        self.assertEqual(json.loads((out / "trace.json").read_text())["traceEvents"], trace)
+        with self.assertRaisesRegex(ValueError, "Repeated trace"):
+            performance.analyze(out, out)
+        meta = json.loads((out / "result.json").read_text())
+        meta["saveCleanup"] = "retained"
+        (out / "result.json").write_text(json.dumps(meta))
+        with self.assertRaisesRegex(ValueError, "cleanup"):
+            performance.analyze(out)
+
+    def test_profile_stale_process_blocks(self):
+        result = self.run_mock("stale", 2, "-ProfileHash", self.profile_dll())
+        self.assertIn("Performance scoring blocked", result["message"])
+        self.assertEqual(result["saveCleanup"], "removed")
+
+    def test_profile_rejects_other_modes(self):
+        result = self.run_mock("normal", 2, "-ProfileHash", "A"*64, "-ReleasePackage", self.release_package())
+        self.assertIn("Profiling requires", result["message"])
         self.assertEqual(result["saveCleanup"], "not-created")
 
     def test_lifecycle_preflight(self):

@@ -20,3 +20,6 @@ xmake build "OSF Identity"
 For the separate live appearance comparison and offline replay, see
 [Runtime verification](README.md#runtime-verification). Only submit the live runner
 through the desktop watcher when a game test is requested.
+
+For performance work, see [Benchmarking](docs/PROFILING.md). `tools/bench.ps1`
+runs offline. Keep the separate `identity-profile` DLL private.

@@ -5,6 +5,72 @@ import tempfile
 import unittest
 
 from tools.profiling import scoring
+from tools.runtime import performance as live
+
+
+def fake_trace(pid, hz, start):
+    spans = [(name, 0) for name in sorted(live.REQUIRED - {"queue.run", "queue.wait", "texture.publish",
+                                                         "apply.clone", "engine.refresh"})]
+    spans += [("save.suspend", 0), ("engine.save", 0), ("save.restore", 0)] * 2
+    spans += [("apply.template", 0)] * 6
+    spans += [("texture.publish", 0)]
+    for ticket in range(1, 5):
+        spans += [("queue.wait", ticket)] + [("apply.clone", 0), ("engine.refresh", 0)] * 2 + [("queue.run", ticket)]
+    data = live.HEADER.pack(b"OSFIDP01", pid, live.LIMIT, hz, max(1, start-10*hz), len(spans), 0)
+    for i, (name, ticket) in enumerate(spans, 1):
+        task = name == "queue.run"
+        data += live.ENTRY.pack(i, 12, start+i*3 - (12 if task else 0), 14 if task else 2, 0 if name == "queue.wait" else 1,
+                                0x124AD, 2, name.encode(), ticket)
+    return data
+
+
+class TraceTests(unittest.TestCase):
+    def setUp(self):
+        self.data = fake_trace(789, 10_000_000, 2000)
+        self.meta = dict(pid=789, frequency=10_000_000, burstStart=1999, observed=3000, end=4000,
+                         allSaveTypes=True)
+
+    def test_units_and_latency(self):
+        rows, trace = live.decode(self.data, self.meta)
+        summary = {r["name"]: r for r in live.summarize(rows)}
+        self.assertEqual(summary["engine.save"]["count"], 3)
+        self.assertEqual(summary["queue.wait"]["self_us"], 0)
+        self.assertEqual(summary["queue.wait"]["median_us"], .2)
+        self.assertEqual(summary["apply.template"]["count"], 7)
+        self.assertGreater(summary["texture.latency"]["median_us"], 0)
+        self.assertEqual(trace[0]["dur"], .2)
+        self.assertEqual(trace[0]["args"]["self_us"], .1)
+
+    def test_corrupt_trace(self):
+        for offset in (0, 8, 12, 16, 32, 36, 40):
+            invalid = bytearray(self.data)
+            invalid[offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                live.decode(invalid, self.meta)
+        with self.assertRaises(ValueError):
+            live.decode(self.data[:-1], self.meta)
+
+    def test_burst_counts_refreshes_per_dispatch(self):
+        _, trace = live.decode(self.data, self.meta)
+        summary = live.dispatch_metrics(trace)
+        self.assertEqual(summary["posts"], 4)
+        self.assertEqual(summary["refreshes"], 8)
+        self.assertEqual(summary["max_refreshes_per_post"], 2)
+        self.assertAlmostEqual(summary["post_to_finish_us"], 7.1)
+        self.assertAlmostEqual(summary["callbacks_us"], 5.6)
+        self.assertAlmostEqual(summary["queue_wait_us"], .8)
+        self.assertAlmostEqual(summary["between_posts_us"], .3)
+        next(r for r in trace if r["name"] == "engine.refresh")["tid"] = 19
+        with self.assertRaisesRegex(ValueError, "eight clone refreshes"):
+            live.dispatch_metrics(trace)
+
+    def test_missing_and_mismatched_tasks(self):
+        for old, new in ((b"engine.save", b"queue.pump\0"), (b"queue.run", b"queue.foo"),
+                         (b"queue.wait", b"queue.drop"), (b"texture.publish", b"startup.read_pa")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                live.decode(self.data.replace(old, new), self.meta)
+        with self.assertRaisesRegex(ValueError, "burst"):
+            live.decode(self.data, dict(self.meta, burstStart=2999))
 
 
 class ScoreTests(unittest.TestCase):

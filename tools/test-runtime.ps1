@@ -6,6 +6,7 @@ param(
     [ValidateSet('Smoke','Stella','Hana', IgnoreCase=$false)][string]$SarahPreset = 'Smoke',
     [ValidatePattern('^\d{8}-\d{6}-\d{3}-IdentityBackgroundSmoke$')][string]$ControlForRun,
     [string]$ReleasePackage,
+    [ValidatePattern('^[0-9A-F]{64}$')][string]$ProfileHash,
     [switch]$AllSaveTypes,
     [switch]$Lifecycle,
     [string]$AlternateSave,
@@ -75,13 +76,14 @@ function Convert-ToVanillaCharGenJson([string]$SourcePath, [string]$DestPath, [b
 
 function Add-HighContrastAvmLayers([string]$SourcePath, [string]$DestPath) {
     $doc = Get-Content -LiteralPath $SourcePath -Raw | ConvertFrom-Json -AsHashtable
+    # Fix the field order for byte-identical pack hashes across PowerShell processes.
     $boldLayers = @(
-        @{ Name = 'Cheeks1'; Value = @{ Value = 'Blush' }; ModulationValue = @{ Value = 'Berry_Dark' }; Intensity = 1.0 }
-        @{ Name = 'Eyeshadow1'; Value = @{ Value = 'EyeShadow_Upper_01' }; ModulationValue = @{ Value = 'Clay' }; Intensity = 1.0 }
-        @{ Name = 'Eyeliner1'; Value = @{ Value = 'Eyeliner_Upper_01' }; ModulationValue = @{ Value = 'Black' }; Intensity = 1.0 }
-        @{ Name = 'Lipstick1'; Value = @{ Value = 'Lipstick_Soft' }; ModulationValue = @{ Value = 'Red' }; Intensity = 1.0 }
-        @{ Name = 'Lipstick2'; Value = @{ Value = 'LipStain_Bottom' }; ModulationValue = @{ Value = 'Red_Dark' }; Intensity = 1.0 }
-        @{ Name = 'ComplexionMask1'; Value = @{ Value = 'Veins' }; ModulationValue = @{ Value = 'Liver_Spots' }; Intensity = 1.0 }
+        [ordered]@{ Value = @{ Value = 'Blush' }; Intensity = 1.0; Name = 'Cheeks1'; ModulationValue = @{ Value = 'Berry_Dark' } }
+        [ordered]@{ Value = @{ Value = 'EyeShadow_Upper_01' }; Intensity = 1.0; Name = 'Eyeshadow1'; ModulationValue = @{ Value = 'Clay' } }
+        [ordered]@{ Value = @{ Value = 'Eyeliner_Upper_01' }; Intensity = 1.0; Name = 'Eyeliner1'; ModulationValue = @{ Value = 'Black' } }
+        [ordered]@{ Value = @{ Value = 'Lipstick_Soft' }; Intensity = 1.0; Name = 'Lipstick1'; ModulationValue = @{ Value = 'Red' } }
+        [ordered]@{ Value = @{ Value = 'LipStain_Bottom' }; Intensity = 1.0; Name = 'Lipstick2'; ModulationValue = @{ Value = 'Red_Dark' } }
+        [ordered]@{ Value = @{ Value = 'Veins' }; Intensity = 1.0; Name = 'ComplexionMask1'; ModulationValue = @{ Value = 'Liver_Spots' } }
     )
     $boldNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($b in $boldLayers) { [void]$boldNames.Add($b.Name) }
@@ -141,6 +143,7 @@ $TranslationRegistration = $false
 . (Join-Path $PSScriptRoot 'runtime\Runtime.ps1')
 . (Join-Path $PSScriptRoot 'runtime\Payload.ps1')
 . (Join-Path $PSScriptRoot 'runtime\Lifecycle.ps1')
+. (Join-Path $PSScriptRoot 'runtime\Performance.ps1')
 
 $saveOwner = $null
 $script:SaveRoot = $null
@@ -163,6 +166,10 @@ try {
     $script:Run.saveCleanup = 'not-created'
     $script:Run.allSaveTypes = [bool]$AllSaveTypes
     $script:Run.lifecycleRequested = [bool]$Lifecycle
+    $optimized = [bool]($ReleasePackage -or $ProfileHash)
+    if ($ProfileHash -and ($ReleasePackage -or $RecoveryHash -or $ControlForRun -or $SkipRevertCheck -or $Lifecycle)) {
+        throw '[blocked] Profiling requires its own full appearance run without lifecycle, control, recovery or release options.'
+    }
     if ($AlternateHash -or $AlternateSave) {
         if (!$Lifecycle -or !$AlternateHash -or !$AlternateSave -or
             [IO.Path]::GetExtension($AlternateSave) -ine '.sfs' -or
@@ -200,6 +207,10 @@ try {
     if ($ReleasePackage) {
         $builtDll = Get-IdentityRelease $ReleasePackage
         $expectedHashes['OSF Identity.dll'] = $script:Run.release.dll
+    } elseif ($ProfileHash) {
+        $builtDll = Join-Path $repoRoot 'build\identity-profile\OSF Identity.dll'
+        $expectedHashes['OSF Identity.dll'] = $ProfileHash
+        $script:Run.profileHash = $ProfileHash
     } elseif ($RecoveryHash) {
         $builtDll = Join-Path $repoRoot 'build\recovery\OSF Identity.dll'
         if ($expectedHashes['recovery'] -cne $RecoveryHash) { throw '[blocked] Run tools\verify.ps1 -Recovery and use its recovery hash.' }
@@ -341,7 +352,7 @@ try {
         Assert-Test (Test-IdentityRejection $startupLog '00005983.json' 'plugin_not_loaded' 'Starfield_Hair+Beards_Z.esm') 'Missing hair plugin rejected'
         Assert-Test (Test-IdentityRejection $startupLog '000124B8.npc' 'headpart_not_found') 'Missing headpart rejected'
 
-        if (-not $ReleasePackage) {
+        if (-not $optimized) {
             $applyMatches = [regex]::Matches($startupLog, '\[NPCPresetApplicator\] applied preset directly to base=(0x00[0-9A-Fa-f]{6}) avmLayers=(\d+) runtimeFaceFlag=(true|false) faceNPC=0x[0-9A-Fa-f]+->0x[0-9A-Fa-f]+ formChangeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+) changeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+)')
             Assert-Test ($applyMatches.Count -eq 7) "Logged direct preset application for all 7 configured NPCs (actual=$($applyMatches.Count))" $null
             foreach ($m in $applyMatches) {
@@ -360,7 +371,7 @@ try {
         else { $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1' }
         $null = Invoke-ConsoleCommand 'player.placeatme 00005638 1'
 
-        if ($ReleasePackage) {
+        if ($optimized) {
             Wait-IdentityFaces
         } else {
             $afterSummonLog = Wait-Observed 'AVM compositing and actor refreshes complete for Sarah, Andreja, CharGen JSON (000143A0), and leveled Star Wars 15-AVM NPC (000124AD)' {
@@ -402,7 +413,7 @@ try {
         $clone = $script:Capture.snapshot.clones[0]
         $firstRef = '0x{0:X8}' -f $clone.ref
         $firstBase = '0x{0:X8}' -f $clone.base
-        if (-not $ReleasePackage) {
+        if (-not $optimized) {
             Assert-Test ((Get-IdentityClonePairs $afterSummonLog)[$firstRef] -eq $firstBase) 'Refresh matched the saved clone'
         }
         if (-not $SkipRevertCheck) {
@@ -458,7 +469,7 @@ try {
         $null = Invoke-ConsoleCommand 'player.setangle x 0'
         $null = Invoke-ConsoleCommand 'player.setangle z 270'
 
-        if ($ReleasePackage -or $Lifecycle) {
+        if ($optimized -or $Lifecycle) {
             Assert-IdentityLodgeClone $firstRef $firstBase
         } else {
             $afterLodgeLog = Wait-Observed 'Leveled Star Wars NPC Clone 2 refreshed via kReady fast-path in Lodge' {
@@ -479,6 +490,7 @@ try {
         Place-ActorAt '00005986' ($px - 1.25) ($py + 0.05) 90
         Start-Sleep -Seconds 2
         $null = Save-Capture 'active-avm-closeup'
+        if ($ProfileHash) { Save-IdentityProfile }
         if ($Lifecycle) { Invoke-IdentityMenu }
 
         $activeLog = Read-SharedText $identityLogPath
@@ -505,7 +517,7 @@ try {
                     $captureName = if ($kind -eq 'named') { $phase } else { "$kind-$phase" }
                     Start-IdentitySession $phase ($phase -ne 'uninstalled') $captureName
                     $null = Invoke-ConsoleCommand 'tai'
-                    if ($phase -eq 'fallback' -and $ReleasePackage) {
+                    if ($phase -eq 'fallback' -and $optimized) {
                         Wait-IdentityFaces -SarahOnly
                         Assert-Test ((Read-SharedText $identityLogPath).Contains('ready=0 awaitingAVM=1 failed=0')) 'Only Sarah has a fallback'
                     } elseif ($phase -eq 'fallback') {
@@ -619,6 +631,21 @@ try {
                     }
                 )
                 Add-Content -LiteralPath $report -Value $rows
+            }
+            if ($ProfileHash -and $exitCode -eq 0) {
+                try {
+                    & python -B (Join-Path $script:Run.path 'runtime\performance.py') $script:Run.path
+                    if ($LASTEXITCODE) { throw 'Incomplete performance capture. See performance.json.' }
+                    Add-Content -LiteralPath $report -Value "`n[Active process timings](performance.md) · [Timeline](trace.json)"
+                } catch {
+                    $exitCode = 2
+                    $script:Run.outcome = 'blocked'
+                    $script:Run.message = "Performance scoring blocked. $_"
+                    Write-JsonFile (Join-Path $script:Run.path 'result.json') $script:Run
+                    $content = [IO.File]::ReadAllText($report).Replace("**$outcome** — $message", "**blocked** — $($script:Run.message)")
+                    [IO.File]::WriteAllText($report, $content)
+                    Write-Warning $script:Run.message
+                }
             }
         }
     } finally {

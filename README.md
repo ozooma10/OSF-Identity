@@ -56,6 +56,12 @@ pwsh -NoProfile -File .\tools\verify.ps1
 pwsh -NoProfile -File .\tools\build-release.ps1
 ```
 
+## Performance
+
+Run `pwsh -NoProfile -File .\tools\bench.ps1 -Quick` for a game-free check.
+The [benchmark guide](docs/PROFILING.md) covers full before/after measurements,
+interactive reports and private gameplay traces. The profiling DLL has no install rule.
+
 ## Runtime verification
 
 `tools/verify.ps1` builds the debug framework and private test DLLs and redirects installation into
