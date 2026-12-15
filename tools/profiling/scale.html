@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neon Core · Independent face textures</title>
+<style>
+*{box-sizing:border-box}
+body{background:#101620;color:#eff6ff;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;margin:0}
+main{width:min(1100px,94%);margin:36px auto}
+header{color:#77e7cd;font:600 13px monospace;letter-spacing:.1em}
+h1{font-size:clamp(25px,4vw,40px);letter-spacing:-.04em;margin:.4em 0}
+h2{margin:0;font-size:20px}
+section{background:#172435;border:1px solid #30465d;border-radius:14px;padding:18px;margin:16px 0}
+p{color:#b7c7dc;margin:6px 0 14px;max-width:92ch}
+select{background:#101b2a;color:#eff6ff;font:inherit;padding:5px;border-radius:5px}
+.line,.legend,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.line{justify-content:space-between}
+footer a{color:#a4cfff;text-underline-offset:4px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap}
+td,th{text-align:right;padding:6px;border-bottom:1px solid #30465d}
+th{color:#bad0ed;font-weight:500}
+td:first-child,th:first-child{text-align:left}
+.legend{margin:12px 0;font-size:13px}
+.legend span::before{content:"";display:inline-block;width:9px;height:9px;background:var(--c);margin-right:6px}
+.row{display:grid;grid-template-columns:86px minmax(0,1fr) 78px;gap:8px;align-items:center}
+button.row{border:0;background:none;color:inherit;cursor:pointer;width:100%;padding:4px 0;font:14px monospace;text-align:left}
+button.row:hover,button.row[aria-pressed=true]{background:#243956}
+.row span:last-child{text-align:right}
+.axis{font-size:12px;color:#bdcde4}
+.ticks{display:flex;justify-content:space-between}
+.track{position:relative;background:#101b2a;height:12px}
+.track i{position:absolute;height:100%;background:var(--c);min-width:1px}
+.track b{position:absolute;height:16px;top:-2px;width:2px;background:#f5f8ff}
+#slow{margin:8px 0;color:#ffacb4;font-size:13px}
+#hitches i{background:#ff909d;border-right:1px solid #101b2a}
+#detail{color:#def0ff;background:#101b2a;margin-top:12px;padding:12px;border-radius:8px}
+@media(max-width:560px){section{padding:10px}.row{grid-template-columns:62px minmax(0,1fr) 62px;gap:4px}button.row{font-size:12px;padding:7px 0}.axis{font-size:10px}.legend{gap:6px}}
+</style>
+<main>
+<header>OSF IDENTITY / NEON CORE</header>
+<h1>16 independent face textures</h1>
+<section>
+<h2>Release frame pacing</h2>
+<p id="description"></p>
+<div class="scroll"><table><thead><tr><th>Window</th><th>FPS</th><th>Mean ms</th><th>p95 ms</th><th>p99 ms</th><th>&gt;33.33 ms</th><th>&gt;50 ms</th></tr></thead><tbody></tbody></table></div>
+<p id="flags"></p>
+</section>
+<section>
+<div class="line"><h2>Face updates in the private build</h2><label>Trial <select id="trial"></select></label></div>
+<p id="summary"></p>
+<div class="legend"><span style="--c:#54739a">Waiting to start</span><span style="--c:#6be6bf">Composition</span><span style="--c:#ffcc80">Publication</span><span style="--c:#f5f8ff">Refresh completed</span></div>
+<div class="row axis"><span>Base ID</span><div class="ticks" id="ticks"></div><span>Refresh</span></div>
+<div class="row" id="slow"><span>Slow</span><div class="track" id="hitches"></div><span>&gt;33.33 ms</span></div>
+<div id="chart"></div>
+<div id="detail" aria-live="polite"></div>
+<p>Choose an actor for details. Times start at command dispatch. Pink bars mark slow frames in this trace. Overlap alone cannot identify the cause. Composition and publication include engine waits. Refresh marks the end of the engine call. Screen display can occur later.</p>
+</section>
+<footer><a href="summary.md">Report</a><a href="jobs.csv">Jobs</a><a href="frames.csv">Frame intervals</a><a href="summary.json">All measurements</a></footer>
+</main>
+<script>
+const data=__RESULTS__;
+const el=id=>document.getElementById(id), trial=el('trial'), chart=el('chart');
+const profiles=data.runs.filter(r=>r.condition==='ScaleTrace');
+el('description').textContent='No assignments → 16 original appearances reapplied. Medians across '+profiles.length+' launches per condition. Hitch counts are totals. Times measure the intervals between Present calls.';
+for(const [key,title] of [['ambient','Street · 15 s'],['spawn','Spawn · 10 s'],['burst','↳ First 1.5 s'],['crowded','Settled · 25 s']]){
+ const tr=document.querySelector('tbody').insertRow(), w=data.windows[key];
+ tr.insertCell().textContent=title;
+ for(const field of ['fps','mean_ms','p95_ms','p99_ms','over_33','over_50']){
+  tr.insertCell().textContent=[w.ScaleEmpty,w.ScaleActive].map(v=>v[field].toFixed(field.startsWith('over')?0:2)).join(' → ');
+ }
+}
+el('flags').textContent='Mean or p95 increases above '+data.review_percent+'% for full windows · '+(data.flags.join(', ')||'None');
+profiles.forEach((r,i)=>trial.add(new Option(i+1,i)));
+const end=Math.ceil(Math.max(...profiles.map(r=>r.last_refresh_ms))/100)*100;
+el('ticks').replaceChildren(...[0,.25,.5,.75,1].map(t=>{const e=document.createElement('span');e.textContent=Math.round(end*t);return e}));
+function draw(){
+ const r=profiles[trial.selectedIndex];
+ const pct=t=>100*t/end+'%';
+ el('hitches').replaceChildren();
+ for(const f of r.slow_frames){
+  const start=Math.max(0,f.end_ms-f.duration_ms);
+  if(start>=end) continue;
+  const bar=document.createElement('i');
+  bar.style.left=pct(start);bar.style.width=pct(Math.min(end,f.end_ms)-start);
+  bar.title=f.duration_ms.toFixed(1)+' ms frame ending at '+f.end_ms.toFixed(1)+' ms';
+  el('hitches').append(bar);
+ }
+ el('summary').textContent=r.seen_by_first_publish+' actors observed by first publication · '+r.submit_to_publish_ms.toFixed(1)+' ms from first submission to last publication · '+r.last_refresh_ms.toFixed(1)+' ms to last refresh';
+ chart.replaceChildren();
+ for(const [base,job] of Object.entries(r.jobs).sort((a,b)=>a[1].submit_ms-b[1].submit_ms)){
+  const row=document.createElement('button');
+  row.className='row';
+  row.innerHTML='<span></span><div class="track"></div><span></span>';
+  row.firstChild.textContent=base;
+  row.lastChild.textContent=job.refresh_ms.toFixed(1)+' ms';
+  const track=row.querySelector('.track');
+  const split=job.submit_ms+job.composition_us/1000;
+  for(const [start,stop,c] of [[job.seen_ms,job.submit_ms,'#54739a'],[job.submit_ms,split,'#6be6bf'],[split,job.published_ms,'#ffcc80']]){
+   const t=document.createElement('i');t.style.left=pct(start);t.style.width=pct(stop-start);t.style.setProperty('--c',c);track.append(t);
+  }
+  const mark=document.createElement('b');mark.style.left=pct(job.refresh_ms);track.append(mark);
+  row.onclick=()=>{
+   for(const other of chart.children)other.setAttribute('aria-pressed',other===row);
+   el('detail').textContent=base+' · '+job.layers+' layers · '+(job.submit_ms-job.seen_ms).toFixed(1)+' ms waiting · '+(job.composition_us/1000).toFixed(1)+' ms composing · '+(job.publication_us/1000).toFixed(1)+' ms publishing · '+job.polls+' readiness polls';
+  };
+  chart.append(row);
+ }
+ chart.firstChild.click();
+}
+trial.onchange=draw;draw();
+</script>
+</html>

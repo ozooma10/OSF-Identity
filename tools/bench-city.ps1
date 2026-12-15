@@ -8,6 +8,7 @@ param(
     [Parameter(ParameterSetName='Live')][switch]$IncludeEmpty,
     [Parameter(ParameterSetName='Live')][switch]$IncludeVanilla,
     [Parameter(ParameterSetName='Live')][switch]$StellaCrowd,
+    [Parameter(ParameterSetName='Live')][ValidatePattern('^[0-9A-F]{64}$')][string]$ScaleProfileHash,
     [Parameter(Mandatory, ParameterSetName='Replay')][string]$Replay,
     [Parameter(ParameterSetName='Replay')][string]$Output
 )
@@ -21,6 +22,12 @@ try {
         exit $LASTEXITCODE
     }
     if ($Live) {
+        if ($ScaleProfileHash) {
+            if ($StellaCrowd -or $IncludeEmpty -or $IncludeVanilla) { throw 'Scale trials have their own controls.' }
+            if ((Get-FileHash -LiteralPath 'build\identity-profile\OSF Identity.dll').Hash -cne $ScaleProfileHash) {
+                throw 'Rebuild or check the private profiling DLL.'
+            }
+        }
         $submit = '..\OSF Test Harness\Submit-StarfieldTest.ps1'
         $queue = '..\OSF Test Harness\artifacts\desktop-queue'
         $zip = (Resolve-Path -LiteralPath $ReleasePackage).Path
@@ -40,7 +47,8 @@ try {
         Write-Host "Series directory $dir"
         $runner = Join-Path $PSScriptRoot 'test-runtime.ps1'
         $baseline = $null
-        $conditions = if ($StellaCrowd) { 'Empty','Vanilla','On' }
+        $conditions = if ($ScaleProfileHash) { 'ScaleEmpty','ScaleActive','ScaleTrace' }
+                      elseif ($StellaCrowd) { 'Empty','Vanilla','On' }
                       elseif ($IncludeVanilla) { 'Off','Empty','Vanilla','On' }
                       elseif ($IncludeEmpty) { 'Off','Empty','On' }
                       else { 'Off','On' }
@@ -58,10 +66,12 @@ try {
                     throw 'Identity already queued.'
                 }
                 $out = Join-Path $dir "$i-$mode"
-                $arguments = @('-ReleasePackage',$zip,'-SarahPreset','Stella','-CityFrames',$mode,
-                    '-FrameHash',$frameHash,'-OutputDirectory',$out,'-SkipBuild')
+                $arguments = @('-CityFrames',$mode,'-FrameHash',$frameHash,'-OutputDirectory',$out,'-SkipBuild')
+                if ($mode -eq 'ScaleTrace') { $arguments += @('-ProfileHash',$ScaleProfileHash) }
+                else { $arguments += @('-ReleasePackage',$zip) }
+                if (!$ScaleProfileHash) { $arguments += @('-SarahPreset','Stella') }
                 if ($StellaCrowd) { $arguments += '-StellaCrowd' }
-                if ($mode -eq 'Vanilla') { $arguments += @('-CityBaseline',$baseline) }
+                if ($mode -in 'Vanilla','ScaleActive','ScaleTrace') { $arguments += @('-CityBaseline',$baseline) }
                 & $submit -Action script -ScriptPath $runner -ScriptArgs $arguments -TimeoutSeconds 1800 |
                     Tee-Object -FilePath "$out.log"
                 if ($LASTEXITCODE) { throw "Inspect watcher result for trial $i $mode before retrying." }
@@ -71,13 +81,15 @@ try {
                 if ($result.outcome -ne 'passed' -or $result.saveCleanup -ne 'removed' -or
                     $result.temporaryCleanup.status -ne 'removed') { throw 'Incomplete trial or cleanup.' }
                 $run[0].FullName | Add-Content -LiteralPath $Replay
-                if (!$baseline -and $mode -in 'Empty','Off') { $baseline = $run[0].FullName }
+                if (!$baseline -and $mode -in 'Empty','Off','ScaleEmpty') { $baseline = $run[0].FullName }
             }
         }
     }
     if (!$Output) { $Output = Join-Path (Split-Path (Resolve-Path -LiteralPath $Replay).Path -Parent) 'results' }
     $runs = @(Get-Content -LiteralPath $Replay)
-    python -B -m tools.profiling.city_frames @runs --output $Output
+    $first = Get-Content -LiteralPath (Join-Path $runs[0] 'city.json') -Raw | ConvertFrom-Json
+    $scorer = if ($first.city -like 'Scale*') { 'tools.profiling.scale' } else { 'tools.profiling.city_frames' }
+    python -B -m $scorer @runs --output $Output
     exit $LASTEXITCODE
 } finally {
     Pop-Location

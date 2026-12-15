@@ -175,3 +175,20 @@ pwsh -NoProfile -File .\tools\bench-city.ps1 -Replay "$series\runs.txt" -Output 
 Use a fresh output folder. The replay list contains the absolute trial directories in launch order, one per line. Supply at least two complete Off/On pairs or equal counts of the selected conditions with at least two launches each. Reports with three or four conditions compare independent medians, so previously recorded pairs can be compared with later controls. The scorer rejects missing coverage, mismatched builds, inputs, appearances and incomplete cleanup.
 
 The frame spanning the window start counts if it ends within the window. Compare per-run mean and nearest-rank p95/p99 frame times, plus counts over 33.33 ms and 50 ms. A rise over 5% in median mean or p95 frame time flags a window for review. This is a practical screening threshold for a short live comparison. Check the individual pairs and the frame timeline before attributing a hitch to Identity.
+
+### Sixteen independent face compositions
+
+Run the private build and observer checks above first. For an authorized live run, use the profiling DLL hash printed by `bench.ps1 -Quick -BuildProfile` and a matching release ZIP.
+
+```powershell
+$hash = (Get-FileHash -LiteralPath '.\build\identity-profile\OSF Identity.dll').Hash
+pwsh -NoProfile -File .\tools\bench-city.ps1 -Live -ReleasePackage .\dist\OSF-Identity-1.0.0.zip -ScaleProfileHash $hash
+```
+
+The controller rotates three conditions across three blocks of fresh launches. ScaleEmpty loads the release with no assignments. The first control supplies the 16 original faces for separate CharGen v2 presets. ScaleActive uses the release with those assignments. ScaleTrace repeats the workload with the private profiling DLL. Only the two release conditions contribute to the frame comparison.
+
+One batch command spawns one actor per base in `tools/runtime/scale_ids.txt`. The spawn window lasts 10 seconds. Street and settled windows remain 15 and 25 seconds. The observer checks all 16 sources twice. The scorer requires distinct texture inputs and matching appearances apart from the generated-face flag. Trace replay requires serialized submission, readiness, publication and actor refresh for every target during the spawn window.
+
+The burst row isolates frames ending in the first 1.5 seconds after dispatch. This diagnostic subset includes actor creation and streaming. It overlaps the spawn row and does not count separately toward the 5% review threshold.
+
+Use the same `-Replay` command as above. Open `results/index.html` to compare frame pacing and select a trial and actor on the timeline. The same directory contains `summary.md`, `summary.json`, `frames.csv` and `jobs.csv`. Job times ending in `_ms` use command dispatch as zero. Durations ending in `_us` include elapsed waits. They cannot establish CPU load. The workload exercises multiple independent faces at once and does not model normal pedestrian arrival rates.

@@ -30,7 +30,7 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def decode(data, meta):
+def decode(data, meta, *, scale_targets=None):
     magic, pid, limit, hz, origin, count, overflow = HEADER.unpack_from(data)
     require(magic == b"OSFIDP01" and pid == meta["pid"] > 0 and hz == meta["frequency"] > 0
             and limit == LIMIT and 0 < count <= limit and not overflow and
@@ -87,8 +87,11 @@ def decode(data, meta):
                           tid=0 if name == "queue.wait" else tid, ts=(start-origin)*scale, dur=elapsed*scale,
                           args=dict(subject=subject, generation=world, ticket=ticket, self_us=own*scale)))
     missing = REQUIRED - rows.keys()
+    if scale_targets:
+        missing -= {"save.suspend", "engine.save", "save.restore"}
     require(not missing, f"Missing spans {sorted(missing)}")
-    require(len(rows["startup.total"]) == 1 and len(rows["apply.template"]) == 7,
+    expected = len(scale_targets) if scale_targets else 7
+    require(len(rows["startup.total"]) == 1 and len(rows["apply.template"]) == expected,
             "Incomplete startup assignments")
     require(tasks["queue.wait"].keys() == tasks["queue.run"].keys(), "Unmatched queue wait or task")
     for ticket, (tid, subject, start, _) in tasks["queue.run"].items():
@@ -101,6 +104,10 @@ def decode(data, meta):
         require(any(tid == barrier[0] and stop >= end for tid, _, stop in calls),
                 "Texture barrier and publication require a later callback")
         job["dispatches"] = len(calls)
+    if scale_targets:
+        require(set(textures) == set(scale_targets) and not rows.get("queue.drop"),
+                "Incomplete scale coverage or dropped task")
+        return rows, trace, {base: values[0] for base, values in textures.items()}
     require(len(rows["burst.engine.refresh"]) >= 8 and len(rows["burst.apply.clone"]) >= 8,
             "Missing burst applications or refreshes")
     require(len(rows["save.suspend"]) == len(rows["engine.save"]) == len(rows["save.restore"])

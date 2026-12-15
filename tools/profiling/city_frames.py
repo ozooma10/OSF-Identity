@@ -135,6 +135,12 @@ def capture(folder):
     commands = [e["data"]["data"]["text"] for e in events
                 if e["kind"] == "command" and e["name"] == "console"]
     require(commands == ["coc CityNeonCore", f"player.placeatme {target} 24"], "Unexpected scene commands")
+    samples = frame_windows(folder, session, meta, events, config, WINDOWS)
+    return dict(run=run["id"], session=meta["session"], condition=meta["city"], config=config, face=face,
+                trace=meta["sha256"], windows={n: stats(v) for n, v in samples.items()}), samples
+
+
+def frame_windows(folder, session, meta, events, config, durations):
     shots = {e["name"]: e["data"] for e in events if e["kind"] == "screenshot"}
     for name in ("neon", "crowd", "crowded"):
         shot = shots[name]["capture"]
@@ -146,13 +152,13 @@ def capture(folder):
     require(digest(raw) == meta["sha256"] and len(raw) <= FRAME.size*131072, "Wrong frame trace")
     records = list(FRAME.iter_unpack(raw))
     windows = meta["windows"]
-    require([w["name"] for w in windows] == list(WINDOWS) and
+    require([w["name"] for w in windows] == list(durations) and
             [e["data"] for e in events if e["kind"] == "frames"] == windows, "Missing or changed markers")
     samples = {}
     last = 0
     for w in windows:
         name, before, after = w["name"], w["before"], w["after"]
-        require(w["start"] > last and w["end"]-w["start"] == WINDOWS[name]*meta["frequency"],
+        require(w["start"] > last and w["end"]-w["start"] == durations[name]*meta["frequency"],
                 "Overlapping or shortened window")
         last = w["end"]
         for s in (before, after):
@@ -162,8 +168,7 @@ def capture(folder):
             position = [s["position"][axis] for axis in ("x", "y", "z")]
             require(math.dist(position, (41.85, 39.02, 350.0)) < 2, "Player left the Neon entry viewpoint")
         samples[name] = intervals(records, w["start"], w["end"], meta["frequency"])
-    return dict(run=run["id"], session=meta["session"], condition=meta["city"], config=config, face=face,
-                trace=meta["sha256"], windows={n: stats(v) for n, v in samples.items()}), samples
+    return samples
 
 def compare(runs):
     present = {r["condition"] for r in runs}
