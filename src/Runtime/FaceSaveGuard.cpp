@@ -1,5 +1,6 @@
 #include "FaceSaveGuard.h"
 #include "GeneratedFaceFlags.h"
+#include "OverlayRuntime.h"
 
 #include <REL/FHookStore.h>
 #include <REL/THook.h>
@@ -93,12 +94,36 @@ namespace Runtime
             {
                 // FF IDs can be reused across worlds, even at the same address.
                 // Reset can arrive off-thread. Touch only plugin-owned state.
-                try {
-                    const std::scoped_lock lock{ flagMutex };
-                    flags.ForgetGenerated();
-                } catch (...) {
-                    REX::ERROR("[FaceSaveGuard] could not retire generated bases");
+                GetOverlayRuntime().OnWorldEvent(OverlayPlan::Transition::Reset);
+                return RE::BSEventNotifyControl::kContinue;
+            }
+        };
+
+        class LoadSink final : public RE::BSTEventSink<RE::SaveLoadEvent>,
+                               public RE::BSTEventSink<RE::TESLoadGameEvent>
+        {
+        public:
+            RE::BSEventNotifyControl ProcessEvent(const RE::SaveLoadEvent& event,
+                RE::BSTEventSource<RE::SaveLoadEvent>*) noexcept override
+            {
+                using Op = RE::SaveLoadEvent::OpType;
+                using Status = RE::SaveLoadEvent::Status;
+                using T = OverlayPlan::Transition;
+                if (event.opType == Op::kQuickload || event.opType == Op::kLoad ||
+                    event.opType == Op::kLoadMostRecent || event.opType == Op::kLoadNamedFile) {
+                    auto& runtime = GetOverlayRuntime();
+                    if (event.status == Status::kBegin) runtime.OnWorldEvent(T::BeginLoad);
+                    else if (event.status == Status::kLoadSucceeded) runtime.OnWorldEvent(T::Loaded);
+                    else if (event.status == Status::kFailed || event.status == Status::kLoadDispatchRefused)
+                        runtime.OnWorldEvent(T::Refused);
                 }
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            RE::BSEventNotifyControl ProcessEvent(const RE::TESLoadGameEvent&,
+                RE::BSTEventSource<RE::TESLoadGameEvent>*) noexcept override
+            {
+                GetOverlayRuntime().OnWorldEvent(OverlayPlan::Transition::Loaded);
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
@@ -130,8 +155,13 @@ namespace Runtime
         const auto module = REX::FModule::GetExecutingModule();
         if (module.GetFileVersion() != REL::Version{ 1, 16, 244, 0 } ||
             AddressTable::Offset(manager.id()) != 0x183C590 || AddressTable::Offset(98623) != 0x183C830 ||
+            AddressTable::Offset(44957) != 0x51A7A0 ||
             AddressTable::Offset(99638) != 0x18A2BB0 || AddressTable::Offset(939772) != 0x61EFD00 ||
-            AddressTable::Offset(450695) != 0x4CB2DA8) {
+            AddressTable::Offset(450695) != 0x4CB2DA8 ||
+            AddressTable::Offset(RE::ID::SaveLoadEvent::GetEventSource.id()) != 0x12EDC50 ||
+            AddressTable::Offset(939107) != 0x61EEA40 || AddressTable::Offset(433957) != 0x4C448D0 ||
+            AddressTable::Offset(RE::ID::TESLoadGameEvent::GetEventSource.id()) != 0xB9A260 ||
+            AddressTable::Offset(838425) != 0x5978080 || AddressTable::Offset(413741) != 0x4B98070) {
             REX::ERROR("[FaceSaveGuard] unverified save or reset bindings for this runtime and Address Library");
             return false;
         }
@@ -152,11 +182,23 @@ namespace Runtime
             REX::ERROR("[FaceSaveGuard] unexpected GameResetEvent source");
             return false;
         }
+        auto* requests = RE::SaveLoadEvent::GetEventSource();
+        auto* complete = RE::TESLoadGameEvent::GetEventSource();
+        if (reinterpret_cast<std::uintptr_t>(requests) != REL::ID(939107).address() ||
+            *reinterpret_cast<const std::uintptr_t*>(requests) != REL::ID(433957).address() ||
+            reinterpret_cast<std::uintptr_t>(complete) != REL::ID(838425).address() ||
+            *reinterpret_cast<const std::uintptr_t*>(complete) != REL::ID(413741).address()) {
+            REX::ERROR("[FaceSaveGuard] unexpected load event source");
+            return false;
+        }
         static ResetSink sink;
+        static LoadSink load;
         try {
             hook.emplace("[FaceSaveGuard] Save", manager, dispatch, &SaveThunk);
             if (hook->Init() && hook->Enable()) {
                 reset->RegisterSink(&sink);
+                requests->RegisterSink(&load);
+                complete->RegisterSink(&load);
                 return true;
             }
         } catch (...) {
@@ -168,6 +210,12 @@ namespace Runtime
         }
         hook.reset();
         return false;
+    }
+
+    void ForgetGeneratedFaces()
+    {
+        const std::scoped_lock lock{ flagMutex };
+        flags.ForgetGenerated();
     }
 
     bool FaceSaveInProgress() noexcept

@@ -55,14 +55,8 @@ namespace Util::NativeMainThreadQueue
     PostResult Post(std::function<void()> a_task, const std::string_view a_label, std::function<void()> a_onDrop)
     {
 
-        if(InsideDrain()) {
-            // Already on verified drain, so run task directly (should mirror engine behavior).
-            a_task();
-            return PostResult::kRanInline;            
-        }
-
         auto* queue = RE::BSService::TaskQueue::GetSingleton();
-        if(!queue) {
+        if (!queue || !RE::BSService::TaskQueue::IsQueueEnabled() || InsideDrain()) {
             return PostResult::kUnavailable;
         }
 
@@ -97,7 +91,7 @@ namespace Util::NativeMainThreadQueue
     bool IsAvailable()
     {
         const auto state = SnapshotState();
-        return state.insideDrain || (state.singleton != 0 && state.queueEnabled);
+        return !state.insideDrain && state.queueEnabled;
     }
 
     const char* ToString(const PostResult a_result)
@@ -105,8 +99,6 @@ namespace Util::NativeMainThreadQueue
         switch (a_result) {
         case PostResult::kQueued:
             return "queued";
-        case PostResult::kRanInline:
-            return "ran-inline";
         case PostResult::kUnavailable:
             return "unavailable";
         default:

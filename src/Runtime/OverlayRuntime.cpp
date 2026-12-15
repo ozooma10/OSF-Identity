@@ -2,18 +2,30 @@
 
 #include "FaceTextureCompositor.h"
 #include "FaceSaveGuard.h"
+#include "GeneratedFaceFlags.h"
 #include "NPCPresetApplicator.h"
 #include "RuntimeSafety.h"
 
 #include <Util/NativeMainThreadQueue.h>
 
-#include <algorithm>
-
 namespace Runtime
 {
     namespace
     {
-        constexpr auto kCompositionTimeout = std::chrono::seconds(30);
+        std::uintptr_t Token(const void* object) noexcept { return reinterpret_cast<std::uintptr_t>(object); }
+
+        RE::TESNPC* BaseOf(RE::Actor* actor)
+        {
+            if (!actor) return nullptr;
+            const auto object = actor->GetBaseObject();
+            return object ? object->As<RE::TESNPC>() : nullptr;
+        }
+
+        bool HasLoaded3D(RE::Actor& actor)
+        {
+            auto data = actor.loadedData.LockRead();
+            return *data && (*data)->data3D;
+        }
 
         RE::TESBoundObject* GetConfiguredLeveledBase(RE::TESObjectREFR* a_ref)
         {
@@ -52,7 +64,8 @@ namespace Runtime
             return false;
         }
 
-        std::unordered_map<RE::TESFormID, BaseState> bases;
+        AssignmentMap bases;
+        OverlayPlan plan;
         bases.reserve(a_assignments.size());
 
         std::size_t readyCount = 0;
@@ -72,18 +85,14 @@ namespace Runtime
             }
 
             const bool needsComposite = !assignment->dependencies.avmLayers.empty();
-            if (!ApplyPresetToNPC(target, assignment->preset, assignment->dependencies, false, !needsComposite, nullptr)) {
+            if (ApplyPresetToNPC(target, assignment->preset, assignment->dependencies, false, !needsComposite, nullptr) != Application::Applied) {
                 REX::WARN("[OverlayRuntime] failed to apply preset at startup for base=0x{:08X} pack='{}'; skipped", baseID, assignment->packID);
                 ++failedCount;
                 continue;
             }
 
-            bases.emplace(baseID, BaseState{
-                .assignment = assignment,
-                .configuredBaseID = baseID,
-                .expectedNPC = target,
-                .status = needsComposite ? BaseStatus::kDormant : BaseStatus::kReady
-            });
+            bases.emplace(baseID, assignment);
+            plan.Add(baseID, Token(target), needsComposite);
 
             if (needsComposite) {
                 ++avmPendingCount;
@@ -102,8 +111,8 @@ namespace Runtime
             if (m_armed.load(std::memory_order_relaxed)) {
                 return false;
             }
-            m_bases = std::move(bases);
-            m_handledRuntimeBases.clear();
+            m_assignments = std::move(bases);
+            m_plan = std::move(plan);
             m_armed.store(true, std::memory_order_release);
         }
 
@@ -116,89 +125,49 @@ namespace Runtime
         return m_armed.load(std::memory_order_acquire) && IsRuntimeOperational();
     }
 
+    void OverlayRuntime::OnWorldEvent(OverlayPlan::Transition event) noexcept
+    {
+        try {
+            const std::scoped_lock lock{ m_stateMutex };
+            if (m_plan.TransitionWorld(event)) {
+                // Renderer references may outlive this world. Never destroy,
+                // finalize or publish a detached carrier from its old callback.
+                m_output = nullptr;
+                ForgetGeneratedFaces();
+            }
+            m_generation.store(m_plan.Generation(), std::memory_order_release);
+            m_hasPendingWork.store(m_plan.Pending(), std::memory_order_release);
+            using T = OverlayPlan::Transition;
+            REX::DEBUG("[OverlayRuntime] world {} generation={} suspended={}",
+                event == T::BeginLoad ? "loading" : event == T::Reset ? "reset" : event == T::Loaded ? "loaded" : "refused",
+                m_plan.Generation(), m_plan.Loading());
+        } catch (...) {
+            KillRuntime("world transition failed");
+        }
+    }
+
     void OverlayRuntime::OnReferenceSet3d(RE::TESObjectREFR* a_ref)
     {
-        if (!IsArmed()) {
-            return;
-        }
-
+        if (!IsArmed()) return;
+        const auto generation = m_generation.load(std::memory_order_acquire);
         auto* actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
-        auto* base = actor ? actor->GetNPC() : nullptr;
-        if (!base) {
-            return;
-        }
+        auto* base = BaseOf(actor);
+        if (!base) return;
+        const bool created = base->IsCreated();
+        auto* configured = created ? GetConfiguredLeveledBase(actor) : base;
+        if (!configured || (created && configured == base)) return;
+        const OverlayPlan::Binding binding{ actor->GetFormID(), base->GetFormID(), configured->GetFormID(),
+            Token(actor), Token(base) };
+        if (!m_assignments.contains(binding.configured)) return;
 
-        const auto baseID = base->GetFormID();
-        const auto refID = actor->GetFormID();
-        const bool isCreated = base->IsCreated();
-        RE::TESFormID configuredBaseID = baseID;
-        if (isCreated) {
-            auto* configuredBase = GetConfiguredLeveledBase(actor);
-            configuredBaseID = configuredBase ? configuredBase->GetFormID() : RE::TESFormID{ 0 };
-            if (configuredBaseID == 0 || configuredBaseID == baseID) {
-                return;
-            }
-        }
-
-        bool inheritedAssignment = false;
-        bool shouldDispatch = false;
-        {
-            const std::scoped_lock lock{ m_stateMutex };
-            const auto found = m_bases.find(configuredBaseID);
-            if (found == m_bases.end() || found->second.status == BaseStatus::kDisabled) {
-                return;
-            }
-
-            auto& state = found->second;
-            if (isCreated) {
-                const auto handled = m_handledRuntimeBases.find(baseID);
-                const bool runtimeBaseHandled = handled != m_handledRuntimeBases.end() && handled->second == base;
-                if (runtimeBaseHandled && state.status == BaseStatus::kReady) {
-                    return;
-                }
-
-                if (!runtimeBaseHandled) {
-                    const bool alreadyQueued = std::ranges::any_of(state.pendingLeveledRefs, [&](const PendingLeveledRef& a_entry) {
-                        return a_entry.refID == refID && a_entry.runtimeBaseID == baseID && a_entry.runtimeNPC == base;
-                    });
-                    if (!alreadyQueued) {
-                        state.pendingLeveledRefs.push_back(PendingLeveledRef{
-                            .refID = refID,
-                            .runtimeBaseID = baseID,
-                            .runtimeNPC = base
-                        });
-                        inheritedAssignment = true;
-                    }
-                }
-
-                if (state.status != BaseStatus::kReady) {
-                    state.waitingRefs.insert(refID);
-                    if (state.status == BaseStatus::kDormant) {
-                        state.status = BaseStatus::kPending;
-                    }
-                }
-
-                UpdatePendingFlagLocked();
-                shouldDispatch = !m_taskInFlight && (m_activeBaseID == 0 || m_activeBaseID == configuredBaseID);
-            } else {
-                if (state.status == BaseStatus::kReady) {
-                    return;
-                }
-                state.waitingRefs.insert(refID);
-                if (state.status == BaseStatus::kDormant) {
-                    state.status = BaseStatus::kPending;
-                }
-                UpdatePendingFlagLocked();
-                shouldDispatch = !m_taskInFlight && (m_activeBaseID == 0 || m_activeBaseID == configuredBaseID);
-            }
-        }
-
-        if (inheritedAssignment) {
+        // Posting from a drain owner can run inline. Only the independent
+        // worker pump may dispatch. Never refresh in the 3D event itself.
+        const std::scoped_lock lock{ m_stateMutex };
+        if (generation != m_plan.Generation() || !m_plan.Observe(binding)) return;
+        m_hasPendingWork.store(m_plan.Pending(), std::memory_order_release);
+        if (created) {
             REX::DEBUG("[OverlayRuntime] leveled actor inherited preset: ref=0x{:08X} configuredBase=0x{:08X} runtimeBase=0x{:08X}",
-                refID, configuredBaseID, baseID);
-        }
-        if (shouldDispatch) {
-            TryDispatchNext();
+                binding.ref, binding.configured, binding.base);
         }
     }
 
@@ -217,520 +186,191 @@ namespace Runtime
         }
 
         taskInterface->AddPermanentTask([this] {
-            PumpPendingBases();
+            try {
+                PumpPendingBases();
+            } catch (...) {
+                REX::ERROR("[OverlayRuntime] failed to dispatch appearance work");
+            }
         });
         return true;
     }
 
     void OverlayRuntime::PumpPendingBases()
     {
-        if (!m_hasPendingWork.load(std::memory_order_acquire) || !IsArmed() || !Util::NativeMainThreadQueue::IsAvailable()) {
-            return;
-        }
-        TryDispatchNext();
-    }
+        if (!m_hasPendingWork.load(std::memory_order_acquire) || !IsArmed() || FaceSaveInProgress()) return;
+        const auto queue = Util::NativeMainThreadQueue::SnapshotState();
+        if (!queue.queueEnabled || queue.insideDrain) return;
 
-    void OverlayRuntime::TryDispatchNext()
-    {
-        RE::TESFormID baseID = 0;
-        RE::TESNPC* expectedNPC = nullptr;
-        std::shared_ptr<const Config::PreparedAssignment> assignment;
-        FaceTextureComposite* composite = nullptr;
-        BaseStatus status = BaseStatus::kDormant;
-        bool leveledReadyOnly = false;
-
+        std::optional<Step> work;
         {
             const std::scoped_lock lock{ m_stateMutex };
-            if (m_taskInFlight || !IsArmed() || FaceSaveInProgress()) {
-                return;
-            }
-
-            if (m_activeBaseID == 0) {
-                for (const auto& [candidateID, candidate] : m_bases) {
-                    if (candidate.status == BaseStatus::kReady && !candidate.pendingLeveledRefs.empty()) {
-                        m_taskInFlight = true;
-                        baseID = candidateID;
-                        expectedNPC = candidate.expectedNPC;
-                        assignment = candidate.assignment;
-                        status = BaseStatus::kReady;
-                        leveledReadyOnly = true;
-                        break;
-                    }
-                }
-            }
-
-            if (!leveledReadyOnly) {
-                if (m_activeBaseID == 0) {
-                    for (const auto& [candidateID, candidate] : m_bases) {
-                        if (candidate.status == BaseStatus::kPending) {
-                            m_activeBaseID = candidateID;
-                            break;
-                        }
-                    }
-                }
-
-                if (m_activeBaseID == 0) {
-                    UpdatePendingFlagLocked();
-                    return;
-                }
-
-                const auto found = m_bases.find(m_activeBaseID);
-                if (found == m_bases.end()) {
-                    m_activeBaseID = 0;
-                    UpdatePendingFlagLocked();
-                    return;
-                }
-
-                auto& state = found->second;
-                if (state.status != BaseStatus::kPending &&
-                    state.status != BaseStatus::kCompositePending &&
-                    state.status != BaseStatus::kCompositeFinalized) {
-                    m_activeBaseID = 0;
-                    UpdatePendingFlagLocked();
-                    return;
-                }
-
-                m_taskInFlight = true;
-                baseID = m_activeBaseID;
-                expectedNPC = state.expectedNPC;
-                assignment = state.assignment;
-                composite = state.composite;
-                status = state.status;
-            }
+            work = m_plan.Take();
         }
-
-        const auto onDrop = [this, baseID] {
-            const std::scoped_lock lock{ m_stateMutex };
-            m_taskInFlight = false;
-            UpdatePendingFlagLocked();
-            REX::WARN("[OverlayRuntime] native queue dropped task for base=0x{:08X}; retained for retry", baseID);
-        };
-
-        const auto result = Util::NativeMainThreadQueue::Post(
-            [this, baseID, expectedNPC, assignment = std::move(assignment), composite, status, leveledReadyOnly]() mutable {
-                try {
-                    if (FaceSaveInProgress()) {
-                        const std::scoped_lock lock{ m_stateMutex };
-                        m_taskInFlight = false;
-                        UpdatePendingFlagLocked();
-                        return;
-                    }
-                    if (leveledReadyOnly) {
-                        RunApplyPendingLeveled(baseID, expectedNPC, std::move(assignment));
-                        return;
-                    }
-                    switch (status) {
-                    case BaseStatus::kPending:
-                        RunPrepareOrSubmit(baseID, expectedNPC, std::move(assignment));
-                        break;
-                    case BaseStatus::kCompositePending:
-                        RunPollComposite(baseID, expectedNPC, std::move(assignment), composite);
-                        break;
-                    case BaseStatus::kCompositeFinalized:
-                        RunPollPublicationBarrier(baseID, expectedNPC, std::move(assignment), composite);
-                        break;
-                    default:
-                        {
-                            const std::scoped_lock lock{ m_stateMutex };
-                            m_taskInFlight = false;
-                            UpdatePendingFlagLocked();
-                        }
-                        break;
-                    }
-                } catch (const std::exception& error) {
-                    REX::ERROR("[OverlayRuntime] task for base=0x{:08X} threw: {}", baseID, error.what());
-                    DisableAndRelease(baseID);
-                } catch (...) {
-                    REX::ERROR("[OverlayRuntime] task for base=0x{:08X} threw an unknown exception", baseID);
-                    DisableAndRelease(baseID);
-                }
-            },
-            "OverlayRuntime.Step",
-            onDrop);
-
-        if (result == Util::NativeMainThreadQueue::PostResult::kUnavailable) {
-            const std::scoped_lock lock{ m_stateMutex };
-            m_taskInFlight = false;
-            UpdatePendingFlagLocked();
+        if (!work) return;
+        const auto step = *work;
+        try {
+            const auto result = Util::NativeMainThreadQueue::Post([this, step] { Run(step); },
+                "OverlayRuntime.Step", [this, step] { Drop(step); });
+            if (result == Util::NativeMainThreadQueue::PostResult::kUnavailable) Drop(step);
+        } catch (...) {
+            Drop(step);
+            throw;
         }
     }
 
-    std::vector<RE::TESFormID> OverlayRuntime::ApplyPendingLeveledRefs(
-        const RE::TESFormID a_configuredBaseID,
-        RE::TESNPC* a_configuredNPC,
-        const std::shared_ptr<const Config::PreparedAssignment>& a_assignment,
-        const bool a_enableRuntimeGeneratedFace)
-    {
-        std::vector<PendingLeveledRef> pending;
-        {
-            const std::scoped_lock lock{ m_stateMutex };
-            if (const auto found = m_bases.find(a_configuredBaseID); found != m_bases.end()) {
-                pending.swap(found->second.pendingLeveledRefs);
-            }
-        }
-
-        std::vector<RE::TESFormID> appliedRefs;
-        if (!a_configuredNPC || !a_assignment || pending.empty()) {
-            return appliedRefs;
-        }
-
-        appliedRefs.reserve(pending.size());
-        for (const auto& entry : pending) {
-            auto* runtimeNPC = RE::TESForm::LookupByID<RE::TESNPC>(entry.runtimeBaseID);
-            if (!runtimeNPC || runtimeNPC != entry.runtimeNPC) {
-                REX::DEBUG("[OverlayRuntime] leveled runtime base=0x{:08X} no longer matches expected pointer; skipped", entry.runtimeBaseID);
-                continue;
-            }
-
-            bool alreadyHandled = false;
-            {
-                const std::scoped_lock lock{ m_stateMutex };
-                const auto existing = m_handledRuntimeBases.find(entry.runtimeBaseID);
-                alreadyHandled = existing != m_handledRuntimeBases.end() && existing->second == runtimeNPC;
-            }
-
-            if (!alreadyHandled) {
-                const bool applied = ApplyPresetToNPC(runtimeNPC, a_assignment->preset, a_assignment->dependencies, true, a_enableRuntimeGeneratedFace, a_configuredNPC);
-                {
-                    const std::scoped_lock lock{ m_stateMutex };
-                    m_handledRuntimeBases[entry.runtimeBaseID] = runtimeNPC;
-                }
-                if (!applied) {
-                    REX::WARN("[OverlayRuntime] failed to apply preset to leveled runtime base=0x{:08X} (configuredBase=0x{:08X})",
-                        entry.runtimeBaseID, a_configuredBaseID);
-                    continue;
-                }
-            } else if (a_enableRuntimeGeneratedFace) {
-                EnableRuntimeGeneratedFace(runtimeNPC);
-            }
-
-            appliedRefs.push_back(entry.refID);
-        }
-        return appliedRefs;
-    }
-
-    void OverlayRuntime::RunApplyPendingLeveled(
-        const RE::TESFormID a_baseID,
-        RE::TESNPC* a_expectedNPC,
-        std::shared_ptr<const Config::PreparedAssignment> a_assignment)
-    {
-        if (!IsRuntimeOperational() || !a_assignment) {
-            const std::scoped_lock lock{ m_stateMutex };
-            m_taskInFlight = false;
-            UpdatePendingFlagLocked();
-            return;
-        }
-
-        auto* configuredNPC = RE::TESForm::LookupByID<RE::TESNPC>(a_baseID);
-        if (!configuredNPC || configuredNPC != a_expectedNPC) {
-            DisableAndRelease(a_baseID);
-            return;
-        }
-
-        const auto appliedRefs = ApplyPendingLeveledRefs(a_baseID, configuredNPC, a_assignment, true);
-
-        {
-            const std::scoped_lock lock{ m_stateMutex };
-            m_taskInFlight = false;
-            UpdatePendingFlagLocked();
-        }
-
-        if (!appliedRefs.empty()) {
-            RefreshWaitingRefs(configuredNPC, appliedRefs, *a_assignment);
-        }
-    }
-
-    void OverlayRuntime::RunPrepareOrSubmit(
-        const RE::TESFormID a_baseID,
-        RE::TESNPC* a_expectedNPC,
-        std::shared_ptr<const Config::PreparedAssignment> a_assignment)
-    {
-        if (!IsRuntimeOperational() || !a_assignment) {
-            DisableAndRelease(a_baseID);
-            return;
-        }
-
-        auto* target = RE::TESForm::LookupByID<RE::TESNPC>(a_baseID);
-        if (!target || target != a_expectedNPC) {
-            REX::DEBUG("[OverlayRuntime] base=0x{:08X} no longer matches expected NPC pointer; dropping pending work", a_baseID);
-            DisableAndRelease(a_baseID);
-            return;
-        }
-
-        static_cast<void>(ApplyPendingLeveledRefs(a_baseID, target, a_assignment, false));
-
-        if (NeedsFaceTextureComposite(target)) {
-            auto* composite = CreateFaceTextureComposite();
-            if (!composite) {
-                DisableAndRelease(a_baseID);
-                return;
-            }
-            if (!StartFaceTextureComposite(composite, target)) {
-                DestroyUnstartedFaceTextureComposite(composite);
-                REX::WARN("[OverlayRuntime] face-texture composite submission failed for base=0x{:08X}; disabling base", a_baseID);
-                DisableAndRelease(a_baseID);
-                return;
-            }
-
-            {
-                const std::scoped_lock lock{ m_stateMutex };
-                if (const auto found = m_bases.find(a_baseID); found != m_bases.end()) {
-                    found->second.composite = composite;
-                    found->second.compositionStarted = std::chrono::steady_clock::now();
-                    found->second.publicationBarrierArmed = false;
-                    found->second.status = BaseStatus::kCompositePending;
-                }
-                m_taskInFlight = false;
-                UpdatePendingFlagLocked();
-            }
-            REX::DEBUG("[OverlayRuntime] face-texture composition started for base=0x{:08X} pack='{}'", a_baseID, a_assignment->packID);
-            return;
-        }
-
-        FinishAndRefresh(a_baseID, target, a_assignment);
-    }
-
-    void OverlayRuntime::RunPollComposite(
-        const RE::TESFormID a_baseID,
-        RE::TESNPC* a_expectedNPC,
-        std::shared_ptr<const Config::PreparedAssignment> a_assignment,
-        FaceTextureComposite* a_composite)
-    {
-        if (!IsRuntimeOperational() || !a_composite) {
-            DisableAndRelease(a_baseID);
-            return;
-        }
-
-        std::chrono::steady_clock::time_point started;
-        {
-            const std::scoped_lock lock{ m_stateMutex };
-            const auto found = m_bases.find(a_baseID);
-            if (found == m_bases.end()) {
-                m_activeBaseID = 0;
-                m_taskInFlight = false;
-                UpdatePendingFlagLocked();
-                return;
-            }
-            started = found->second.compositionStarted;
-        }
-
-        if (std::chrono::steady_clock::now() - started > kCompositionTimeout) {
-            REX::CRITICAL("[OverlayRuntime] face-texture composition timed out for base=0x{:08X}; disabling runtime", a_baseID);
-            KillRuntime("face-texture composition did not complete within 30 seconds");
-            DisableAndRelease(a_baseID);
-            return;
-        }
-
-        if (!IsFaceTextureCompositeReady(a_composite)) {
-            const std::scoped_lock lock{ m_stateMutex };
-            m_taskInFlight = false;
-            UpdatePendingFlagLocked();
-            return;
-        }
-
-        if (!FinalizeFaceTextureComposite(a_composite)) {
-            REX::CRITICAL("[OverlayRuntime] face-texture finalization failed for base=0x{:08X}; disabling runtime", a_baseID);
-            KillRuntime("face-texture composite finalization failed");
-            DisableAndRelease(a_baseID);
-            return;
-        }
-
-        {
-            const std::scoped_lock lock{ m_stateMutex };
-            if (const auto found = m_bases.find(a_baseID); found != m_bases.end()) {
-                found->second.status = BaseStatus::kCompositeFinalized;
-                found->second.publicationBarrierArmed = false;
-            }
-            m_taskInFlight = false;
-            UpdatePendingFlagLocked();
-        }
-        REX::DEBUG("[OverlayRuntime] face-texture composition finalized for base=0x{:08X} pack='{}'; waiting for publication barrier",
-            a_baseID, a_assignment ? a_assignment->packID : "");
-        static_cast<void>(a_expectedNPC);
-    }
-
-    void OverlayRuntime::RunPollPublicationBarrier(
-        const RE::TESFormID a_baseID,
-        RE::TESNPC* a_expectedNPC,
-        std::shared_ptr<const Config::PreparedAssignment> a_assignment,
-        FaceTextureComposite* a_composite)
-    {
-        if (!IsRuntimeOperational() || !a_composite) {
-            DisableAndRelease(a_baseID);
-            return;
-        }
-
-        bool armBarrier = false;
-        std::chrono::steady_clock::time_point started;
-        {
-            const std::scoped_lock lock{ m_stateMutex };
-            const auto found = m_bases.find(a_baseID);
-            if (found == m_bases.end()) {
-                m_activeBaseID = 0;
-                m_taskInFlight = false;
-                UpdatePendingFlagLocked();
-                return;
-            }
-            started = found->second.compositionStarted;
-            if (std::chrono::steady_clock::now() - started <= kCompositionTimeout && !found->second.publicationBarrierArmed) {
-                found->second.publicationBarrierArmed = true;
-                armBarrier = true;
-                m_taskInFlight = false;
-                UpdatePendingFlagLocked();
-            }
-        }
-
-        if (armBarrier) {
-            return;
-        }
-
-        if (std::chrono::steady_clock::now() - started > kCompositionTimeout) {
-            REX::CRITICAL("[OverlayRuntime] face-texture publication barrier timed out for base=0x{:08X}; disabling runtime", a_baseID);
-            KillRuntime("face-texture publication barrier did not clear within 30 seconds");
-            DisableAndRelease(a_baseID);
-            return;
-        }
-
-        if (!IsFaceTexturePublicationIdle()) {
-            const std::scoped_lock lock{ m_stateMutex };
-            m_taskInFlight = false;
-            UpdatePendingFlagLocked();
-            return;
-        }
-
-        auto* target = RE::TESForm::LookupByID<RE::TESNPC>(a_baseID);
-        if (!target || target != a_expectedNPC) {
-            REX::DEBUG("[OverlayRuntime] publication barrier cleared after base=0x{:08X} changed; skipping refresh", a_baseID);
-            DisableAndRelease(a_baseID);
-            return;
-        }
-
-        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
-        REX::DEBUG("[OverlayRuntime] face-texture publication barrier cleared for base=0x{:08X} pack='{}' in {} ms",
-            a_baseID, a_assignment ? a_assignment->packID : "", elapsedMs);
-        FinishAndRefresh(a_baseID, target, a_assignment);
-    }
-
-    void OverlayRuntime::FinishAndRefresh(
-        const RE::TESFormID a_baseID,
-        RE::TESNPC* a_target,
-        const std::shared_ptr<const Config::PreparedAssignment>& a_assignment)
-    {
-        if (a_target) {
-            EnableRuntimeGeneratedFace(a_target);
-        }
-
-        const auto lateLeveledRefs = ApplyPendingLeveledRefs(a_baseID, a_target, a_assignment, true);
-
-        std::vector<RE::TESFormID> waitingRefs;
-        {
-            const std::scoped_lock lock{ m_stateMutex };
-            if (const auto found = m_bases.find(a_baseID); found != m_bases.end()) {
-                for (const auto refID : lateLeveledRefs) {
-                    found->second.waitingRefs.insert(refID);
-                }
-                waitingRefs.assign(found->second.waitingRefs.begin(), found->second.waitingRefs.end());
-                found->second.waitingRefs.clear();
-                found->second.status = BaseStatus::kReady;
-            }
-            m_activeBaseID = 0;
-            m_taskInFlight = false;
-            UpdatePendingFlagLocked();
-        }
-
-        if (a_target && a_assignment) {
-            RefreshWaitingRefs(a_target, waitingRefs, *a_assignment);
-        }
-    }
-
-    void OverlayRuntime::DisableAndRelease(const RE::TESFormID a_baseID)
+    void OverlayRuntime::Drop(const Step& step)
     {
         const std::scoped_lock lock{ m_stateMutex };
-        if (const auto found = m_bases.find(a_baseID); found != m_bases.end()) {
-            found->second.waitingRefs.clear();
-            found->second.pendingLeveledRefs.clear();
-            found->second.status = BaseStatus::kDisabled;
-        }
-        if (m_activeBaseID == a_baseID) {
-            m_activeBaseID = 0;
-        }
-        m_taskInFlight = false;
-        UpdatePendingFlagLocked();
+        m_plan.Drop(step);
     }
 
-    void OverlayRuntime::UpdatePendingFlagLocked()
+    bool OverlayRuntime::Current(const Step& step)
     {
-        bool hasWork = false;
-        if (m_activeBaseID != 0) {
-            const auto found = m_bases.find(m_activeBaseID);
-            if (found != m_bases.end()) {
-                const auto status = found->second.status;
-                hasWork = status == BaseStatus::kPending ||
-                          status == BaseStatus::kCompositePending ||
-                          status == BaseStatus::kCompositeFinalized;
-            }
-        }
-        if (!hasWork) {
-            for (const auto& [baseID, state] : m_bases) {
-                static_cast<void>(baseID);
-                if (state.status == BaseStatus::kPending ||
-                    (state.status == BaseStatus::kReady && !state.pendingLeveledRefs.empty())) {
-                    hasWork = true;
-                    break;
+        const std::scoped_lock lock{ m_stateMutex };
+        return m_plan.Current(step) && IsArmed() && !FaceSaveInProgress();
+    }
+
+    void OverlayRuntime::Run(const Step& step) noexcept
+    {
+        try {
+            FaceTextureComposite* output{};
+            {
+                const std::scoped_lock lock{ m_stateMutex };
+                if (!m_plan.Current(step)) return;
+                if (FaceSaveInProgress() || !IsArmed()) {
+                    m_plan.Drop(step);
+                    return;
                 }
-            }
-        }
-        m_hasPendingWork.store(hasWork, std::memory_order_release);
-    }
-
-    void OverlayRuntime::RefreshWaitingRefs(
-        RE::TESNPC* a_configuredNPC,
-        const std::vector<RE::TESFormID>& a_waitingRefs,
-        const Config::PreparedAssignment& a_assignment)
-    {
-        for (const auto refID : a_waitingRefs) {
-            if (!IsRuntimeOperational()) {
-                break;
-            }
-            auto* actor = RE::TESForm::LookupByID<RE::Actor>(refID);
-            auto* actorBase = actor ? actor->GetNPC() : nullptr;
-            const bool matchesBase = actorBase && (actorBase == a_configuredNPC || actorBase->faceNPC == a_configuredNPC);
-            if (!actor || !matchesBase || !HasLoaded3D(actor)) {
-                REX::DEBUG("[OverlayRuntime] waiting ref=0x{:08X} for configuredBase=0x{:08X} is no longer loaded; refresh skipped",
-                    refID, a_configuredNPC->GetFormID());
-                continue;
+                output = m_output;
             }
 
-            EnableRuntimeGeneratedFace(actorBase);
-
-            const auto beforeFormChangeFlags = actorBase->formChangeFlags;
-            const auto beforeChangeFlags = actorBase->changeFlags;
-            try {
-                actor->RefreshAppearance(false, 0x28, false);
-                REX::DEBUG("[OverlayRuntime] refreshed actor ref=0x{:08X} base=0x{:08X} pack='{}' formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
-                    refID,
-                    actorBase->GetFormID(),
-                    a_assignment.packID,
-                    beforeFormChangeFlags,
-                    actorBase->formChangeFlags,
-                    static_cast<std::uint32_t>(beforeChangeFlags),
-                    static_cast<std::uint32_t>(actorBase->changeFlags));
-            } catch (const std::exception& error) {
-                REX::ERROR("[OverlayRuntime] RefreshAppearance for base=0x{:08X} ref=0x{:08X} threw: {}",
-                    actorBase->GetFormID(), refID, error.what());
-            } catch (...) {
-                REX::ERROR("[OverlayRuntime] RefreshAppearance for base=0x{:08X} ref=0x{:08X} threw an unknown exception",
-                    actorBase->GetFormID(), refID);
+            const auto result = Execute(step, output);
+            const std::scoped_lock lock{ m_stateMutex };
+            if (!m_plan.Finish(step, result)) return;
+            if (step.stage != OverlayPlan::Stage::Ready) {
+                m_output = (result == Result::Ready || result == Result::Disable) ? nullptr : output;
+            }
+            m_hasPendingWork.store(m_plan.Pending(), std::memory_order_release);
+        } catch (...) {
+            REX::ERROR("[OverlayRuntime] appearance task threw for base=0x{:08X}", step.id);
+            const std::scoped_lock lock{ m_stateMutex };
+            if (m_plan.Current(step)) {
+                const bool actor = step.stage == OverlayPlan::Stage::Ready;
+                m_plan.Finish(step, actor ? Result::Unloaded : Result::Disable);
+                if (!actor) m_output = nullptr;
+                m_hasPendingWork.store(m_plan.Pending(), std::memory_order_release);
             }
         }
     }
 
-    bool OverlayRuntime::HasLoaded3D(RE::Actor* a_actor)
+    OverlayRuntime::Result OverlayRuntime::Execute(const Step& step, FaceTextureComposite*& output)
     {
-        if (!a_actor) {
-            return false;
+        using Stage = OverlayPlan::Stage;
+        auto* target = RE::TESForm::LookupByID<RE::TESNPC>(step.id);
+        const auto& assignment = *m_assignments.at(step.id);
+        if (!target || Token(target) != step.configuredToken) {
+            REX::WARN("[OverlayRuntime] configured base=0x{:08X} changed, skipping assignment", step.id);
+            return Result::Disable;
         }
-        const auto loaded = a_actor->loadedData.LockRead();
-        return *loaded && (*loaded)->data3D;
+        if (!Current(step)) return Result::Wait;
+        if (step.stage == Stage::Ready) return ApplyActor(step, *target, assignment);
+        if (step.stage == Stage::Rebind) {
+            if (!GeneratedFaceFlags::Read(target->actorData.actorBaseFlags.underlying())) {
+                EnableRuntimeGeneratedFace(target);
+                REX::DEBUG("[OverlayRuntime] restored generated face after load for base=0x{:08X}", step.id);
+            }
+            return Result::Ready;
+        }
+
+        const auto now = OverlayPlan::Clock::now();
+        if (step.stage == Stage::Submit) {
+            // The compositor uses a global publication barrier. Never start a
+            // replacement job while the engine is still publishing another.
+            if (!IsFaceTexturePublicationIdle()) return Result::Wait;
+            if (NeedsFaceTextureComposite(target)) {
+                output = CreateFaceTextureComposite();
+                if (!output) return Result::Disable;
+                if (!StartFaceTextureComposite(output, target)) {
+                    DestroyUnstartedFaceTextureComposite(output);
+                    REX::WARN("[OverlayRuntime] submission failed for base=0x{:08X}, disabling base", step.id);
+                    return Result::Disable;
+                }
+                REX::DEBUG("[OverlayRuntime] face-texture composition started for base=0x{:08X} pack='{}'", step.id, assignment.packID);
+                return Result::Submitted;
+            }
+        } else if (step.stage == Stage::Compose) {
+            if (!output) return Result::Disable;
+            const bool ready = IsFaceTextureCompositeReady(output);
+            if (!ready) {
+                if (!step.Expired(now)) return Result::Wait;
+                // Submitted carriers keep their engine references. Abandon the
+                // result without publishing it or freeing in-use render data.
+                REX::WARN("[OverlayRuntime] face-texture composition timed out for base=0x{:08X}, disabling base", step.id);
+                return Result::Disable;
+            }
+            if (!Current(step)) return Result::Wait;
+            if (!FinalizeFaceTextureComposite(output)) {
+                REX::WARN("[OverlayRuntime] face-texture finalization failed for base=0x{:08X}, disabling base", step.id);
+                return Result::Disable;
+            }
+            return Result::Finalized;
+        } else if (step.stage == Stage::Publish) {
+            if (!step.barrierArmed) return Result::Wait;
+            if (!IsFaceTexturePublicationIdle()) {
+                if (!step.Expired(now)) return Result::Wait;
+                REX::WARN("[OverlayRuntime] face-texture publication barrier timed out for base=0x{:08X}, disabling base", step.id);
+                return Result::Disable;
+            }
+        } else {
+            return Result::Disable;
+        }
+
+        if (!Current(step)) return Result::Wait;
+        EnableRuntimeGeneratedFace(target);
+        REX::DEBUG("[OverlayRuntime] face-texture publication barrier cleared for base=0x{:08X} pack='{}'", step.id, assignment.packID);
+        return Result::Ready;
+    }
+
+    OverlayRuntime::Result OverlayRuntime::ApplyActor(
+        const Step& step, RE::TESNPC& target, const Config::PreparedAssignment& assignment)
+    {
+        const auto& binding = step.actor;
+        const bool clone = binding.base != binding.configured;
+        auto* actor = RE::TESForm::LookupByID<RE::Actor>(binding.ref);
+        auto* base = BaseOf(actor);
+        if (!actor || !base || Token(actor) != binding.actorToken || Token(base) != binding.baseToken ||
+            base->GetFormID() != binding.base || base->IsCreated() != clone ||
+            (clone ? GetConfiguredLeveledBase(actor) != &target : base != &target) || !HasLoaded3D(*actor)) {
+            REX::DEBUG("[OverlayRuntime] waiting ref=0x{:08X} for configuredBase=0x{:08X} changed or unloaded, refresh skipped",
+                binding.ref, step.id);
+            return Result::Unloaded;
+        }
+
+        if (!Current(step)) return Result::Wait;
+        if (clone) {
+            // Defer the entire clone mutation until textures exist. A clone
+            // unloaded during composition has no half-applied state to resume.
+            const auto result = ApplyPresetToNPC(base, assignment.preset, assignment.dependencies, true, true, &target);
+            if (result != Application::Applied) {
+                const bool retry = result == Application::Retry && step.attempt < OverlayPlan::maxAttempts;
+                REX::WARN("[OverlayRuntime] clone application {} ref=0x{:08X} base=0x{:08X} attempt={}",
+                    retry ? "retry" : "rejected", binding.ref, binding.base, step.attempt);
+                return retry ? Result::Retry : Result::Rejected;
+            }
+        }
+        if (!Current(step)) return Result::Wait;
+
+        const auto beforeFormChangeFlags = base->formChangeFlags;
+        const auto beforeChangeFlags = base->changeFlags;
+        try {
+            actor->RefreshAppearance(false, 0x28, false);
+        } catch (...) {
+            REX::WARN("[OverlayRuntime] refresh failed for ref=0x{:08X} attempt={}", binding.ref, step.attempt);
+            return Result::Retry;
+        }
+        REX::DEBUG("[OverlayRuntime] refreshed actor ref=0x{:08X} base=0x{:08X} pack='{}' formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
+            binding.ref, binding.base, assignment.packID, beforeFormChangeFlags, base->formChangeFlags,
+            static_cast<std::uint32_t>(beforeChangeFlags), static_cast<std::uint32_t>(base->changeFlags));
+        return Result::Applied;
     }
 }

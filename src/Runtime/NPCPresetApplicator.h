@@ -2,10 +2,11 @@
 
 #include "Config/Preset.h"
 #include "Config/Resolver.h"
+#include "OverlayPlan.h"
 
 namespace Runtime
 {
-    [[nodiscard]] bool ApplyPresetToNPC(
+    [[nodiscard]] Application ApplyPresetToNPC(
         RE::TESNPC* a_target,
         const Config::AppearancePreset& a_preset,
         const Config::ResolvedAppearanceDependencies& a_dependencies,

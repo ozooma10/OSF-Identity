@@ -9,9 +9,13 @@ namespace Events
     class ReferenceSet3dEventHandler : public REX::TSingleton<ReferenceSet3dEventHandler>, public RE::BSTEventSink<ReferenceSet3dEvent>
     {
     public:
-        RE::BSEventNotifyControl ProcessEvent(const ReferenceSet3dEvent& a_event, RE::BSTEventSource<ReferenceSet3dEvent>*) override
+        RE::BSEventNotifyControl ProcessEvent(const ReferenceSet3dEvent& a_event, RE::BSTEventSource<ReferenceSet3dEvent>*) noexcept override
         {
-            Runtime::GetOverlayRuntime().OnReferenceSet3d(a_event.ref.get());
+            try {
+                Runtime::GetOverlayRuntime().OnReferenceSet3d(a_event.ref.get());
+            } catch (...) {
+                REX::ERROR("[OverlayRuntime] could not enqueue actor 3D event");
+            }
 
             return RE::BSEventNotifyControl::kContinue;
         }

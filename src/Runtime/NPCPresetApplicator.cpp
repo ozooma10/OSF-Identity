@@ -146,7 +146,7 @@ namespace Runtime
         SetGeneratedFace(*a_target, GeneratedFaceFlags::Read(a_target->actorData.actorBaseFlags.underlying()), true);
     }
 
-    bool ApplyPresetToNPC(
+    Application ApplyPresetToNPC(
         RE::TESNPC* a_target,
         const Config::AppearancePreset& a_preset,
         const Config::ResolvedAppearanceDependencies& a_dependencies,
@@ -156,11 +156,11 @@ namespace Runtime
     {
         if (!a_target) {
             REX::WARN("[NPCPresetApplicator] direct preset application received a null target");
-            return false;
+            return Application::Rejected;
         }
         if (!a_dependencies.Complete() || !a_dependencies.race) {
             REX::ERROR("[NPCPresetApplicator] incomplete resolved dependencies for base=0x{:08X}", a_target->GetFormID());
-            return false;
+            return Application::Rejected;
         }
 
         auto* targetRace = a_target->GetRace();
@@ -173,7 +173,7 @@ namespace Runtime
                     targetRace ? targetRace->GetFormID() : 0,
                     inheritedRace ? inheritedRace->GetFormID() : 0,
                     a_dependencies.race->GetFormID());
-                return false;
+                return Application::Rejected;
             }
             a_target->formRace = a_dependencies.race;
             if (!a_target->originalRace) {
@@ -203,12 +203,12 @@ namespace Runtime
                 a_target->formChangeFlags,
                 static_cast<std::uint32_t>(beforeChangeFlags),
                 static_cast<std::uint32_t>(a_target->changeFlags));
-            return true;
+            return Application::Applied;
         } catch (const std::exception& error) {
             REX::ERROR("[NPCPresetApplicator] applying preset to base=0x{:08X} threw: {}", a_target->GetFormID(), error.what());
         } catch (...) {
             REX::ERROR("[NPCPresetApplicator] applying preset to base=0x{:08X} threw an unknown exception", a_target->GetFormID());
         }
-        return false;
+        return Application::Retry;
     }
 }

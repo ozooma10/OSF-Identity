@@ -5,8 +5,7 @@ namespace Util::NativeMainThreadQueue
     enum class PostResult
     {
         kQueued,        // engine took task; runs inside next drain (or onDrop fires)
-        kRanInline,     // caller is the drain thread; ran before returning
-        kUnavailable,   // queue disabled/singleton missing; refused, caller must retry.
+        kUnavailable,   // unsafe to defer or refused, caller must retry
     };
 
     struct QueueState
