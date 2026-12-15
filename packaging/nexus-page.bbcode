@@ -2,7 +2,7 @@
 
 [center][size=5][b]Drop-in appearances. Original records.[/b][/size][/center]
 
-[center][i]Assign complete [font=Courier New].npc[/font] or CharGenMenu [font=Courier New].json[/font] appearance presets to Starfield NPCs at runtime—without patch plugins and without baking those appearances into the save.[/i][/center]
+[center][i]Assign complete [font=Courier New].npc[/font] or CharGenMenu [font=Courier New].json[/font] appearance presets to Starfield NPCs at runtime without patch plugins.[/i][/center]
 
 [line]
 
@@ -16,9 +16,9 @@ Install one or more compatible appearance packs alongside it. Remove or replace 
 
 [list]
 [*][b]No patch plugin[/b] — packs are loose [font=Courier New].npc[/font] or [font=Courier New].json[/font] files; authors do not need to edit the target plugin.[/*]
-[*][b]Nothing baked into the save[/b] — presets are applied at startup without dirtying the save-game change manager, so removing a pack restores vanilla appearance on restart.[/*]
+[*][b]Save protection[/b] — Identity restores the original generated-face flag while Starfield saves and reapplies the live setting afterward.[/*]
 [*][b]Stable targets[/b] — packs identify NPCs by owning plugin plus plugin-local FormID, independent of runtime load-order indexes.[/*]
-[*][b]Full post-blend detail[/b] — makeup, scars, freckles, wrinkles, and complexion AVM layers are composited through Starfield's native CharGen face compositor with zero inline hooks.[/*]
+[*][b]Full post-blend detail[/b] — Starfield's native CharGen face compositor combines makeup, scars, freckles, wrinkles, and complexion layers.[/*]
 [*][b]Deterministic conflicts[/b] — when several valid packs target the same NPC, the alphabetically earliest pack folder wins.[/*]
 [*][b]Fail-closed validation[/b] — an invalid or incompatible preset is skipped; the runtime falls back to another valid pack or vanilla appearance.[/*]
 [/list]
@@ -31,15 +31,14 @@ At startup, OSF Identity scans:
 
 [font=Courier New]Data/SFSE/Plugins/OSFIdentity/Packs/[/font]
 
-It resolves every target against the loaded game, validates the exported preset and its referenced forms, selects one valid assignment per NPC base, and applies each winning preset directly onto its target [font=Courier New]TESNPC[/font] without calling [font=Courier New]AddChange[/font] (so plugin-owned appearances are not marked dirty or baked into saves). For NPCs with post-blend AVM face layers (makeup, scars, freckles, wrinkles, complexion), OSF Identity runs Starfield's native CharGen face-texture compositor once on first encounter before refreshing the loaded actor. Dynamically generated leveled NPCs ([font=Courier New]FFxxxxxx[/font]) inherit their configured plugin base's preset and share its composited face textures through [font=Courier New]faceNPC[/font].
+It resolves every target against the loaded game, validates the exported preset and its referenced forms, selects one valid assignment per NPC base, and applies each winning preset directly onto its target [font=Courier New]TESNPC[/font] without calling [font=Courier New]AddChange[/font]. For NPCs with post-blend AVM face layers (makeup, scars, freckles, wrinkles, complexion), OSF Identity runs Starfield's native CharGen face-texture compositor once on first encounter before refreshing the loaded actor. Dynamically generated leveled NPCs ([font=Courier New]FFxxxxxx[/font]) inherit their configured plugin base's preset and share its composited face textures through [font=Courier New]faceNPC[/font].
 
 This boundary is intentional:
 
 [list]
 [*]Invalid packs do not partially apply.[/*]
-[*]Zero inline engine hooks; the 7 native CharGen compositor contract sites are byte-gated at load and fail closed on an unsupported game build.[/*]
+[*]Identity checks the native face compositor and installs one save hook before applying presets. If those checks fail, Identity skips all assignments.[/*]
 [*]A failed per-NPC application or composition leaves that NPC untouched for the session.[/*]
-[*]No appearance overrides are serialized into the save for plugin-owned NPCs.[/*]
 [/list]
 
 [i]OSF Identity changes visual appearance only. It does not change an NPC's identity, voice, AI, inventory, affinity, quests, or gameplay records.[/i]
@@ -51,7 +50,7 @@ This boundary is intentional:
 [size=4][b]Requirements[/b][/size]
 
 [list]
-[*]Starfield [b]Steam Edition[/b][/*]
+[*]Starfield [b]Steam Edition 1.16.244.0[/b][/*]
 [*][url=https://sfse.silverlock.org/]Starfield Script Extender (SFSE)[/url][/*]
 [*][url=https://www.nexusmods.com/starfield/mods/3256]Address Library for SFSE Plugins[/url][/*]
 [*]At least one OSF Identity appearance pack if you want a visible change[/*]
@@ -69,7 +68,7 @@ This boundary is intentional:
 
 [size=4][b]Updating, removing, or changing packs[/b][/size]
 
-Fully exit Starfield before changing the framework or any appearance pack. On the next launch, OSF Identity scans the folders again. With a pack removed, another valid pack can win; with no valid pack for that NPC, the original appearance is used. There is no appearance data to clean from the save.
+Fully exit Starfield before changing the framework or any appearance pack. On the next launch, OSF Identity scans the folders again. Removing a pack lets the next valid pack win. With no valid pack, the NPC uses its underlying appearance. The save hook protects new saves and leaves flags stored by older builds alone. Starfield can also save dynamically generated NPCs in full.
 
 [line]
 

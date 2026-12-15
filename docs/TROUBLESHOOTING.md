@@ -95,6 +95,7 @@ Other relevant messages:
 - `native queue dropped task for base=...; retained for retry` - the task reached the wrong drain thread and will retry.
 - `face-texture composition timed out` / `face-texture publication barrier timed out` - the engine did not finish generating textures within 30 seconds; runtime compositing shuts down for safety.
 - `byte gate failed` / `face-texture compositor contract failed closed; refusing to load the plugin` - the installed Starfield executable does not match the supported compositor contract (1.16.244). Use a matching OSF Identity build.
+- `save protection unavailable` - Identity skipped all assignments. Check the preceding `[FaceSaveGuard]` entry and confirm that the game is Steam 1.16.244.0 with its matching Address Library.
 
 ## Native queue drop
 
@@ -115,4 +116,4 @@ Data/SFSE/Plugins/OSFIdentity/Packs/
 ```
 
 Also check for duplicate OSF Identity framework installations or another pack targeting the same NPC.
-Note that while plugin-owned NPCs revert cleanly on a fresh launch, dynamically spawned leveled NPCs (`FFxxxxxx`) already saved in a savegame are serialized in full by Starfield itself.
+For a save made with an older build, compare against a save from before the affected pack was active. The current build protects new writes. It cannot tell whether a previously stored generated-face flag came from Identity, the game or another mod. Starfield can also serialize dynamically spawned leveled NPCs (`FFxxxxxx`) in full.

@@ -1,6 +1,6 @@
 # Architecture
 
-OSF Identity applies `.npc` and CharGenMenu Version 2 `.json` presets directly to target `TESNPC` forms at startup without editing plugin files and without calling `TESNPC::AddChange` (avoiding dirtying plugin-owned records in the save-game change manager).
+OSF Identity applies `.npc` and CharGenMenu Version 2 `.json` presets directly to target `TESNPC` forms at startup without editing plugin files or calling `TESNPC::AddChange`. Starfield can still serialize the generated-face flag when it saves a base for another reason.
 
 The complete flow is:
 
@@ -10,6 +10,7 @@ SFSE plugin load
 
 SFSE kPostPostDataLoad
   -> discover, parse, resolve, and select pack assignments
+  -> verify and install save protection before changing any NPC
   -> apply each selected preset directly onto its configured TESNPC
        - no AVM post-blend layers: enable runtime generated-face flag (0x8000) immediately -> ready
        - has AVM post-blend layers: leave 0x8000 clear until textures composite -> dormant
@@ -38,6 +39,8 @@ Starfield ReferenceSet3d event
 | Retry scheduling | `SFSE::TaskInterface::AddPermanentTask` | Advances single-flight compositor polling and retries pending bases when the native queue is temporarily unavailable during loading. |
 | Game-thread execution | `RE::BSService::TaskQueue::QueueTask` | Runs leveled-base preset application, face-texture composition, finalization, publication-barrier polling, and catch-up actor refreshes inside the verified native main-thread drain. |
 | Post-blend texture generation | Engine CharGen face compositor (7 byte-gated sites) | Composites `TESNPC::tintAVMData` layers (freckles, makeup, scars, wrinkles, complexion) into FaceDB before enabling `0x8000` and refreshing waiting actors. |
+| Save dispatch | `REL::THook` at `98622+0xCD` | Exposes the original generated-face bit for the duration of the synchronous save call. |
+| World reset | `GameResetEvent` | Retires generated-base flag records before their IDs can be reused. |
 
 ## Startup preparation
 
@@ -60,6 +63,16 @@ Starfield ReferenceSet3d event
 4. Sets `actorBaseFlags |= 0x8000` (the runtime-generated-face bit tested by FaceDB) directly without calling `TESNPC::AddChange`. For AVM-bearing presets, `0x8000` is held clear until the FaceDB compositor finishes publishing so initial 3D builds do not request and cache an ungenerated face texture path prematurely.
 
 Because Starfield's normal actor 3D rebuild does not composite `TESNPC::tintAVMData`, `FaceTextureCompositor` invokes the engine's CharGen compositor on the real `TESNPC`. `OverlayRuntime` serializes compositing single-flight across bases (one active base at a time) to avoid concurrent contention on CharGen's shared render resources. Once `IsFaceTextureCompositeReady` succeeds, it finalizes the output, advances one native drain tick, waits for `IsFaceTexturePublicationIdle`, enables `0x8000`, marks the base `kReady`, and refreshes loaded waiting references once.
+
+## Generated-face flag during saves
+
+`FaceSaveGuard` records the value of `actorBaseFlags & 0x8000` before Identity changes a base. It tracks only differences, including the temporary clear while a preset waits for AVM textures. Repeated refreshes preserve the first value. Each write masks only that bit on a freshly resolved base with the expected identity and bit value. A mismatch retires the entry. The reset sink drops generated IDs using plugin-owned data only.
+
+On Steam 1.16.244.0, the save manager calls `98623` at `98622+0xCD` after accepting a save and before closing the file. This includes requests that can skip the save-begin event. Startup verifies the Address Library mappings, call argument setup and reset event source before applying any packs. The hook calls the current target so compatible earlier hooks remain in the chain.
+
+At the outermost save, the guard pauses queued appearance work and exposes the original bits. It releases the tracking mutex before calling the engine. Scope exit restores the live overrides on success or failure, including after a nested save. The guard writes no persistent metadata and makes no attempt to infer ownership of bits already stored in older saves.
+
+The default scenario uses a named console save. The `-AllSaveTypes` scenario also issues `qsave` and calls `Game.RequestAutoSave()`. It compares the six live appearances after each write, then loads each file in three fresh processes for fallback, pack removal and framework removal. It does not exercise exit saves or the gameplay triggers for an autosave.
 
 ## Leveled / dynamically created NPCs
 

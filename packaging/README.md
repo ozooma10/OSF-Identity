@@ -53,7 +53,7 @@ The SVGs are the editable sources of truth. The PNGs are rendered deliverables.
 ## Suggested Nexus metadata
 
 - **Title:** `OSF Identity - Runtime NPC Appearance Framework`
-- **Summary:** `Assign Creation Kit .npc or CharGenMenu .json presets to Starfield NPCs through drop-in appearance packs - no patch plugins and no appearance data baked into saves.`
+- **Summary:** `Assign Creation Kit .npc or CharGenMenu .json presets to Starfield NPCs through drop-in appearance packs without patch plugins.`
 - **Main image:** `branding/osf-identity-patch.png`
 
 Before pasting `nexus-page.bbcode`, upload the header and six section PNGs to

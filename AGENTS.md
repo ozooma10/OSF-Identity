@@ -15,3 +15,8 @@ Or build directly:
 xmake f -m debug
 xmake build "OSF Identity"
 ```
+
+`verify.ps1` builds into private verification staging and runs offline regression tests.
+For the separate live appearance comparison and offline replay, see
+[Runtime verification](README.md#runtime-verification). Only submit the live runner
+through the desktop watcher when a game test is requested.

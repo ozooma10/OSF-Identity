@@ -65,7 +65,7 @@ Choose a stable, distinctive pack folder name. The log identifies both the winne
 
 ## Runtime and saves
 
-OSF Identity applies selected presets directly to target `TESNPC` forms in memory at startup (and composites post-blend AVM face layers lazily on first encounter) without calling `TESNPC::AddChange`, avoiding dirtying plugin-owned NPC records in the save-game change manager.
+OSF Identity applies selected presets to `TESNPC` forms in memory at startup and composites post-blend AVM face layers on first encounter. It avoids calling `TESNPC::AddChange`. During saving, Identity temporarily restores each original generated-face flag so Starfield can save changes to that NPC without recording Identity's temporary flag.
 
 Removing a pack requires a full game restart. With the pack absent, another valid pack can win; otherwise plugin-owned NPCs load with their original appearance. Note that dynamically created leveled NPCs (`FFxxxxxx`) are serialized in full by Starfield itself once spawned into a save.
 
