@@ -1,8 +1,12 @@
-﻿#requires -Version 7.2
+#requires -Version 7.2
 [CmdletBinding()]
 param(
     [string]$HarnessRoot = '',
     [string]$OutputDirectory = '',
+    [ValidateSet('Smoke','Stella','Hana', IgnoreCase=$false)][string]$SarahPreset = 'Smoke',
+    [ValidatePattern('^\d{8}-\d{6}-\d{3}-IdentityBackgroundSmoke$')][string]$ControlForRun,
+    [string]$ReleasePackage,
+    [switch]$AllSaveTypes,
     [switch]$SkipBuild,
     [switch]$SkipRevertCheck
 )
@@ -24,25 +28,9 @@ if (-not $OutputDirectory) {
 }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 [IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
-
-if (-not $SkipBuild) {
-    & (Join-Path $PSScriptRoot 'verify.ps1')
-    if ($LASTEXITCODE -ne 0) {
-        throw "verify.ps1 failed with exit code $LASTEXITCODE"
-    }
-}
-
 $builtDll = Join-Path $repoRoot 'build\windows\x64\debug\OSF Identity.dll'
-$builtPdb = Join-Path $repoRoot 'build\windows\x64\debug\OSF Identity.pdb'
-if (-not (Test-Path -LiteralPath $builtDll -PathType Leaf)) {
-    throw "[blocked] Built plugin DLL not found: $builtDll"
-}
-$builtDllHash = (Get-FileHash -LiteralPath $builtDll -Algorithm SHA256).Hash
-
+$observer = Join-Path $repoRoot 'build\windows\x64\debug\OSFIdentityObserver.dll'
 $harnessDll = Join-Path $HarnessRoot 'build\bin\OSFTestHarness.dll'
-if (-not (Test-Path -LiteralPath $harnessDll -PathType Leaf)) {
-    throw "[blocked] Built OSFTestHarness.dll not found: $harnessDll"
-}
 
 function Read-SharedText([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
@@ -103,7 +91,12 @@ function Stage-IdentityPacks([string]$PacksRoot) {
     # Pack 01: CK .npc presets for Sarah (00005983, HeadpartOnly + high-contrast AVM) and Andreja (000059A7, Sarah composite).
     $pack01 = Join-Path $PacksRoot '01-smoke-npc\Starfield.esm'
     [IO.Directory]::CreateDirectory($pack01) | Out-Null
-    Add-HighContrastAvmLayers (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-companion-smoke\Starfield.esm\00005983.npc') (Join-Path $pack01 '00005983.npc')
+    if ($SarahPreset -eq 'Smoke') {
+        Add-HighContrastAvmLayers (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-companion-smoke\Starfield.esm\00005983.npc') (Join-Path $pack01 '00005983.npc')
+    } else {
+        $problem = & python (Join-Path $PSScriptRoot 'runtime\nexus.py') (Join-Path $script:Config.MO2 'downloads') $PacksRoot 2>&1
+        if ($LASTEXITCODE) { throw "[blocked] Unable to prepare Nexus presets. $problem" }
+    }
     Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-companion-smoke\Starfield.esm\000059A7.npc') -Destination $pack01 -Force
 
     # Pack 02: Alphabetical shadowing test (Sarah shadowed by 01-smoke-npc) + CharGenMenu v2 .json presets:
@@ -111,7 +104,8 @@ function Stage-IdentityPacks([string]$PacksRoot) {
     # - 000143A0.json (12 AVM -> exercises CharGenMenu v2 .json + AVM compositing path)
     $pack02 = Join-Path $PacksRoot '02-vanilla-json\Starfield.esm'
     [IO.Directory]::CreateDirectory($pack02) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-companion-smoke\Starfield.esm\00005983.npc') -Destination $pack02 -Force
+    # The CK fallback has nine ordinary face layers.
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Presets\CK\Sarah.npc') -Destination (Join-Path $pack02 '00005983.npc')
     Convert-ToVanillaCharGenJson (Join-Path $repoRoot 'fixtures\osf-identity\Packs\lovely-companions\Starfield.esm\00005638.json') (Join-Path $pack02 '00005638.json') $true
     Convert-ToVanillaCharGenJson (Join-Path $repoRoot 'fixtures\osf-identity\Packs\lovely-companions\Starfield.esm\000143A0.json') (Join-Path $pack02 '000143A0.json') $false
 
@@ -139,6 +133,11 @@ $TranslationRegistration = $false
 . (Join-Path $HarnessRoot 'scripts\Common.ps1')
 . (Join-Path $HarnessRoot 'scripts\Environment.ps1')
 . (Join-Path $HarnessRoot 'scripts\Reports.ps1')
+. (Join-Path $PSScriptRoot 'runtime\Runtime.ps1')
+. (Join-Path $PSScriptRoot 'runtime\Payload.ps1')
+
+$saveOwner = $null
+$script:SaveRoot = $null
 
 $lock = $null
 $outcome = 'blocked'
@@ -151,21 +150,61 @@ try {
 
     $script:ArtifactRoot = $OutputDirectory
     $null = Start-RunArtifacts $Scenario
+    $script:Run.sarahPreset = $SarahPreset
+    $activePack = @{Smoke='01-smoke-npc'; Stella='01-stella'; Hana='00-hana'}[$SarahPreset]
+    $fallbackPack = if ($SarahPreset -eq 'Hana') { '01-stella' } else { '02-vanilla-json' }
+    $script:Run.revertRequested = -not $SkipRevertCheck
+    $script:Run.saveCleanup = 'not-created'
+    $script:Run.allSaveTypes = [bool]$AllSaveTypes
+    if ($AllSaveTypes -and ($SkipRevertCheck -or $ControlForRun)) { throw '[blocked] All save types require a full appearance run.' }
+    if ($ControlForRun -and $ReleasePackage) { throw '[blocked] A control must run without Identity.' }
+    if ($ControlForRun -and $SkipRevertCheck) { throw '[blocked] A control requires a reload.' }
 
     if (@(Get-GameProcess).Count) {
         throw '[blocked] An existing Starfield session is running; refusing to interrupt it.'
     }
-    $moExe = Join-Path $script:Config.MO2 'ModOrganizer.exe'
-    if (@(Get-Process -Name ModOrganizer -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $moExe }).Count) {
+    # Even another portable install (including Skyrim) can intercept the
+    # forwarded profile launch before the Starfield instance starts.
+    if (@(Get-Process -Name ModOrganizer -ErrorAction SilentlyContinue).Count) {
         throw '[blocked] Mod Organizer is open; close it normally before running automated tests.'
     }
+
+    $snapshotDir = Join-Path $script:Run.path 'appearances'
+    $null = New-Item -ItemType Directory -Path $snapshotDir
+    Copy-Item -LiteralPath $PSCommandPath -Destination $script:Run.path
+    Copy-Tree (Join-Path $PSScriptRoot 'runtime') (Join-Path $script:Run.path 'runtime')
+
+    if (-not $SkipBuild) {
+        $verification = @{}
+        if (-not $ControlForRun -and $SarahPreset -ne 'Smoke') { $verification.NexusDownloads = Join-Path $script:Config.MO2 'downloads' }
+        & (Join-Path $PSScriptRoot 'verify.ps1') @verification
+        if ($LASTEXITCODE -ne 0) { throw '[blocked] Verification failed.' }
+    }
+    $expectedHashes = Read-JsonFile (Join-Path $repoRoot 'build\verified-debug.json')
+    if ($ReleasePackage) {
+        $builtDll = Get-IdentityRelease $ReleasePackage
+        $expectedHashes['OSF Identity.dll'] = $script:Run.release.dll
+    }
+    foreach ($binary in @($builtDll, $observer)) {
+        $name = Split-Path $binary -Leaf
+        if (-not $expectedHashes -or -not (Test-Path -LiteralPath $binary -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $binary).Hash -cne $expectedHashes[$name]) {
+            throw "[blocked] Missing or unverified $name. Run tools\verify.ps1."
+        }
+    }
+    if (-not (Test-Path -LiteralPath $harnessDll -PathType Leaf)) { throw "[blocked] Missing $harnessDll" }
+    if (@(Get-GameProcess).Count) { throw '[blocked] Starfield appeared during setup.' }
+
+    # Read and verify any private ZIP inputs before allocating a save or MO2 profile.
+    if (-not $ControlForRun) { $payload = @(Get-IdentityPayload) }
 
     # Prepare isolated per-run state, save directory, MO2 profile, and staged test mod.
     $script:StateRoot = Join-Path $script:Run.path 'state'
     [IO.Directory]::CreateDirectory($script:StateRoot) | Out-Null
 
-    $script:SaveRoot = Assert-ChildPath (Join-Path $script:GameDocuments 'OSFTestingFixture') (Join-Path $script:GameDocuments ('OSFTestingFixture\' + $script:Run.id))
-    Write-JsonFile (Join-Path $script:SaveRoot '.osf-test-harness.json') @{ harnessRoot = $script:HarnessRoot }
+    $saveOwner = New-IdentitySaveFolder (Join-Path $script:GameDocuments 'OSFTestingFixture') $script:Run.id
+    $script:SaveRoot = $saveOwner.path
+    $script:Run.saveCleanup = 'pending'
     $script:Run.saveDirectory = $script:SaveRoot
 
     $testName = 'OSF Identity Testing ' + $script:Run.id
@@ -196,14 +235,7 @@ try {
     $pluginsDir = Join-Path $stagedModDir 'SFSE\Plugins'
     [IO.Directory]::CreateDirectory($pluginsDir) | Out-Null
     Copy-Item -LiteralPath $harnessDll -Destination $pluginsDir -Force
-    Copy-Item -LiteralPath $builtDll -Destination $pluginsDir -Force
-    if (Test-Path -LiteralPath $builtPdb) {
-        Copy-Item -LiteralPath $builtPdb -Destination $pluginsDir -Force
-    }
-
-    $packsRoot = Join-Path $pluginsDir 'OSFIdentity\Packs'
-    Stage-IdentityPacks $packsRoot
-
+    Copy-Item -LiteralPath $observer -Destination $pluginsDir
     # Refuse shared overwrite shadowing our staged test DLL or packs.
     foreach ($file in Get-ChildItem -LiteralPath $stagedModDir -Recurse -File) {
         $relative = [IO.Path]::GetRelativePath($stagedModDir, $file.FullName)
@@ -238,220 +270,314 @@ try {
     }
     Set-IniValue $prefsIni 'Display' 'uiFrameGenerationTech' '0'
 
-    # Copy pinned baseline fixture save into a per-run fixture folder.
-    $seedFixture = $script:FixtureRoot
-    $script:FixtureRoot = Join-Path $script:Run.path 'fixture'
-    Copy-Tree (Join-Path $seedFixture 'saves') (Join-Path $script:FixtureRoot 'saves')
-    Copy-Item -LiteralPath (Join-Path $seedFixture 'fixture.json') -Destination $script:FixtureRoot -Force
-    [IO.Directory]::CreateDirectory((Join-Path $script:FixtureRoot 'settings-values')) | Out-Null
+    $compareArgs = @((Join-Path $PSScriptRoot 'runtime\compare.py'), $snapshotDir)
+    if ($AllSaveTypes) { $compareArgs += '--all-saves' }
+    if ($ControlForRun) {
+        Invoke-IdentityControl
+        $compareArgs += '--control'
+    } else {
+        # Copy pinned baseline fixture save into a per-run fixture folder.
+        $seedFixture = $script:FixtureRoot
+        $script:FixtureRoot = Join-Path $script:Run.path 'fixture'
+        Copy-Tree (Join-Path $seedFixture 'saves') (Join-Path $script:FixtureRoot 'saves')
+        Copy-Item -LiteralPath (Join-Path $seedFixture 'fixture.json') -Destination $script:FixtureRoot -Force
+        [IO.Directory]::CreateDirectory((Join-Path $script:FixtureRoot 'settings-values')) | Out-Null
 
-    # ==================== SESSION 1: PACKS ENABLED ====================
-    Write-Host '=== Session 1: Launching Starfield with OSF Identity packs enabled ===' -ForegroundColor Cyan
-    $identityLogPath = Join-Path $script:Run.logs 'OSF Identity.log'
-    $null = Start-TestGame -RequiredTestMods @($testName)
+        # Create the control save with no framework loaded. All later phases
+        # observe this same spawned actor, including after a runtime ID remap.
+        Start-IdentitySession baseline $false
+        $null = Invoke-ConsoleCommand 'tai'
+        $null = Invoke-ConsoleCommand '00005986.moveto player'
+        $null = Invoke-ConsoleCommand '000059A9.moveto player'
+        $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1 1'
+        $first = Get-IdentitySnapshot -Marker 0
+        Assert-Test ($first.clones[0].scale -ne 125) 'Fresh clone does not already carry the scale marker'
+        $null = Invoke-ConsoleCommand ('{0:X8}.setscale 1.25' -f $first.clones[0].ref)
+        Save-IdentitySnapshot
+        Assert-Test ($script:Capture.snapshot.clones[0].ref -eq $first.clones[0].ref) 'Marked the summoned clone'
+        Save-IdentityGame 'identitybaseline'
+        Stop-TestGame
+        Set-IdentityFixture 'identitybaseline'
 
-    $game = Get-OwnedGame
-    $loadedIdentity = @($game.Modules | Where-Object { $_.ModuleName -ieq 'OSF Identity.dll' })
-    Assert-Test ($loadedIdentity.Count -eq 1) 'OSF Identity.dll is loaded in Starfield' $loadedIdentity
-    $loadedHash = (Get-FileHash -LiteralPath $loadedIdentity[0].FileName -Algorithm SHA256).Hash
-    Assert-Test ($loadedHash -ceq $builtDllHash) 'Loaded OSF Identity.dll matches freshly built binary SHA-256' @{ expected = $builtDllHash; actual = $loadedHash }
+        Set-IdentityPayload active
+        Start-IdentitySession active $true
+        $identityLogPath = Join-Path $script:Run.logs 'OSF Identity.log'
 
-    $startupLog = Wait-Observed 'OSF Identity startup scan armed' { Read-SharedText $identityLogPath } {
-        param($text) $text -and $text.Contains('[PackScanner] startup scan complete; overlay runtime armed')
-    } 20
-
-    Assert-Test (-not ($startupLog -match '\[(critical|error)\]')) 'No error or critical messages during startup' $null
-    Assert-Test ($startupLog.Contains('[OverlayRuntime] startup apply complete: ready=1 awaitingAVM=6 failed=0')) 'Startup applied all 7 vanilla-valid presets cleanly (1 zero-AVM ready, 6 awaiting AVM, 0 failed)' $null
-    Assert-Test ($startupLog.Contains("shadowed by alphabetically earlier pack='01-smoke-npc'")) 'Alphabetical pack conflict resolution shadowed 02-vanilla-json Sarah in favor of 01-smoke-npc' $null
-    Assert-Test ($startupLog.Contains("value='Starfield_Hair+Beards_Z.esm' code='plugin_not_loaded'")) 'Missing-plugin preset in 04-missing-dep failed closed cleanly' $null
-    Assert-Test ($startupLog.Contains("preset='000124B8.npc'") -and $startupLog.Contains("code='headpart_not_found'")) 'Modded-headpart preset 000124B8.npc failed closed cleanly' $null
-
-    $applyMatches = [regex]::Matches($startupLog, '\[NPCPresetApplicator\] applied preset directly to base=(0x[0-9A-Fa-f]+) avmLayers=(\d+) runtimeFaceFlag=(true|false) faceNPC=0x[0-9A-Fa-f]+->0x[0-9A-Fa-f]+ formChangeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+) changeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+)')
-    Assert-Test ($applyMatches.Count -eq 7) "Logged direct preset application for all 7 configured NPCs (actual=$($applyMatches.Count))" $null
-    foreach ($m in $applyMatches) {
-        $baseHex = $m.Groups[1].Value
-        $fBefore = $m.Groups[4].Value
-        $fAfter = $m.Groups[5].Value
-        $cBefore = $m.Groups[6].Value
-        $cAfter = $m.Groups[7].Value
-        Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "Direct apply on $baseHex did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
-    }
-
-    # Freeze AI before summoning so actors stay framed and cannot enter combat or block saving.
-    $null = Invoke-ConsoleCommand 'tai'
-    $null = Invoke-ConsoleCommand '00005986.moveto player'
-    $null = Invoke-ConsoleCommand '000059A9.moveto player'
-    $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1'
-    $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1'
-    $null = Invoke-ConsoleCommand 'player.placeatme 00005638 1'
-
-    $afterSummonLog = Wait-Observed 'AVM compositing and actor refreshes complete for Sarah, Andreja, CharGen JSON (000143A0), and leveled Star Wars 15-AVM NPC (000124AD)' {
-        Read-SharedText $identityLogPath
-    } {
-        param($text)
-        $text -and
-        $text.Contains('face-texture publication barrier cleared for base=0x00005983') -and
-        $text.Contains('refreshed actor ref=0x00005986 base=0x00005983') -and
-        $text.Contains('face-texture publication barrier cleared for base=0x000059A7') -and
-        $text.Contains('refreshed actor ref=0x000059A9 base=0x000059A7') -and
-        $text.Contains('face-texture publication barrier cleared for base=0x000143A0') -and
-        ($text -match "leveled actor inherited preset: ref=0x[0-9A-Fa-f]+ configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)") -and
-        $text.Contains("face-texture publication barrier cleared for base=0x000124AD pack='03-starwars'") -and
-        ($text -match "refreshed actor ref=0x[0-9A-Fa-f]+ base=0xFF[0-9A-Fa-f]+ pack='03-starwars'")
-    } 60
-
-    $leveledMatch = [regex]::Match($afterSummonLog, 'leveled actor inherited preset: ref=(0x[0-9A-Fa-f]+) configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)')
-    Assert-Test $leveledMatch.Success 'Leveled Star Wars NPC (0x000124AD) inherited preset onto dynamic FFxxxxxx runtime base and completed 15-layer AVM compositing via configured faceNPC' $null
-    Assert-Test ($afterSummonLog -match 'submitted \d+ generated face-texture requests for base=0x000124AD layers=15 loadOrderIndex=0x0000') 'Leveled Star Wars NPC composited on plugin-owned configured base 0x000124AD (loadOrderIndex=0x0000)' $null
-
-    Assert-Test (-not ($afterSummonLog -match '\[(critical|error)\]')) 'No error or critical messages during compositing and refresh' $null
-    Assert-Test (-not $afterSummonLog.Contains('[NativeMainThreadQueue] DROP')) 'No native main-thread queue drops observed' $null
-
-    $refreshMatches = [regex]::Matches($afterSummonLog, '\[OverlayRuntime\] refreshed actor ref=(0x[0-9A-Fa-f]+) base=(0x[0-9A-Fa-f]+) pack=''([^'']+)'' formChangeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+) changeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+)')
-    Assert-Test ($refreshMatches.Count -ge 4) "Logged actor refreshes after AVM publication (actual=$($refreshMatches.Count))" $null
-    foreach ($m in $refreshMatches) {
-        $refHex = $m.Groups[1].Value
-        $baseHex = $m.Groups[2].Value
-        $fBefore = $m.Groups[4].Value
-        $fAfter = $m.Groups[5].Value
-        $cBefore = $m.Groups[6].Value
-        $cAfter = $m.Groups[7].Value
-        Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "RefreshAppearance on $refHex ($baseHex) did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
-    }
-
-    Start-Sleep -Seconds 2
-    $null = Save-Capture 'session1-packs-enabled'
-
-    # Save cleanly in the small baseline test room while all actors are present, before teleporting to the Lodge.
-    $saveName = 'osfidentitytest'
-    $savedSfsPath = Join-Path $script:SaveRoot ($saveName + '.sfs')
-    if (-not $SkipRevertCheck) {
-        $null = Invoke-ConsoleCommand ('save ' + $saveName)
-        $savedFile = Wait-Observed 'Session 1 test save written to disk' {
-            if (Test-Path -LiteralPath $savedSfsPath) {
-                $fi = Get-Item -LiteralPath $savedSfsPath
-                @{ path = $fi.FullName; length = $fi.Length }
-            }
-        } { param($f) $null -ne $f -and $f.length -gt 0 } 30
-        Start-Sleep -Milliseconds 600
-        Assert-Test ((Get-Item -LiteralPath $savedSfsPath).Length -eq $savedFile.length) 'Session 1 save stabilized on disk' $savedFile
-    }
-
-    # Teleport to New Atlantis Lodge for natural indoor lighting and capture Sarah (plugin-owned + bold AVM)
-    # alongside a second leveled Star Wars NPC clone (000124AD -> second FFxxxxxx, exercising the kReady fast-path).
-    $initialState = Get-GameState
-    $null = Invoke-ConsoleCommand 'coc CityNewAtlantisLodgeInt'
-    $lodgeState = Wait-Observed 'New Atlantis Lodge interior loaded' { Get-GameState } {
-        param($s) $s -and -not $s.snapshotStale -and $s.loaded -and $s.cellFormId -ne $initialState.cellFormId -and $s.menus.Count -eq 0
-    } 45
-    Start-Sleep -Seconds 2
-
-    $inv = [Globalization.CultureInfo]::InvariantCulture
-    $px = [double]$lodgeState.position.x
-    $py = [double]$lodgeState.position.y
-    $pz = [double]$lodgeState.position.z
-    $floorZ = $pz.ToString('F3', $inv)
-
-    function Place-ActorAt([string]$RefHex, [double]$X, [double]$Y, [double]$Yaw) {
-        $null = Invoke-ConsoleCommand "prid $RefHex"
-        $null = Invoke-ConsoleCommand ('setpos x ' + $X.ToString('F3', $inv))
-        $null = Invoke-ConsoleCommand ('setpos y ' + $Y.ToString('F3', $inv))
-        $null = Invoke-ConsoleCommand "setpos z $floorZ"
-        $null = Invoke-ConsoleCommand ('setangle z ' + $Yaw.ToString('F0', $inv))
-    }
-
-    $null = Invoke-ConsoleCommand '00005986.moveto player'
-    $null = Invoke-ConsoleCommand ('player.setpos x ' + ($px - 1.25).ToString('F3', $inv))
-    $null = Invoke-ConsoleCommand ('player.setpos y ' + ($py + 0.55).ToString('F3', $inv))
-    $null = Invoke-ConsoleCommand "player.setpos z $floorZ"
-    $null = Invoke-ConsoleCommand 'player.setangle z 90'
-    Start-Sleep -Milliseconds 300
-    $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1'
-
-    $null = Invoke-ConsoleCommand ('player.setpos x ' + $px.ToString('F3', $inv))
-    $null = Invoke-ConsoleCommand ('player.setpos y ' + $py.ToString('F3', $inv))
-    $null = Invoke-ConsoleCommand "player.setpos z $floorZ"
-    $null = Invoke-ConsoleCommand 'player.setangle x 0'
-    $null = Invoke-ConsoleCommand 'player.setangle z 270'
-
-    $afterLodgeLog = Wait-Observed 'Leveled Star Wars NPC Clone 2 refreshed via kReady fast-path in Lodge' {
-        Read-SharedText $identityLogPath
-    } {
-        param($text)
-        $text -and
-        ([regex]::Matches($text, 'leveled actor inherited preset: ref=0x[0-9A-Fa-f]+ configuredBase=0x000124AD').Count -ge 2) -and
-        ([regex]::Matches($text, "refreshed actor ref=0x[0-9A-Fa-f]+ base=0xFF[0-9A-Fa-f]+ pack='03-starwars'").Count -ge 2)
-    } 30
-
-    $compositeCount124AD = [regex]::Matches($afterLodgeLog, 'submitted \d+ generated face-texture requests for base=0x000124AD').Count
-    Assert-Test ($compositeCount124AD -eq 1) "Configured leveled template 0x000124AD composited exactly once across 2 clones (actual=$compositeCount124AD)" $null
-    Assert-Test (-not ($afterLodgeLog -match '\[(critical|error)\]')) 'No error or critical messages after Lodge Clone 2 fast-path' $null
-
-    Place-ActorAt '00005986' ($px - 1.25) ($py + 0.05) 90
-    Start-Sleep -Seconds 2
-    $null = Save-Capture 'session1-avm-closeup'
-
-    Copy-Item -LiteralPath $identityLogPath -Destination (Join-Path $script:Run.path 'OSF-Identity-session1.log') -Force
-    Stop-TestGame
-
-    # ==================== SESSION 2: PACKS REMOVED, LOAD SESSION 1 SAVE ====================
-    if (-not $SkipRevertCheck) {
-        Write-Host '=== Session 2: Removing packs and loading Session 1 save ===' -ForegroundColor Cyan
-
-        # Remove packs from the disposable mod.
-        Remove-Item -LiteralPath $packsRoot -Recurse -Force
-
-        # Promote Session 1 save into the per-run fixture folder so Auto Load loads it cleanly.
-        $fixtureSavesDir = Join-Path $script:FixtureRoot 'saves'
-        foreach ($old in Get-ChildItem -LiteralPath $fixtureSavesDir -File) {
-            Remove-Item -LiteralPath $old.FullName -Force
-        }
-        $session1SaveFiles = @(Get-ChildItem -LiteralPath $script:SaveRoot -File | Where-Object { $_.BaseName -eq $saveName -or $_.Name.StartsWith($saveName + '.sfs.') })
-        $fixtureEntries = @()
-        foreach ($sf in $session1SaveFiles) {
-            $dest = Join-Path $fixtureSavesDir $sf.Name
-            Copy-Item -LiteralPath $sf.FullName -Destination $dest -Force
-            $fixtureEntries += @{ name = $sf.Name; sha256 = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash }
-        }
-        Write-JsonFile (Join-Path $script:FixtureRoot 'fixture.json') @{
-            sourceSave = $savedSfsPath
-            sourceProfile = $script:Config.TestProfile
-            validated = $false
-            files = $fixtureEntries
-        }
-
-        $null = Start-TestGame -RequiredTestMods @($testName)
-
-        $session2Log = Wait-Observed 'OSF Identity reports no valid assignments with packs removed' {
-            Read-SharedText $identityLogPath
-        } {
-            param($text) $text -and $text.Contains('[PackScanner] startup scan found no valid assignments')
+        $startupLog = Wait-Observed 'OSF Identity startup scan armed' { Read-SharedText $identityLogPath } {
+            param($text) $text -and $text.Contains('[PackScanner] startup scan complete; overlay runtime armed')
         } 20
 
-        Assert-Test (-not ($session2Log -match '\[(critical|error)\]')) 'No error or critical messages in Session 2 (packs removed)' $null
+        Assert-IdentityLog $startupLog
+        Assert-Test ($startupLog.Contains('[OverlayRuntime] startup apply complete: ready=1 awaitingAVM=6 failed=0')) 'Startup applied all 7 vanilla-valid presets cleanly (1 zero-AVM ready, 6 awaiting AVM, 0 failed)' $null
+        Assert-Test ($startupLog.Contains("shadowed by alphabetically earlier pack='$activePack'")) "Sarah winner is $activePack"
+        if ($SarahPreset -eq 'Stella') {
+            # MO2 can expose only the filename in the scanner's rejection. The missing
+            # plugin on that same line distinguishes Hana from the other Sarah presets.
+            Assert-Test (Test-IdentityRejection $startupLog '00005983.json' 'plugin_not_loaded' 'IDG_Elegant_HairCollection.esm') 'Hana skipped for missing ELEGANT hair'
+        }
+        Assert-Test (Test-IdentityRejection $startupLog '00005983.json' 'plugin_not_loaded' 'Starfield_Hair+Beards_Z.esm') 'Missing hair plugin rejected'
+        Assert-Test (Test-IdentityRejection $startupLog '000124B8.npc' 'headpart_not_found') 'Missing headpart rejected'
 
-        Start-Sleep -Seconds 3
-        $null = Save-Capture 'session2-packs-removed'
+        if (-not $ReleasePackage) {
+            $applyMatches = [regex]::Matches($startupLog, '\[NPCPresetApplicator\] applied preset directly to base=(0x00[0-9A-Fa-f]{6}) avmLayers=(\d+) runtimeFaceFlag=(true|false) faceNPC=0x[0-9A-Fa-f]+->0x[0-9A-Fa-f]+ formChangeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+) changeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+)')
+            Assert-Test ($applyMatches.Count -eq 7) "Logged direct preset application for all 7 configured NPCs (actual=$($applyMatches.Count))" $null
+            foreach ($m in $applyMatches) {
+                $baseHex = $m.Groups[1].Value
+                $fBefore = $m.Groups[4].Value
+                $fAfter = $m.Groups[5].Value
+                $cBefore = $m.Groups[6].Value
+                $cAfter = $m.Groups[7].Value
+                Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "Direct apply on $baseHex did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
+            }
+        }
 
-        Copy-Item -LiteralPath $identityLogPath -Destination (Join-Path $script:Run.path 'OSF-Identity-session2.log') -Force
+        # Freeze AI before summoning so actors stay framed and cannot enter combat or block saving.
+        $null = Invoke-ConsoleCommand 'tai'
+        $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1'
+        $null = Invoke-ConsoleCommand 'player.placeatme 00005638 1'
+
+        if ($ReleasePackage) {
+            Wait-IdentityFaces
+        } else {
+            $afterSummonLog = Wait-Observed 'AVM compositing and actor refreshes complete for Sarah, Andreja, CharGen JSON (000143A0), and leveled Star Wars 15-AVM NPC (000124AD)' {
+                Read-SharedText $identityLogPath
+            } {
+                param($text)
+                $text -and
+                $text.Contains("face-texture publication barrier cleared for base=0x00005983 pack='$activePack'") -and
+                $text.Contains('refreshed actor ref=0x00005986 base=0x00005983') -and
+                $text.Contains('face-texture publication barrier cleared for base=0x000059A7') -and
+                $text.Contains('refreshed actor ref=0x000059A9 base=0x000059A7') -and
+                $text.Contains('face-texture publication barrier cleared for base=0x000143A0') -and
+                ($text -match "leveled actor inherited preset: ref=0x[0-9A-Fa-f]+ configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)") -and
+                $text.Contains("face-texture publication barrier cleared for base=0x000124AD pack='03-starwars'") -and
+                ($text -match "refreshed actor ref=0x[0-9A-Fa-f]+ base=0xFF[0-9A-Fa-f]+ pack='03-starwars'")
+            } 60
+
+            $leveledMatch = [regex]::Match($afterSummonLog, 'leveled actor inherited preset: ref=(0x[0-9A-Fa-f]+) configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)')
+            Assert-Test $leveledMatch.Success 'Leveled Star Wars NPC (0x000124AD) inherited preset onto dynamic FFxxxxxx runtime base and completed 15-layer AVM compositing via configured faceNPC' $null
+            Assert-Test ($afterSummonLog -match 'submitted \d+ generated face-texture requests for base=0x000124AD layers=15 loadOrderIndex=0x0000') 'Leveled Star Wars NPC composited on plugin-owned configured base 0x000124AD (loadOrderIndex=0x0000)' $null
+
+            Assert-IdentityLog $afterSummonLog
+            Assert-Test (-not $afterSummonLog.Contains('[NativeMainThreadQueue] DROP')) 'No native main-thread queue drops observed' $null
+
+            $refreshMatches = [regex]::Matches($afterSummonLog, '\[OverlayRuntime\] refreshed actor ref=(0x[0-9A-Fa-f]+) base=(0x[0-9A-Fa-f]+) pack=''([^'']+)'' formChangeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+) changeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+)')
+            Assert-Test ($refreshMatches.Count -ge 4) "Logged actor refreshes after AVM publication (actual=$($refreshMatches.Count))" $null
+            foreach ($m in $refreshMatches) {
+                $refHex = $m.Groups[1].Value
+                $baseHex = $m.Groups[2].Value
+                $fBefore = $m.Groups[4].Value
+                $fAfter = $m.Groups[5].Value
+                $cBefore = $m.Groups[6].Value
+                $cAfter = $m.Groups[7].Value
+                Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "RefreshAppearance on $refHex ($baseHex) did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
+            }
+        }
+
+        Save-IdentitySnapshot
+        $clone = $script:Capture.snapshot.clones[0]
+        $firstRef = '0x{0:X8}' -f $clone.ref
+        $firstBase = '0x{0:X8}' -f $clone.base
+        if (-not $ReleasePackage) {
+            Assert-Test ((Get-IdentityClonePairs $afterSummonLog)[$firstRef] -eq $firstBase) 'Refresh matched the saved clone'
+        }
+        if (-not $SkipRevertCheck) {
+            Save-IdentityGame 'osfidentitytest'
+            Assert-IdentityResumed 'save'
+            if ($AllSaveTypes) {
+                $script:Capture.extraSaves = @{}
+                foreach ($kind in 'quick','auto') {
+                    $script:Capture.extraSaves[$kind] = Save-IdentitySlot $kind
+                    Write-JsonFile (Join-Path $snapshotDir 'active.json') $script:Capture
+                    Assert-IdentityResumed $kind
+                }
+            }
+        }
+
+        # Teleport to New Atlantis Lodge for natural indoor lighting and capture Sarah (plugin-owned + bold AVM)
+        # alongside a second leveled Star Wars NPC clone (000124AD -> second FFxxxxxx, exercising the kReady fast-path).
+        $initialState = Get-GameState
+        $null = Invoke-ConsoleCommand 'coc CityNewAtlantisLodgeInt'
+        $lodgeState = Wait-Observed 'New Atlantis Lodge interior loaded' { Get-GameState } {
+            param($s) $s -and -not $s.snapshotStale -and $s.loaded -and $s.cellFormId -ne $initialState.cellFormId -and $s.menus.Count -eq 0
+        } 45
+        Start-Sleep -Seconds 2
+
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $px = [double]$lodgeState.position.x
+        $py = [double]$lodgeState.position.y
+        $pz = [double]$lodgeState.position.z
+        $floorZ = $pz.ToString('F3', $inv)
+
+        function Place-ActorAt([string]$RefHex, [double]$X, [double]$Y, [double]$Yaw) {
+            $null = Invoke-ConsoleCommand "prid $RefHex"
+            $null = Invoke-ConsoleCommand ('setpos x ' + $X.ToString('F3', $inv))
+            $null = Invoke-ConsoleCommand ('setpos y ' + $Y.ToString('F3', $inv))
+            $null = Invoke-ConsoleCommand "setpos z $floorZ"
+            $null = Invoke-ConsoleCommand ('setangle z ' + $Yaw.ToString('F0', $inv))
+        }
+
+        $null = Invoke-ConsoleCommand '00005986.moveto player'
+        $null = Invoke-ConsoleCommand ('player.setpos x ' + ($px - 1.25).ToString('F3', $inv))
+        $null = Invoke-ConsoleCommand ('player.setpos y ' + ($py + 0.55).ToString('F3', $inv))
+        $null = Invoke-ConsoleCommand "player.setpos z $floorZ"
+        $null = Invoke-ConsoleCommand 'player.setangle z 90'
+        Start-Sleep -Milliseconds 300
+        $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1'
+
+        $null = Invoke-ConsoleCommand ('player.setpos x ' + $px.ToString('F3', $inv))
+        $null = Invoke-ConsoleCommand ('player.setpos y ' + $py.ToString('F3', $inv))
+        $null = Invoke-ConsoleCommand "player.setpos z $floorZ"
+        $null = Invoke-ConsoleCommand 'player.setangle x 0'
+        $null = Invoke-ConsoleCommand 'player.setangle z 270'
+
+        if ($ReleasePackage) {
+            Assert-IdentityLodgeClone $firstRef $firstBase
+        } else {
+            $afterLodgeLog = Wait-Observed 'Leveled Star Wars NPC Clone 2 refreshed via kReady fast-path in Lodge' {
+                Read-SharedText $identityLogPath
+            } {
+                param($text)
+                $pairs = Get-IdentityClonePairs $text
+                $pairs[$firstRef] -eq $firstBase -and @($pairs.Keys | Where-Object {
+                    $_ -ne $firstRef -and $pairs[$_] -ne $firstBase
+                }).Count -gt 0
+            } 30
+
+            $compositeCount124AD = [regex]::Matches($afterLodgeLog, 'submitted \d+ generated face-texture requests for base=0x000124AD').Count
+            Assert-Test ($compositeCount124AD -eq 1) "Configured leveled template 0x000124AD composited exactly once across 2 clones (actual=$compositeCount124AD)" $null
+            Assert-IdentityLog $afterLodgeLog
+        }
+
+        Place-ActorAt '00005986' ($px - 1.25) ($py + 0.05) 90
+        Start-Sleep -Seconds 2
+        $null = Save-Capture 'active-avm-closeup'
+
+        $activeLog = Read-SharedText $identityLogPath
+        Copy-Item -LiteralPath $identityLogPath -Destination (Join-Path $script:Run.path 'active.log')
+        Assert-IdentityLog $activeLog
         Stop-TestGame
+
+        if ($SkipRevertCheck) {
+            $compareArgs += '--apply-only'
+        } else {
+            Set-IdentityFixture 'osfidentitytest'
+            $fixtures = [ordered]@{named=$script:FixtureRoot}
+            if ($AllSaveTypes) {
+                foreach ($kind in 'quick','auto') {
+                    $slot = $script:Capture.extraSaves[$kind]
+                    Set-IdentityFixture $slot.name $slot.sha256 $kind
+                    $fixtures[$kind] = $script:FixtureRoot
+                }
+            }
+            foreach ($phase in @('fallback','removed','uninstalled')) {
+                Set-IdentityPayload $phase
+                foreach ($kind in $fixtures.Keys) {
+                    $script:FixtureRoot = $fixtures[$kind]
+                    $captureName = if ($kind -eq 'named') { $phase } else { "$kind-$phase" }
+                    Start-IdentitySession $phase ($phase -ne 'uninstalled') $captureName
+                    $null = Invoke-ConsoleCommand 'tai'
+                    if ($phase -eq 'fallback' -and $ReleasePackage) {
+                        Wait-IdentityFaces -SarahOnly
+                        Assert-Test ((Read-SharedText $identityLogPath).Contains('ready=0 awaitingAVM=1 failed=0')) 'Only Sarah has a fallback'
+                    } elseif ($phase -eq 'fallback') {
+                        $null = Wait-Observed 'Fallback pack published for Sarah' { Read-SharedText $identityLogPath } {
+                            param($text)
+                            $text.Contains('ready=0 awaitingAVM=1 failed=0') -and
+                            $text.Contains("face-texture publication barrier cleared for base=0x00005983 pack='$fallbackPack'") -and
+                            $text.Contains('refreshed actor ref=0x00005986 base=0x00005983')
+                        } 60
+                    }
+                    Save-IdentitySnapshot
+                    if ($phase -ne 'uninstalled') {
+                        $log = Read-SharedText $identityLogPath
+                        Copy-Item -LiteralPath $identityLogPath -Destination (Join-Path $script:Run.path "$captureName.log")
+                        Assert-IdentityLog $log
+                        if ($phase -eq 'removed') {
+                            Assert-Test ($log.Contains('[PackScanner] startup scan found no valid assignments')) 'No active packs'
+                        }
+                    }
+                    Stop-TestGame
+                }
+            }
+        }
     }
 
+    $json = & python @compareArgs
+    $comparisonCode = $LASTEXITCODE
+    $comparison = $json -join [Environment]::NewLine | ConvertFrom-Json -AsHashtable
+    Write-JsonFile (Join-Path $script:Run.path 'comparison.json') $comparison
+    $script:Run.appearanceComparison = $comparison
+    if ($comparisonCode -eq 2) { throw "[blocked] Incomplete comparison: $($comparison.error)" }
+    $mismatches = @($comparison.checks | Where-Object { -not $_.passed } | ForEach-Object { "$($_.phase)/$($_.target)" })
+    Assert-Test ($comparisonCode -eq 0 -and $comparison.outcome -eq 'passed') "Appearance comparison. Mismatches [$($mismatches -join ', ')]" $comparison
     $outcome = 'passed'
-    $message = 'Automated Starfield runtime verification passed (Session 1 apply/AVM/refresh/save + Session 2 pack removal).'
+    $message = if ($ControlForRun) { 'Control matched baseline before and after reloading without Identity.' }
+        elseif ($SkipRevertCheck) { 'Baseline and application passed. Fallback, removal and uninstall skipped by request.' }
+        elseif ($AllSaveTypes) { 'Application and all three reload scenarios passed for named saves, quicksaves and autosaves.' }
+        else { 'Baseline, application, fallback, pack removal and framework removal passed.' }
     $exitCode = 0
 } catch {
     $message = $_.Exception.Message
     if ($message.StartsWith('[failed]')) { $outcome = 'failed'; $exitCode = 1 }
     Write-Warning $_.ScriptStackTrace
-    try { if ($script:Session) { $null = Save-Capture 'failure' } } catch { Write-Warning "Failure capture unavailable: $_" }
+    try { if ($script:Session -and (Get-OwnedGame)) { $null = Save-Capture 'failure' } } catch { Write-Warning "Failure capture unavailable: $_" }
 } finally {
-    try { if ($script:Session) { Stop-TestGame } } catch { $message += "; cleanup: $_"; $outcome = 'blocked'; $exitCode = 2 }
-    if ($script:SaveRoot -and $script:Run -and (Test-Path -LiteralPath (Join-Path $script:SaveRoot '.osf-test-harness.json'))) {
-        try { Remove-Item -LiteralPath $script:SaveRoot -Recurse -Force } catch { Write-Warning "Save cleanup skipped: $_" }
+    try {
+        $stopped = $true
+        try { if ($script:Session) { Stop-TestGame } } catch {
+            $stopped = $false
+            $message += " | shutdown: $_"
+            $outcome = 'blocked'
+            $exitCode = 2
+        }
+        if ($saveOwner) {
+            try {
+                if (-not $stopped) { throw 'Session shutdown failed.' }
+                Remove-IdentitySaveFolder $saveOwner
+                $script:Run.saveCleanup = 'removed'
+            } catch {
+                $script:Run.saveCleanup = 'retained'
+                $message += " | save cleanup: $_"
+                $outcome = 'blocked'
+                $exitCode = 2
+            }
+        }
+        if ($script:Run) {
+            Finish-RunArtifacts $outcome $message
+            $report = Join-Path $script:Run.path 'report.md'
+            if ($script:Run.ContainsKey('temporaryCleanup') -and $script:Run.temporaryCleanup.status -ne 'removed') {
+                $script:Run.outcome = 'blocked'
+                $script:Run.message = "$message | MO2 cleanup incomplete"
+                Write-JsonFile (Join-Path $script:Run.path 'result.json') $script:Run
+                $content = [IO.File]::ReadAllText($report).Replace("**$outcome** — $message", "**blocked** — $($script:Run.message)")
+                [IO.File]::WriteAllText($report, $content)
+                $exitCode = 2
+            }
+            if ($script:Run.ContainsKey('appearanceComparison')) {
+                $rows = @(
+                    ''
+                    '## Appearance comparison'
+                    ''
+                    if ($ControlForRun) { "No Identity or packs. Control for $ControlForRun." }
+                    else { "Sarah's expected active pack is $activePack. Her expected fallback is $fallbackPack." }
+                    ''
+                    '[Expected and observed fields](comparison.json) · [Raw captures](appearances/)'
+                    ''
+                    '| Phase | Target | Result | Fields changed from baseline |'
+                    '| --- | --- | --- | --- |'
+                    foreach ($check in $comparison.checks) {
+                        $status = if ($check.passed) { 'Pass' } else { 'Fail' }
+                        "| $($check.phase) | $($check.target) | $status | $($check.detail.changedFields -join ', ') |"
+                    }
+                    foreach ($skipped in $comparison.skipped) { "| $skipped | All | Skipped | |" }
+                )
+                Add-Content -LiteralPath $report -Value $rows
+            }
+        }
+    } finally {
+        if ($lock) { $lock.Dispose() }
     }
-    if ($script:Run) { Finish-RunArtifacts $outcome $message }
-    if ($lock) { $lock.Dispose() }
 }
 
 exit $exitCode

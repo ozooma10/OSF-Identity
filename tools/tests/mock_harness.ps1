@@ -1,0 +1,98 @@
+# Deliberately has no game, desktop, process management or real profile functions.
+# runtime_runner_tests.py copies this as the fake harness's scripts/Common.ps1.
+$script:Config = @{MO2="$HarnessRoot\mo"; Executable='mock'; SourceProfile='source'}
+$script:StateRoot = "$HarnessRoot\state"
+$script:FixtureRoot = "$HarnessRoot\seed"
+$script:GameDocuments = "$HarnessRoot\documents"
+$script:SaveRoot = "$script:GameDocuments\OSFTestingFixture"
+$script:ModRoot = "$HarnessRoot\mo\mods"
+$script:Run = $null
+$script:Session = $null
+$script:cell = 42
+$script:mode = (Get-Content -LiteralPath "$HarnessRoot\mode" -Raw).Trim()
+
+function Get-GameProcess { if ($script:mode -eq 'busy') { 'unrelated' } }
+function Get-Process { if ($script:mode -eq 'other-mo2') { @{Path='C:\OtherGame\MO2\ModOrganizer.exe'} } }
+function Start-Sleep { }
+function Set-IniValue { }
+function Save-Capture { }
+function Assert-TemporaryMO2Reuse { }
+function Assert-ChildPath($Root,$Path) {
+    $path = [IO.Path]::GetFullPath($Path)
+    if (-not $path.StartsWith("$Root\")) { throw "Outside mock root $Root" }
+    $path
+}
+function Read-JsonFile($Path) { Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable }
+function Write-JsonFile($Path,$Value) { $Value | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $Path }
+function Copy-Tree($Source,$Destination) {
+    $null = [IO.Directory]::CreateDirectory($Destination)
+    Get-ChildItem -LiteralPath $Source | Copy-Item -Destination $Destination -Recurse
+}
+function New-TemporaryMO2Directory($Kind,$Path) {
+    $null = New-Item -ItemType Directory -Path $Path
+    Write-JsonFile "$Path\.osf-temporary-mo2.json" @{}
+}
+function Start-RunArtifacts {
+    $script:Run = @{id='test-run'; path=$script:ArtifactRoot; logs=$script:ArtifactRoot}
+}
+function Finish-RunArtifacts($Outcome,$Message) {
+    $script:Run.outcome=$Outcome
+    $script:Run.message=$Message
+    if ($script:mode -eq 'cleanup') { $script:Run.temporaryCleanup=@{status='deferred'} }
+    Write-JsonFile "$script:ArtifactRoot\result.json" $script:Run
+    "**$Outcome** — $Message" | Set-Content "$script:ArtifactRoot\report.md"
+}
+function Assert-Test($Condition,$Message,$Data) { if (-not $Condition) { throw "[failed] $Message" } }
+function Wait-Observed($Description,$Read,$Predicate,$Timeout) {
+    $sample = & $Read
+    if (-not (& $Predicate $sample)) { throw "[failed] $Description" }
+    $sample
+}
+function Get-OwnedGame {
+    $modules = @(Get-ChildItem -LiteralPath $pluginsDir -Filter '*.dll' | ForEach-Object {
+        [pscustomobject]@{ ModuleName=$_.Name; FileName=$_.FullName }
+    })
+    @{ Id=$script:Session.pid; Modules=$modules }
+}
+function Get-GameState {
+    @{loaded=$true; snapshotStale=$false; cellFormId=$script:cell; menus=@(); pauseRequestCount=0; position=@{x=0;y=0;z=0}}
+}
+function Start-TestGame {
+    $script:cell = 42
+    $script:Session = @{sessionId=$CaptureName; pid=[int]$env:IDENTITY_FAKE_PID; processStartFileTime=$CaptureName}
+    $script:currentPhase = $Phase
+    $count = @(Get-ChildItem -LiteralPath $pluginsDir -Recurse -File | Where-Object Extension -in @('.json','.npc')).Count
+    $activeCount = if ($SarahPreset -eq 'Smoke') { 10 } else { 11 }
+    if ($count -ne @{baseline=0;active=$activeCount;fallback=1;removed=0;uninstalled=0;control=0;controlReload=0}[$Phase]) { throw "Wrong $Phase payload count $count" }
+    if ($Phase -eq 'fallback' -and !(Test-Path "$pluginsDir\OSFIdentity\Packs\$fallbackPack\Starfield.esm\00005983.*")) {
+        throw 'Expected Sarah fallback missing'
+    }
+    $phaseFile = if ($Phase -eq 'baseline') { 'fresh' } else { $Phase }
+    [IO.File]::WriteAllText("$HarnessRoot\phase", $phaseFile)
+    if ($Phase -in @('active','fallback','removed')) {
+        Copy-Item -LiteralPath "$HarnessRoot\$Phase.log" -Destination "$script:ArtifactRoot\OSF Identity.log" -Force
+    }
+}
+function Stop-TestGame {
+    if ($script:mode -eq 'shutdown') { throw 'Injected shutdown failure' }
+    if ($script:mode -eq 'foreign') {
+        Write-JsonFile "$script:SaveRoot\.osf-test-harness.json" @{token='foreign'}
+        $script:Session=$null
+        throw 'Injected marker change'
+    }
+    $script:Session=$null
+}
+function Invoke-ConsoleCommand($Text) {
+    if ($Text -like '*.setscale 1.25') { [IO.File]::WriteAllText("$HarnessRoot\phase", 'baseline') }
+    if ($Text -match '^save (\w+)$') { $Text | Set-Content "$script:SaveRoot\$($Matches[1]).sfs" }
+    if ($Text -eq 'qsave') { $Text | Set-Content "$script:SaveRoot\Quicksave0_123.sfs" }
+    if ($Text -eq 'cgf "Game.RequestAutoSave"') { $Text | Set-Content "$script:SaveRoot\Autosave2_456.sfs" }
+    if ($Text -eq 'save osfidentitytest' -and $script:mode -eq 'lost-face-flag') {
+        [IO.File]::WriteAllText("$HarnessRoot\phase", 'after-save')
+    }
+    if ($Text -like 'coc *') { $script:cell=80 }
+    if ($script:cell -eq 80 -and $Text -like 'player.placeatme*') {
+        if ($ReleasePackage) { [IO.File]::WriteAllText("$HarnessRoot\phase", 'lodge') }
+        Get-Content "$HarnessRoot\lodge.log" | Add-Content "$script:ArtifactRoot\OSF Identity.log"
+    }
+}

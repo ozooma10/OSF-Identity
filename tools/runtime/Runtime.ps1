@@ -1,0 +1,273 @@
+# Dot-sourced after OSF Test Harness/scripts/Common.ps1. No work at import time.
+function New-IdentitySaveFolder([string]$Parent, [string]$RunId) {
+    if ($RunId -notmatch '^[A-Za-z0-9_-]+$') { throw '[blocked] Invalid run ID.' }
+    $path = Assert-ChildPath $Parent (Join-Path $Parent $RunId)
+    $owner = @{ path=$path; runId=$RunId; token=[guid]::NewGuid().ToString('N'); harnessRoot=$script:HarnessRoot }
+    # Never adopt a previous directory, even one marked by this harness.
+    $null = New-Item -ItemType Directory -Path $path -ErrorAction Stop
+    Write-JsonFile (Join-Path $path '.osf-test-harness.json') $owner
+    return $owner
+}
+
+function Assert-IdentitySaveFolder($Owner) {
+    $parent = Join-Path $script:GameDocuments 'OSFTestingFixture'
+    $expected = Assert-ChildPath $parent (Join-Path $parent $script:Run.id)
+    if (-not $Owner -or $Owner.runId -cne $script:Run.id -or $Owner.path -cne $expected -or
+        (Split-Path $expected -Parent) -ine $parent -or $Owner.token -cnotmatch '^[0-9a-f]{32}$') {
+        throw '[blocked] Refusing a save path outside this run.'
+    }
+    $marker = Read-JsonFile (Assert-ChildPath $expected (Join-Path $expected '.osf-test-harness.json'))
+    if (-not $marker -or $marker.token -cne $Owner.token -or $marker.runId -cne $Owner.runId -or
+        $marker.path -cne $expected -or $marker.harnessRoot -cne $script:HarnessRoot) {
+        throw '[blocked] Private save ownership changed.'
+    }
+    foreach ($entry in Get-ChildItem -LiteralPath $expected -Recurse -Force) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '[blocked] Redirected save content.' }
+    }
+}
+
+function Remove-IdentitySaveFolder($Owner) {
+    if (-not $Owner) { return }
+    Assert-IdentitySaveFolder $Owner
+    if (@(Get-GameProcess).Count) { throw '[blocked] A game is running. Retaining private saves.' }
+    Remove-Item -LiteralPath $Owner.path -Recurse -Force -ErrorAction Stop
+}
+
+function Assert-IdentityLog([string]$Text) {
+    if ($Text -match '(?m)^\s*\[[^\]]+\]\s*\[[^\]]+\]\s*\[(C|E|critical|error)\]') {
+        throw "[failed] Error or critical message in Identity log: $($Matches[0])"
+    }
+}
+
+function Test-IdentityRejection([string]$Text, [string]$File, [string]$Code, [string]$Plugin='') {
+    $fileName = [regex]::Escape($File.Replace('/','\'))
+    $reason = [regex]::Escape($Code)
+    $value = if ($Plugin) { " value='$([regex]::Escape($Plugin))'" } else { '' }
+    return $Text.Replace('/','\') -match "(?im)\[PackScanner\] preset rejected: preset='(?:[^'\r\n]*\\)?$fileName'[^\r\n]*$value code='$reason'"
+}
+
+function Get-IdentityClonePairs([string]$Text) {
+    $seen = @{}
+    foreach ($m in [regex]::Matches($Text, 'leveled actor inherited preset: ref=(0x[0-9A-F]+) configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-F]+)')) {
+        $ref = $m.Groups[1].Value
+        $base = $m.Groups[2].Value
+        if ($Text.Contains("refreshed actor ref=$ref base=$base pack='03-starwars'")) {
+            $seen[$ref] = $base
+        }
+    }
+    return $seen
+}
+
+function Start-IdentitySession([string]$Phase, [bool]$WithIdentity, [string]$CaptureName=$Phase) {
+    Assert-IdentitySaveFolder $saveOwner
+    $script:Session = $null
+    $null = Start-TestGame -RequiredTestMods @($testName)
+    $game = Get-OwnedGame
+    $hashes = @{}
+    foreach ($dll in @('OSFIdentityObserver.dll','OSF Identity.dll')) {
+        $loaded = @($game.Modules | Where-Object ModuleName -IEQ $dll)
+        if ($dll -eq 'OSF Identity.dll' -and -not $WithIdentity) {
+            Assert-Test ($loaded.Count -eq 0) "$Phase has no Identity framework loaded"
+            continue
+        }
+        Assert-Test ($loaded.Count -eq 1) "$Phase loaded one $dll"
+        $hashes[$dll] = (Get-FileHash -LiteralPath $loaded[0].FileName).Hash
+        Assert-Test ($hashes[$dll] -ceq $expectedHashes[$dll]) "$Phase loaded the verified $dll" $hashes[$dll]
+    }
+    $fixture = Read-JsonFile (Join-Path $script:FixtureRoot 'fixture.json')
+    $seed = @($fixture.files | Where-Object name -Like '*.sfs')
+    if ($seed.Count -ne 1) { throw '[blocked] Expected one pinned save.' }
+    $script:Capture = @{
+        schema=1; phase=$CaptureName; run=$script:Run.id; session=$script:Session.sessionId; sarahPreset=$SarahPreset
+        processStart=$script:Session.processStartFileTime; fixture=$seed[0].sha256
+        identity=$hashes['OSF Identity.dll']; observer=$hashes['OSFIdentityObserver.dll']
+    }
+    if ($ControlForRun) { $script:Capture.sourceRun = $ControlForRun }
+    Write-JsonFile (Join-Path $script:Run.path "$CaptureName-session.json") $script:Session
+}
+
+function Invoke-IdentityControl {
+    # Reuse the exact pre-Identity save. Resolve only fixed paths under the
+    # selected run, never sourceSave or another path from its manifest.
+    $source = Assert-ChildPath $OutputDirectory (Join-Path $OutputDirectory $ControlForRun)
+    $before = Assert-ChildPath $source (Join-Path $source 'appearances\baseline.json')
+    $file = Assert-ChildPath $source (Join-Path $source 'fixture-identitybaseline\saves\identitybaseline.sfs')
+    $script:Capture = Read-JsonFile $before
+    if ($script:Capture.run -cne $ControlForRun -or $script:Capture.phase -cne 'baseline' -or
+        $script:Capture.identity -or $script:Capture.observer -cne $expectedHashes['OSFIdentityObserver.dll'] -or
+        $script:Capture.saved -cne (Get-FileHash -LiteralPath $file).Hash) {
+        throw '[blocked] Unverified baseline for control.'
+    }
+    $script:Run.controlForRun = $ControlForRun
+    Copy-Item -LiteralPath $before -Destination $snapshotDir
+    Assert-IdentitySaveFolder $saveOwner
+    Copy-Item -LiteralPath $file -Destination $saveOwner.path
+    Set-IdentityFixture 'identitybaseline'
+    Start-IdentitySession control $false
+    $null = Invoke-ConsoleCommand 'tai'
+    $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1'
+    $null = Invoke-ConsoleCommand 'player.placeatme 00005638 1'
+    Save-IdentitySnapshot
+    Save-IdentityGame 'osfidentitytest'
+    Stop-TestGame
+    Set-IdentityFixture 'osfidentitytest'
+    Start-IdentitySession controlReload $false
+    $null = Invoke-ConsoleCommand 'tai'
+    Save-IdentitySnapshot
+    Stop-TestGame
+}
+
+function Read-IdentitySnapshot {
+    $game = Get-OwnedGame
+    if (-not $game -or $game.Id -ne $script:Session.pid) { throw '[blocked] Observer session changed.' }
+    $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\OSFIdentityObserver-$($game.Id)")
+    try {
+        $view = $map.CreateViewAccessor()
+        try {
+            if ($view.Capacity -ne 1MB -or $view.ReadInt32(0) -notin @(0,3)) { throw '[blocked] Observer unavailable.' }
+            $deadline = [Environment]::TickCount64 + 5000
+            $view.Write(8, [long]$deadline)
+            [Threading.Thread]::MemoryBarrier()
+            $view.Write(0, [int]1)
+            do {
+                Start-Sleep -Milliseconds 25
+                $state = $view.ReadInt32(0)
+            } while ($state -in @(1,2) -and [Environment]::TickCount64 -lt $deadline)
+            [Threading.Thread]::MemoryBarrier()
+            $length = $view.ReadInt32(4)
+            if ($state -ne 3 -or $length -le 0 -or $length -gt 1MB - 16) { throw '[blocked] Missing or incomplete observer response.' }
+            $data = [byte[]]::new($length)
+            if ($view.ReadArray(16,$data,0,$length) -ne $length) { throw '[blocked] Truncated observer response.' }
+            return [Text.Encoding]::UTF8.GetString($data) | ConvertFrom-Json -AsHashtable
+        } finally { $view.Dispose() }
+    } finally { $map.Dispose() }
+}
+
+function Get-IdentitySnapshot([int]$Marker=125) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $last = ''
+    do {
+        $state = Get-GameState
+        if ($state.loaded -and -not $state.snapshotStale) {
+            $sample = Read-IdentitySnapshot
+            if ($sample.clones.Count -gt 1) { throw '[blocked] Ambiguous leveled clone.' }
+            if ($sample.cell -eq $state.cellFormId -and $sample.actors.Count -eq 5 -and
+                $sample.actors.sarah.loaded -and $sample.actors.andreja.loaded -and
+                $sample.clones.Count -eq 1 -and $sample.clones[0].loaded -and
+                (-not $Marker -or $sample.clones[0].scale -eq $Marker)) {
+                $current = $sample | ConvertTo-Json -Depth 20 -Compress
+                if ($last -ceq $current) { return $sample }
+                $last = $current
+            } else { $last = '' }
+        }
+        Start-Sleep -Milliseconds 300
+    } while ($timer.Elapsed.TotalSeconds -lt 30)
+    throw '[blocked] Missing or unstable appearance, loaded actor or saved clone marker.'
+}
+
+# Release builds omit per-NPC debug logs. Wait for the independent observer
+# before taking the two stable samples that the offline scorer compares.
+function Wait-IdentityFaces([switch]$SarahOnly) {
+    $null = Wait-Observed 'Generated faces ready on live bases' {
+        $sample = Read-IdentitySnapshot
+        if ($SarahOnly) {
+            return $sample.actors.ContainsKey('sarah') -and $sample.actors.sarah.appearance.generatedFace
+        }
+        if ($sample.actors.Count -ne 5 -or $sample.clones.Count -ne 1) { return $false }
+        foreach ($actor in @($sample.actors.Values) + @($sample.clones)) {
+            if (-not $actor.appearance.generatedFace) { return $false }
+        }
+        return $true
+    } { param($ready) $ready -eq $true } 60
+}
+
+function Assert-IdentityLodgeClone([string]$FirstRef, [string]$FirstBase) {
+    $second = Wait-Observed 'Second loaded clone uses the same generated face in the Lodge' {
+        $sample = Read-IdentitySnapshot
+        if ($sample.cell -ne $lodgeState.cellFormId) { return }
+        $matchesFound = @($sample.clones | Where-Object {
+            $_.loaded -and ('0x{0:X8}' -f $_.ref) -ne $FirstRef -and ('0x{0:X8}' -f $_.base) -ne $FirstBase
+        })
+        if ($matchesFound.Count -eq 1 -and $matchesFound[0].appearance.generatedFace) { $matchesFound[0] }
+    } { param($s) $null -ne $s } 30
+    Write-JsonFile (Join-Path $snapshotDir 'lodge-clone.json') $second
+    Assert-Test (($second.appearance | ConvertTo-Json -Depth 20 -Compress) -ceq
+        ($script:Capture.snapshot.clones[0].appearance | ConvertTo-Json -Depth 20 -Compress)) 'Second clone matches active clone'
+}
+
+function Save-IdentitySnapshot {
+    $phase = $script:Capture.phase
+    $script:Capture.snapshot = Get-IdentitySnapshot
+    Write-JsonFile (Join-Path $snapshotDir "$phase.json") $script:Capture
+    $null = Save-Capture "appearance-$phase"
+}
+
+function Save-IdentityGame([string]$Name) {
+    Assert-IdentitySaveFolder $saveOwner
+    $file = Join-Path $saveOwner.path "$Name.sfs"
+    if (Test-Path -LiteralPath $file) { throw '[blocked] Save name already exists.' }
+    $null = Invoke-ConsoleCommand "save $Name"
+    $size = Wait-Observed "Write $Name.sfs" {
+        if (Test-Path -LiteralPath $file) { (Get-Item -LiteralPath $file).Length }
+    } { param($n) $n -gt 0 } 30
+    Start-Sleep -Milliseconds 800
+    Assert-Test ((Get-Item -LiteralPath $file).Length -eq $size) "Save $Name stabilized" $size
+    $script:Capture.saved = (Get-FileHash -LiteralPath $file).Hash
+    Write-JsonFile (Join-Path $snapshotDir "$($script:Capture.phase).json") $script:Capture
+}
+
+function Save-IdentitySlot([ValidateSet('quick','auto')][string]$Kind) {
+    Assert-IdentitySaveFolder $saveOwner
+    $pattern = "$($Kind)save*.sfs"
+    if (Get-ChildItem -LiteralPath $saveOwner.path -Filter $pattern -File) {
+        throw "[blocked] Existing $Kind slot in private directory."
+    }
+    $null = Wait-Observed "Unpaused before $Kind save" { Get-GameState } {
+        param($s) $s.loaded -and -not $s.snapshotStale -and $s.menus.Count -eq 0 -and $s.pauseRequestCount -eq 0
+    } 15
+    $command = if ($Kind -eq 'quick') { 'qsave' } else { 'cgf "Game.RequestAutoSave"' }
+    # The slot must be absent above. Allow for file timestamp granularity
+    # when comparing a new entry with the higher precision request clock.
+    $earliest = [datetime]::UtcNow.AddSeconds(-1)
+    $null = Invoke-ConsoleCommand $command
+    $slot = Wait-Observed "New private $Kind save" {
+        $files = @(Get-ChildItem -LiteralPath $saveOwner.path -Filter $pattern -File |
+            Where-Object LastWriteTimeUtc -ge $earliest)
+        if ($files.Count -gt 1) { throw "[blocked] Ambiguous $Kind save." }
+        if ($files.Count) { @{path=$files[0].FullName; name=$files[0].BaseName; size=$files[0].Length} }
+    } { param($s) $s -and $s.size -gt 0 } 30
+    Start-Sleep -Milliseconds 800
+    Assert-IdentitySaveFolder $saveOwner
+    Assert-Test ((Get-Item -LiteralPath $slot.path).Length -eq $slot.size) "$Kind save stabilized" $slot
+    return @{name=$slot.name; sha256=(Get-FileHash -LiteralPath $slot.path).Hash; command=$command}
+}
+
+function Assert-IdentityResumed([string]$Kind) {
+    $resumed = Get-IdentitySnapshot
+    Write-JsonFile (Join-Path $snapshotDir "after-$Kind.json") $resumed
+    Assert-Test (($resumed | ConvertTo-Json -Depth 20 -Compress) -ceq
+        ($script:Capture.snapshot | ConvertTo-Json -Depth 20 -Compress)) "All live appearances survived the save ($Kind)"
+}
+
+function Set-IdentityFixture([string]$Name, [string]$Expected=$script:Capture.saved, [string]$Label=$Name) {
+    if (@(Get-GameProcess).Count) { throw '[blocked] Cannot promote save while game is running.' }
+    Assert-IdentitySaveFolder $saveOwner
+    $dir = Assert-ChildPath $script:Run.path (Join-Path $script:Run.path "fixture-$Label")
+    $null = New-Item -ItemType Directory -Path $dir
+    $null = New-Item -ItemType Directory -Path "$dir\saves","$dir\settings-values"
+    $files = @(
+        foreach ($sf in Get-ChildItem -LiteralPath $saveOwner.path -File) {
+            if ($sf.BaseName -ne $Name -and -not $sf.Name.StartsWith("$Name.sfs.")) { continue }
+            $dest = Join-Path "$dir\saves" $sf.Name
+            Copy-Item -LiteralPath $sf.FullName -Destination $dest
+            @{name=$sf.Name; sha256=(Get-FileHash -LiteralPath $dest).Hash}
+        }
+    )
+    $sfs = @($files | Where-Object name -EQ "$Name.sfs")
+    if ($sfs.Count -ne 1 -or $sfs[0].sha256 -cne $Expected) { throw '[blocked] Save changed after capture.' }
+    Write-JsonFile (Join-Path $dir 'fixture.json') @{
+        files=$files; sourceSave=(Join-Path $saveOwner.path "$Name.sfs"); sourceProfile=$script:Config.TestProfile
+        validated=$true; cellFormId=$script:Capture.snapshot.cell; playerFormId=20
+    }
+    $script:FixtureRoot = $dir
+}
