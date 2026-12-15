@@ -93,3 +93,30 @@ Use **initial refresh** for the opening group of Sarah, Andreja and the leveled 
 The dispatch table pairs each `queue.wait` with one `queue.run` by ticket and counts the leveled template refreshes inside those callbacks. A single callback can contain several steps. Compare the eight refreshes from first post through final callback, total wait, longest gap and longest callback. The gaps include actor arrival and engine scheduling. A longer callback may be doing more work. The console-to-observer interval also includes fixture setup and polling.
 
 The pump skips work during a reservation. `queue.take` includes selection attempts within the drain as well as worker attempts. Use total time and call count together. For an existing capture, use the current scorer with `--output` to derive the same metrics without replacing its original report.
+
+### Repeat a live baseline
+
+For an authorized series, run the same private DLL through the watcher one trial at a time. Use the same preset and `-AllSaveTypes` every time. Wait for each run to complete cleanup. Keep all successful trials in the set regardless of actor arrival order. Record any blocked or failed attempts separately.
+
+From the repository root, rescore the original captures offline. Supply at least two distinct full run folders and a new output directory. An optional `--reference` folder can use another DLL and stays outside the baseline statistics.
+
+```powershell
+python -B -m tools.profiling.live_baseline tmp/runtime-tests/<trial-1> tmp/runtime-tests/<trial-2> tmp/runtime-tests/<trial-3> `
+    --reference tmp/runtime-tests/<earlier-run> --output build/profiling/<new-folder>
+```
+
+`baseline.md` reports trial medians and the observed range. `baseline.json` preserves the input hashes, per-template samples and individual poll offsets in microseconds. Each trial starts a fresh active process, with no discarded warm-up. The OS and game caches may remain warm. For small sets, compare ranges and submission order before attributing differences to a change.
+
+Use `--baseline` in place of `--reference` to compare two independent sets. Each set must use one DLL. Both sets must use the same machine, runtime, harness, observer, inputs and save options. The scorer replays the raw captures and rejects repeated traces within or across sets.
+
+```powershell
+python -B -m tools.profiling.live_baseline tmp/runtime-tests/<after-1> tmp/runtime-tests/<after-2> tmp/runtime-tests/<after-3> `
+    --baseline tmp/runtime-tests/<before-1> tmp/runtime-tests/<before-2> tmp/runtime-tests/<before-3> `
+    --output build/profiling/<comparison-folder>
+```
+
+The load clock starts at entry to the completion that advances the world generation. It ignores duplicate notifications. The scorer separates time before posting, time waiting in the engine queue and time inside the callback before the first submission. An earlier post can simply spend longer in the queue.
+
+Compare each opening template's first refresh from the same load clock. The last refresh measures when the whole group finishes. The mean gives each of the three actors equal weight. **Initial refresh** omits the wait before the first submission. Each row reports its own median, so the individual medians may not add up to the median total.
+
+For ordinary profiling builds, a successful check leads directly to finalization in the same callback. A prior check in a separate callback therefore recorded a miss. Measure from submission return to the start of the last miss and the end of the successful check. A first-check hit gives only an upper bound. The engine can load resources during dispatch waits. Adding those waits to readiness would double-count time. The trace cannot identify the individual missing handle, GPU time or the first visible frame.

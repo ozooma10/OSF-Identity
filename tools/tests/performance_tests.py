@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.profiling import scoring
+from tools.profiling import live_baseline, scoring
 from tools.runtime import performance as live
 
 
@@ -122,6 +122,81 @@ class TraceTests(unittest.TestCase):
                 live.decode(self.data.replace(old, new), self.meta)
         with self.assertRaisesRegex(ValueError, "burst"):
             live.decode(self.data, dict(self.meta, burstStart=2999))
+
+
+class LiveBaselineTests(unittest.TestCase):
+    def test_dispatch_clock_uses_the_completion_that_released_work(self):
+        def event(name, ts, base, generation=2):
+            return dict(name=name, ts=ts, dur=1, args=dict(subject=base, generation=generation))
+
+        trace = [event("world.transition", 10, 2, 1), event("world.transition", 60, 2),
+                 event("engine.submit", 90, 0x124AD), event("engine.refresh", 105, 0x124AD),
+                 event("engine.refresh", 110, 0x59A7), event("engine.refresh", 130, 0x5983),
+                 event("engine.refresh", 200, 0x124AD)]
+        first = {"submit_post_us": 15}
+        metrics = live_baseline.load_metrics(trace, first)
+        self.assertEqual(metrics["load_to_post_us"], 5)
+        self.assertEqual(metrics["load_to_submit_us"], 80)
+        self.assertEqual(metrics["load_to_refresh_us"], 121)
+        self.assertEqual(metrics["refresh_000124AD_us"], 96)
+        self.assertEqual(metrics["load_to_mean_refresh_us"], 106)
+        with self.assertRaisesRegex(ValueError, "completion"):
+            live_baseline.load_metrics(trace[1:], first)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            live_baseline.load_metrics(trace[:-2], first)
+
+    def test_poll_windows(self):
+        def event(name, start, duration=1, ticket=0):
+            return dict(name=name, tid=12, ts=start, dur=duration, args={"ticket": ticket})
+
+        tasks = [event("queue.run", t, 8, i) for i, t in enumerate((0, 20, 40))]
+        waits = {i: event("queue.wait", t, 3, i) for i, t in enumerate((-4, 16, 36))}
+        steps = [event("engine.submit", 2), event("engine.poll", 21),
+                 event("engine.poll", 41), event("engine.finalize", 43)]
+        job = live_baseline.timing(steps, tasks, waits)
+        self.assertEqual(job["poll_offsets_us"], [18, 38])
+        self.assertEqual(job["last_miss_us"], 18)
+        self.assertEqual(job["ready_observed_us"], 39)
+        self.assertEqual(job["poll_queue_us"], 6)
+        self.assertEqual(job["poll_cost_us"], 2)
+        self.assertEqual(job["submit_queue_us"], 3)
+        self.assertEqual(job["callback_to_submit_us"], 2)
+        hit = live_baseline.timing([steps[0], *steps[2:]], tasks, waits)
+        self.assertIsNone(hit["last_miss_us"])
+        self.assertEqual(hit["window_us"], 39)
+        with self.assertRaisesRegex(ValueError, "callback"):
+            live_baseline.timing(steps, tasks[1:], waits)
+        steps[1]["ts"] = 5
+        with self.assertRaisesRegex(ValueError, "separate polling"):
+            live_baseline.timing(steps, tasks, waits)
+
+    def test_matched_trials(self):
+        def sample(name, us):
+            return dict(run=name, capture=name, dll="abc", config={"preset": "Stella"},
+                        metrics=dict(initial_refresh_us=us, load_to_post_us=2,
+                                     load_to_submit_us=5, load_to_refresh_us=5 + us), textures={})
+
+        a, b, ref = sample("a", 10), sample("b", 20), sample("ref", 100)
+        data = live_baseline.aggregate([a, b], ref)
+        self.assertEqual(data["metrics"]["initial_refresh_us"]["median"], 15)
+        self.assertIn("Reference", live_baseline.report(data))
+        data = live_baseline.aggregate([a, b])
+        before = live_baseline.aggregate([dict(sample("c", 30), dll="old"), dict(sample("d", 50), dll="old")])
+        live_baseline.compare_trials(data, before)
+        self.assertEqual(data["delta_median_us"]["initial_refresh_us"], -25)
+        report = live_baseline.report(data)
+        self.assertIn("| Initial refresh | 0.040 | 0.015 | -0.025 |", report)
+        self.assertNotIn("Reference", report)
+        with self.assertRaisesRegex(ValueError, "Incompatible baseline"):
+            live_baseline.compare_trials(data, live_baseline.aggregate([dict(r, config={}) for r in before["trials"]]))
+        with self.assertRaisesRegex(ValueError, "Repeated baseline"):
+            live_baseline.compare_trials(data, live_baseline.aggregate([dict(a, run="duplicate"), ref]))
+        for invalid in ([a], [a, a], [a, dict(b, capture="a")], [a, dict(b, dll="def")],
+                        [a, dict(b, config={})], [a, dict(b, textures={"another": {}})]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                live_baseline.aggregate(invalid)
+        with self.assertRaisesRegex(ValueError, "Repeated"):
+            live_baseline.aggregate([a, b], b)
 
 
 class ScoreTests(unittest.TestCase):
