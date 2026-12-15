@@ -70,6 +70,8 @@ On Steam 1.16.244.0 the optional earlier check tracks a renderer queue position 
 
 An unsupported mapping, an ambiguous enqueue or outstanding queue work keeps the original extra dispatch before the first idle check. A busy barrier always yields and retries within the existing deadline.
 
+Keep submissions serialized through publication. On Steam 1.16.244.0, `69597+0x331` calls `140022` to replace four shared texture handles at `910760`. Finalization copies references through `69601` and `140237`, but reference ownership alone does not establish render completion. A private Stella test on 2026-12-15 allowed another submission immediately after enqueue. The game crashed in `FaceCustomizationRenderPass` at `Starfield.exe+2B36E30` with a null read and the customization layer texture column in RDX. The trace was incomplete. Do not use enqueue as a substitute for the publication barrier.
+
 ## Generated-face flag during saves
 
 `FaceSaveGuard` records the value of `actorBaseFlags & 0x8000` before Identity changes a base. It tracks only differences, including the temporary clear while a preset waits for AVM textures. Repeated refreshes preserve the first value. Each write masks only that bit on a freshly resolved base with the expected identity and bit value. A mismatch retires the entry. The reset sink drops generated IDs using plugin-owned data only.
@@ -90,7 +92,7 @@ Dynamic `FFxxxxxx` forms lack a plugin file for FaceDB texture paths. Identity r
 
 The SFSE worker posts one step and skips further dispatch while the plan has a reservation. The native drain checks ownership and resolves references from IDs for each step. The actor and base tokens are compared for equality and never dereferenced. Each step has its own serial, including continuations claimed under the state lock. Late results and drops cannot release a newer step.
 
-After a successful rebind, publication or actor refresh, the same callback may start another step if no composition is active. A batch runs at most four steps and starts no additional step once 500 µs have elapsed. The budget cannot interrupt a step already in progress. The drain yields after submission, polling, finalization, waits, failures or retries. A drop makes the reserved work available to the pump again.
+After successful publication the drain can submit the next waiting template before refreshing the published actor. Only ready actors can share that asynchronous wait. The first poll always requires a later dispatch. If a ready actor leads that later dispatch, one poll may follow its refresh. Finalization, waits, failures and retries yield. A batch runs at most four steps and starts no additional step once 500 µs have elapsed. The budget cannot interrupt a step already in progress. A drop makes the reserved work available to the pump again.
 
 Load begin suspends dispatch and invalidates queued callbacks while keeping pending work. A failed or refused request resumes that work. A reset or accepted replacement retires old actor bindings, pending composition and generated form records even if the engine reuses both IDs and addresses. A reset during loading keeps dispatch paused. The first completion replays events collected for the incoming world. Duplicate completion notifications have no effect.
 

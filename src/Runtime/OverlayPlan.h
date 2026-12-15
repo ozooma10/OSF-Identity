@@ -131,14 +131,25 @@ namespace Runtime
 
         bool Dispatchable() const noexcept { return !inFlight && Pending(); }
 
-        // Share a verified drain only after successful work. Polls, publication
-        // barriers, failures and retries always yield to a later dispatch.
+        // A new composition must wait for the previous publication. Once it
+        // starts, a different, already published base can refresh while the engine works.
         static constexpr unsigned maxBatch = 4;
         static constexpr auto batchBudget = std::chrono::microseconds{ 500 };
         std::optional<Step> Continue(Result result, unsigned completed, Clock::duration elapsed)
         {
-            if (completed >= maxBatch || elapsed >= batchBudget || active ||
-                (result != Result::Applied && result != Result::Ready)) return {};
+            if (completed >= maxBatch || elapsed >= batchBudget || loading || inFlight) return {};
+            if (active) {
+                // Submission may share this drain with a ready actor, never
+                // with its own poll. A ready actor on a later drain may be
+                // followed by the poll it would otherwise delay by one post.
+                if (result == Result::Submitted && ready.head) return Reserve(ready.head);
+                if (result == Result::Applied && completed == 1 && slots.at(active).stage == Stage::Compose)
+                    return Take();
+                return {};
+            }
+            if (result != Result::Applied && result != Result::Ready) return {};
+            if (result == Result::Ready && submit.head && !rebind.head && completed + 1 < maxBatch)
+                return Reserve(submit.head);
             return Take();
         }
 
@@ -151,19 +162,7 @@ namespace Runtime
             if (ready.head && !rebind.head && (!servedReady || (!active && !submit.head))) id = ready.head;
             if (!id) id = submit.head;
             if (!id) return {};
-            auto& slot = slots.at(id);
-            servedReady = slot.stage == Stage::Ready;
-            Step step{ ++sequence, id, slot.token, slot.stage };
-            step.started = slot.started;
-            step.barrierArmed = slot.barrierArmed;
-            if (servedReady) {
-                step.actor = slot.waiting.front().actor;
-                step.attempt = slot.waiting.front().failures + 1;
-            }
-            inFlight = step.serial;
-            checking = step.actor;
-            observedAgain = false;
-            return step;
+            return Reserve(id);
         }
 
         bool Current(const Step& step) const noexcept { return inFlight && step.serial == inFlight; }
@@ -234,6 +233,23 @@ namespace Runtime
         static constexpr unsigned maxAttempts = 3;
 
     private:
+        Step Reserve(ID id)
+        {
+            auto& slot = slots.at(id);
+            servedReady = slot.stage == Stage::Ready;
+            Step step{ ++sequence, id, slot.token, slot.stage };
+            step.started = slot.started;
+            step.barrierArmed = slot.barrierArmed;
+            if (servedReady) {
+                step.actor = slot.waiting.front().actor;
+                step.attempt = slot.waiting.front().failures + 1;
+            }
+            inFlight = step.serial;
+            checking = step.actor;
+            observedAgain = false;
+            return step;
+        }
+
         void Cancel() noexcept { ++generation; inFlight = 0; }
         struct Request { Binding actor; unsigned failures{}; };
         struct Receipt { Binding actor; Result result; };
