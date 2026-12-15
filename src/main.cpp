@@ -50,8 +50,13 @@ namespace
 
 SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 {
+#ifdef NDEBUG
+    constexpr auto kLogLevel = REX::ELogLevel::Info;
+#else
+    constexpr auto kLogLevel = REX::ELogLevel::Debug;
+#endif
     SFSE::Init(a_sfse, SFSE::InitInfo{
-        .logLevel = REX::ELogLevel::Debug
+        .logLevel = kLogLevel
     });
     if (!Runtime::PreflightFaceTextureCompositorContract()) {
         REX::CRITICAL("[OSF Identity] face-texture compositor contract failed closed; refusing to load the plugin");

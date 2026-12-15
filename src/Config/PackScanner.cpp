@@ -123,7 +123,7 @@ namespace Config
 
         const auto selection = SelectAlphabeticalAssignments(identities);
 
-        REX::DEBUG("[PackScanner] preset selection overview: {} valid, {} winning, {} shadowed", candidates.size(), selection.winnerIndices.size(), candidates.size() - selection.winnerIndices.size());
+        REX::INFO("[PackScanner] preset selection overview: {} valid, {} winning, {} shadowed", candidates.size(), selection.winnerIndices.size(), candidates.size() - selection.winnerIndices.size());
 
         PreparedAssignmentMap selected;
         for (const auto winnerIndex : selection.winnerIndices) {
@@ -139,7 +139,7 @@ namespace Config
             }
             const auto& loser = *candidates[i].assignment;
             const auto& winner = *candidates[winnerIndex].assignment;
-            REX::DEBUG("[PackScanner] preset loser: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}' is shadowed by alphabetically earlier pack='{}' preset='{}'",
+            REX::INFO("[PackScanner] preset loser: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}' is shadowed by alphabetically earlier pack='{}' preset='{}'",
                 candidates[i].baseFormID, loser.target.plugin, loser.target.localFormID, loser.packID, RelativeLogPath(loser.presetPath, a_packsRoot), winner.packID, RelativeLogPath(winner.presetPath, a_packsRoot));
         }
 
