@@ -80,13 +80,30 @@ function Convert-ToVanillaCharGenJson([string]$SourcePath, [string]$DestPath, [b
     [IO.File]::WriteAllText($DestPath, ($doc | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
 }
 
+function Add-HighContrastAvmLayers([string]$SourcePath, [string]$DestPath) {
+    $doc = Get-Content -LiteralPath $SourcePath -Raw | ConvertFrom-Json -AsHashtable
+    $boldLayers = @(
+        @{ Name = 'Cheeks1'; Value = @{ Value = 'Blush' }; ModulationValue = @{ Value = 'Berry_Dark' }; Intensity = 1.0 }
+        @{ Name = 'Eyeshadow1'; Value = @{ Value = 'EyeShadow_Upper_01' }; ModulationValue = @{ Value = 'Clay' }; Intensity = 1.0 }
+        @{ Name = 'Eyeliner1'; Value = @{ Value = 'Eyeliner_Upper_01' }; ModulationValue = @{ Value = 'Black' }; Intensity = 1.0 }
+        @{ Name = 'Lipstick1'; Value = @{ Value = 'Lipstick_Soft' }; ModulationValue = @{ Value = 'Red' }; Intensity = 1.0 }
+        @{ Name = 'Lipstick2'; Value = @{ Value = 'LipStain_Bottom' }; ModulationValue = @{ Value = 'Red_Dark' }; Intensity = 1.0 }
+        @{ Name = 'ComplexionMask1'; Value = @{ Value = 'Veins' }; ModulationValue = @{ Value = 'Liver_Spots' }; Intensity = 1.0 }
+    )
+    $boldNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($b in $boldLayers) { [void]$boldNames.Add($b.Name) }
+    $existing = @($doc['PostBlendFaceCustomization']['LayersA'] | Where-Object { -not $boldNames.Contains($_.Name) })
+    $doc['PostBlendFaceCustomization']['LayersA'] = @($existing + $boldLayers)
+    [IO.File]::WriteAllText($DestPath, ($doc | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
+}
+
 function Stage-IdentityPacks([string]$PacksRoot) {
     [IO.Directory]::CreateDirectory($PacksRoot) | Out-Null
 
-    # Pack 01: CK .npc presets for Sarah (00005983, HeadpartOnly, 9 AVM) and Andreja (000059A7, Sarah composite, 9 AVM).
+    # Pack 01: CK .npc presets for Sarah (00005983, HeadpartOnly + high-contrast AVM) and Andreja (000059A7, Sarah composite).
     $pack01 = Join-Path $PacksRoot '01-smoke-npc\Starfield.esm'
     [IO.Directory]::CreateDirectory($pack01) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-companion-smoke\Starfield.esm\00005983.npc') -Destination $pack01 -Force
+    Add-HighContrastAvmLayers (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-companion-smoke\Starfield.esm\00005983.npc') (Join-Path $pack01 '00005983.npc')
     Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-companion-smoke\Starfield.esm\000059A7.npc') -Destination $pack01 -Force
 
     # Pack 02: Alphabetical shadowing test (Sarah shadowed by 01-smoke-npc) + CharGenMenu v2 .json presets:
@@ -98,11 +115,15 @@ function Stage-IdentityPacks([string]$PacksRoot) {
     Convert-ToVanillaCharGenJson (Join-Path $repoRoot 'fixtures\osf-identity\Packs\lovely-companions\Starfield.esm\00005638.json') (Join-Path $pack02 '00005638.json') $true
     Convert-ToVanillaCharGenJson (Join-Path $repoRoot 'fixtures\osf-identity\Packs\lovely-companions\Starfield.esm\000143A0.json') (Join-Path $pack02 '000143A0.json') $false
 
-    # Pack 03: Star Wars Genesis multi-layer AVM test presets (4-15 AVM layers).
+    # Pack 03: Star Wars Genesis multi-layer AVM test presets (4-15 AVM layers; crank 000124AD to high-contrast AVM for close-up proof).
     $pack03 = Join-Path $PacksRoot '03-starwars\Starfield.esm'
     [IO.Directory]::CreateDirectory($pack03) | Out-Null
     foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\starwars-test\Starfield.esm') -Filter '*.npc' -File) {
-        Copy-Item -LiteralPath $file.FullName -Destination $pack03 -Force
+        if ($file.Name -ieq '000124AD.npc') {
+            Add-HighContrastAvmLayers $file.FullName (Join-Path $pack03 $file.Name)
+        } else {
+            Copy-Item -LiteralPath $file.FullName -Destination $pack03 -Force
+        }
     }
 
     # Pack 04: Unmodified modded-dependency preset (Starfield_Hair+Beards_Z.esm) -> must fail closed and skip cleanly.
@@ -256,15 +277,22 @@ try {
         Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "Direct apply on $baseHex did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
     }
 
-    # Position player camera facing north and summon Sarah (CK .npc), Andreja (CK .npc Sarah composite),
-    # a 12-AVM CharGenMenu v2 .json NPC (000143A0), a 15-AVM Star Wars Genesis NPC (000124AD),
-    # and a zero-AVM CharGenMenu v2 .json NPC (00005638).
+    # Move to New Atlantis Lodge for natural indoor lighting, then summon Sarah (plugin-owned + bold AVM),
+    # Andreja (Sarah composite), CharGen JSON (000143A0), leveled Star Wars NPC (000124AD + bold AVM),
+    # and zero-AVM JSON NPC (00005638).
+    $initialState = Get-GameState
+    $null = Invoke-ConsoleCommand 'coc CityNewAtlantisLodgeInt'
+    $lodgeState = Wait-Observed 'New Atlantis Lodge interior loaded' { Get-GameState } {
+        param($s) $s -and -not $s.snapshotStale -and $s.loaded -and $s.cellFormId -ne $initialState.cellFormId -and $s.menus.Count -eq 0
+    } 45
+    Start-Sleep -Seconds 2
+
     $null = Invoke-ConsoleCommand 'tai'
     $null = Invoke-ConsoleCommand 'player.setangle x 0'
     $null = Invoke-ConsoleCommand 'player.setangle z 0'
-    $null = Invoke-ConsoleCommand '00005986.moveto player -0.45 1.55 0'
+    $null = Invoke-ConsoleCommand '00005986.moveto player -0.45 1.35 0'
     $null = Invoke-ConsoleCommand '00005986.setangle z 180'
-    $null = Invoke-ConsoleCommand '000059A9.moveto player 0.45 1.55 0'
+    $null = Invoke-ConsoleCommand '000059A9.moveto player 0.45 1.35 0'
     $null = Invoke-ConsoleCommand '000059A9.setangle z 180'
     $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1'
     $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1'
@@ -288,6 +316,11 @@ try {
     $leveledMatch = [regex]::Match($afterSummonLog, 'leveled actor inherited preset: ref=(0x[0-9A-Fa-f]+) configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)')
     Assert-Test $leveledMatch.Success 'Leveled Star Wars NPC (0x000124AD) inherited preset onto dynamic FFxxxxxx runtime base and completed 15-layer AVM compositing' $null
 
+    # Line up Sarah (left), leveled Star Wars NPC (center), and Andreja (right) tightly facing the player.
+    $leveledRefHex = $leveledMatch.Groups[1].Value.Substring(2)
+    $null = Invoke-ConsoleCommand "$leveledRefHex.moveto player 0 1.35 0"
+    $null = Invoke-ConsoleCommand "$leveledRefHex.setangle z 180"
+
     Assert-Test (-not ($afterSummonLog -match '\[(critical|error)\]')) 'No error or critical messages during compositing and refresh' $null
     Assert-Test (-not $afterSummonLog.Contains('[NativeMainThreadQueue] DROP')) 'No native main-thread queue drops observed' $null
 
@@ -303,11 +336,8 @@ try {
         Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "RefreshAppearance on $refHex ($baseHex) did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
     }
 
-    # Allow 3D rebuild and AVM textures to settle on GPU, then capture background screenshot.
-    Start-Sleep -Seconds 3
-    $null = Save-Capture 'session1-packs-enabled'
-
-    # Save the game cleanly in Session 1 for Session 2 pack-removal verification.
+    # Save cleanly, then reload inside Session 1 so the camera snaps straight behind the player facing all three NPCs,
+    # and zoom in with fov 32 for a crisp close-up portrait of AVM details (lipstick, eyeliner, blush, veins).
     $saveName = 'osfidentitytest'
     $savedSfsPath = Join-Path $script:SaveRoot ($saveName + '.sfs')
     $null = Invoke-ConsoleCommand ('save ' + $saveName)
@@ -319,6 +349,20 @@ try {
     } { param($f) $null -ne $f -and $f.length -gt 0 } 30
     Start-Sleep -Milliseconds 600
     Assert-Test ((Get-Item -LiteralPath $savedSfsPath).Length -eq $savedFile.length) 'Session 1 save stabilized on disk' $savedFile
+
+    $beforeReload = Get-GameState
+    $null = Invoke-ConsoleCommand ('load ' + $saveName)
+    Start-Sleep -Seconds 2
+    $afterReload = Wait-Observed 'Session 1 in-session reload completed' { Get-GameState } {
+        param($s) $s -and -not $s.snapshotStale -and $s.loaded -and $s.menus.Count -eq 0 -and $s.snapshotAtUtcMs -gt $beforeReload.snapshotAtUtcMs -and $s.cellFormId -eq $lodgeState.cellFormId
+    } 60
+    $null = Invoke-ConsoleCommand 'tai'
+    $null = Invoke-ConsoleCommand 'fov 32 32'
+    $settle = [Diagnostics.Stopwatch]::StartNew()
+    $null = Wait-Observed 'post-reload fade and AVM settle' { Get-GameState } {
+        param($s) $settle.Elapsed.TotalSeconds -ge 5 -and -not $s.snapshotStale -and $s.loaded -and $s.menus.Count -eq 0 -and $s.tickCount -ge $afterReload.tickCount + 15
+    } 20
+    $null = Save-Capture 'session1-avm-closeup'
 
     Copy-Item -LiteralPath $identityLogPath -Destination (Join-Path $script:Run.path 'OSF-Identity-session1.log') -Force
     Stop-TestGame
@@ -359,9 +403,10 @@ try {
 
         Assert-Test (-not ($session2Log -match '\[(critical|error)\]')) 'No error or critical messages in Session 2 (packs removed)' $null
 
-        # Wait briefly for fade/3D settle, re-align actors in frame if needed, then capture comparison screenshot.
+        $null = Invoke-ConsoleCommand 'tai'
+        $null = Invoke-ConsoleCommand 'fov 32 32'
         Start-Sleep -Seconds 3
-        $null = Save-Capture 'session2-packs-removed'
+        $null = Save-Capture 'session2-vanilla-closeup'
 
         Copy-Item -LiteralPath $identityLogPath -Destination (Join-Path $script:Run.path 'OSF-Identity-session2.log') -Force
         Stop-TestGame
