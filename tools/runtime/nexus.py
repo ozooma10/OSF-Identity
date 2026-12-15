@@ -51,7 +51,7 @@ def load_staged(root):
     return presets
 
 
-def compare_preset(preset, data):
+def compare_preset(preset, data, *, face_source=0):
     """Compare captured engine values against the original JSON, independent of Identity."""
     differences = {}
 
@@ -62,7 +62,7 @@ def compare_preset(preset, data):
             differences[key] = {"expected": want, "observed": got}
 
     check("generatedFace", True, data["generatedFace"])
-    check("faceSource", 0, data["faceSource"])
+    check("faceSource", face_source, data["faceSource"])
     for field, key in (("eyes", "EyeColor"), ("hairColor", "HairColor"), ("brows", "EyebrowColor"),
                        ("skinTone", "SkinTone"), ("teeth", "Teeth"), ("jewelry", "JewelryColor"),
                        ("facialColor", "FacialHairColor")):

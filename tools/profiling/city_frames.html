@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neon Core · OSF Identity frame times</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101620;color:#f3f7fc;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1100px,94%);margin:auto;padding:32px 0}
+h1{font-size:clamp(26px,5vw,44px);line-height:1.1;letter-spacing:-.04em;margin:12px 0}
+p,small{color:#b7c7dc}p{margin:8px 0 18px;max-width:90ch}
+h2{font-size:20px;letter-spacing:-.025em;margin:0}
+header,nav,.line,.keys,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.line{justify-content:space-between}
+header{font:600 12px/1.4 ui-monospace,monospace;text-transform:uppercase;color:#95e5d2;letter-spacing:.12em}
+button,select{font:inherit;color:#dfe9f7;border-radius:7px;border:1px solid #45607a;padding:7px 12px;background:#1b293b;cursor:pointer}
+button[aria-pressed=true]{background:#dbedff;color:#0e1928}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:18px 0}
+section,article{background:#172435;border:1px solid #2c4156;border-radius:14px;padding:19px;min-width:0}
+section+section{margin-top:16px}article b{font-size:clamp(19px,3vw,27px);display:block;letter-spacing:-.03em}
+.off{color:#81b5ff}.on{color:#6be6bf}.empty{color:#ffcc80}.vanilla{color:#dcafff}
+.reading{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.reading b{font-size:21px}article small{display:block}
+.keys{font-size:14px;margin:10px 0;gap:18px}
+canvas{width:100%;height:272px;display:block;background:#101b2a;border-radius:8px}
+#readout{font:13px/1.5 Consolas,monospace;color:#cfdef1;min-height:28px;margin:7px 0}
+.scroll{overflow:auto}
+table{font-size:14px;width:100%;white-space:nowrap;border-collapse:collapse}
+th,td{font-weight:500;text-align:right;padding:7px 8px}th{color:#a6b8cd}td:first-child,th:first-child{text-align:left}tr{border-bottom:1px solid #30465d}
+footer{margin-top:14px}a{color:#a4cfff;text-underline-offset:4px}section p:last-child{margin-bottom:0}
+@media(max-width:690px){.cards{grid-template-columns:1fr;gap:6px}article{display:flex;justify-content:space-between;align-items:center;padding:10px 12px}article small:last-child{max-width:68px;text-align:right}section{padding:12px}button,select{font-size:13px;padding:6px 9px}nav{gap:4px}canvas{height:225px}article b{font-size:17px}body{font-size:14px}table{font-size:12px}th,td{padding:6px}}
+@media(max-width:850px){.cards{grid-template-columns:1fr}article{display:block}article small:last-child{max-width:none;text-align:left}.reading b{font-size:18px}}
+</style>
+<main>
+<header>OSF Identity / Neon Core <span id="count"></span></header>
+<h1>How the crowd affects frame time</h1>
+<p>Same save and viewpoint, active AI and 24 additional NPCs sharing one template. <span id="offInfo">Off omits Identity. </span><span id="emptyInfo">Empty loads the DLL with no presets. </span><span id="vanillaInfo">Vanilla runs Identity with the original appearance and generated faces. </span>On applies <span id="preset"></span> to the crowd. Each interval measures time between Starfield’s calls to Present.</p>
+<nav aria-label="Measurement window"><button>Street · 15 s</button><button>Spawn · 5 s</button><button>Settled · 25 s</button></nav>
+<div class="cards" id="cards"></div>
+<section>
+<div class="line"><h2>Frame intervals</h2><label>Compare <select id="pair" aria-label="Trial"></select></label></div>
+<div class="keys" id="keys"></div>
+<canvas aria-label="Measured frame times in milliseconds for each condition"></canvas>
+<div id="readout" aria-live="polite"></div>
+<small>Each line connects consecutive samples. Trial numbers count launches within each condition. The spawn window includes command dispatch. Actor movement and visibility vary between runs.</small>
+</section>
+<section><h2>All trials in launch order</h2>
+<p id="caption"></p>
+<div class="scroll"><table><thead><tr><th>Trial</th><th>Identity</th><th>Frames</th><th>FPS</th><th>Mean</th><th>p95</th><th>p99</th><th>Max</th><th>&gt;33.33 ms</th><th>&gt;50 ms</th></tr></thead><tbody></tbody></table></div>
+<p id="flags"></p>
+</section>
+<footer><a href="summary.md">Comparison</a><a href="frames.csv">Frame samples</a><a href="summary.json">Run details</a></footer>
+</main>
+<script>
+const {data,samples}=__CITY_DATA__;
+const $=id=>document.getElementById(id), pair=$('pair'), canvas=document.querySelector('canvas');
+const buttons=[...document.querySelectorAll('button')], names=['ambient','spawn','crowded'];
+let mode=2, inspect;
+$('count').textContent=data.runs.length+' sessions · '+data.runs[0].config.client.join(' × ');
+const {modes}=data, colors={Off:'#81b5ff',Empty:'#ffcc80',Vanilla:'#dcafff',On:'#6be6bf'};
+const ids=modes.map(mode=>data.runs.flatMap((r,i)=>r.condition===mode?[i]:[]));
+$('emptyInfo').hidden=!modes.includes('Empty');
+$('offInfo').hidden=!modes.includes('Off');
+$('vanillaInfo').hidden=!modes.includes('Vanilla');
+$('preset').textContent=data.runs[0].config.crowdTemplate==='000124A4'?'Stella':'the high-contrast Star Wars preset';
+$('keys').innerHTML=modes.map(m=>'<span class="'+m.toLowerCase()+'">● '+m+'</span>').join('')+'<small>Lower is better · ms</small>';
+for(let i=0;i<ids[0].length;i++) pair.add(new Option('Trial '+(i+1),i));
+function draw(){
+ const name=names[mode], w=data.windows[name];
+ buttons.forEach((el,i)=>el.setAttribute('aria-pressed',mode===i));
+ $('cards').innerHTML=['fps','mean_ms','p95_ms'].map((key,i)=>{
+  const values=modes.map(m=>'<div class="reading '+m.toLowerCase()+'">'+m+'<b>'+w[m][key].toFixed(2)+'</b></div>').join('');
+  const changes=Object.entries(w.changes).map(([label,metrics])=>{
+   const delta=metrics[key].percent;
+   return '<small>'+label+' &nbsp; '+(delta>=0?'+':'')+delta.toFixed(2)+'%</small>';
+  }).join('');
+  return '<article><small>'+['FPS','Mean ms','p95 ms'][i]+'</small>'+values+changes+'</article>';
+ }).join('');
+ const rows=data.runs.map((r,i)=>{
+  const v=r.windows[name], trial=ids[modes.indexOf(r.condition)].indexOf(i)+1;
+  return '<tr><td>'+trial+'</td><td class="'+r.condition.toLowerCase()+'">'+r.condition+'</td><td>'+v.frames+'</td>'+['fps','mean_ms','p95_ms','p99_ms','max_ms'].map(k=>'<td>'+v[k].toFixed(2)+'</td>').join('')+'<td>'+v.over_33+'</td><td>'+v.over_50+'</td></tr>';
+ });
+ document.querySelector('tbody').innerHTML=rows.join('');
+ $('caption').textContent='Cards show medians across launches. Frame times are in ms. Frames exceeding 50 ms · '+modes.map(m=>m+' '+w[m].over_50).join(' / ');
+ $('flags').textContent='Review threshold of +5% in mean or p95 frame time · '+(data.flags.join(', ')||'No flags across the three windows');
+ const lines=ids.map(group=>samples[group[Number(pair.value)]][name]);
+ const ctx=canvas.getContext('2d'), scale=devicePixelRatio||1, width=canvas.clientWidth, height=canvas.clientHeight;
+ canvas.width=width*scale;canvas.height=height*scale;ctx.scale(scale,scale);
+ const max=Math.ceil(Math.max(16,...lines.flat().map(v=>v[1]))/4)*4, duration=[15,5,25][mode];
+ const x=t=>38+(width-56)*t/duration, y=ms=>height-29-(height-48)*ms/max;
+ ctx.font='12px system-ui';ctx.fillStyle='#a6bbd6';ctx.textAlign='right';
+ for(let i=0;i<=4;i++){
+  const v=max*i/4;ctx.fillText(v,30,y(v)+4);ctx.fillStyle='#294058';ctx.fillRect(38,y(v),width-56,1);ctx.fillStyle='#a6bbd6';
+ }
+ ctx.textAlign='center';for(let i=0;i<=5;i++)ctx.fillText(duration*i/5+'s',x(duration*i/5),height-8);
+ lines.forEach((series,i)=>{
+  ctx.beginPath();ctx.strokeStyle=colors[modes[i]]+'bb';ctx.lineWidth=1;
+  for(const [t,v] of series)ctx.lineTo(x(t),y(v));ctx.stroke();
+ });
+ inspect=px=>{
+  const t=Math.max(0,Math.min(duration,duration*(px-38)/(width-56)));
+  const ms=lines.map(series=>series.reduce((a,b)=>Math.abs(a[0]-t)<Math.abs(b[0]-t)?a:b)[1]);
+  $('readout').textContent=t.toFixed(2)+' s  ·  '+modes.map((m,i)=>m+' '+ms[i].toFixed(2)+' ms').join('  ·  ');
+ };
+ $('readout').textContent='Point at the chart to inspect the nearest intervals.';
+}
+canvas.onpointermove=e=>inspect(e.offsetX);
+buttons.forEach((el,i)=>el.onclick=()=>{mode=i;draw()});
+pair.onchange=draw;window.onresize=draw;draw();
+</script>
+</html>

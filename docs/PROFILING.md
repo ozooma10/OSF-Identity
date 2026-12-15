@@ -120,3 +120,58 @@ The load clock starts at entry to the completion that advances the world generat
 Compare each opening template's first refresh from the same load clock. The last refresh measures when the whole group finishes. The mean gives each of the three actors equal weight. **Initial refresh** omits the wait before the first submission. Each row reports its own median, so the individual medians may not add up to the median total.
 
 For ordinary profiling builds, a successful check leads directly to finalization in the same callback. A prior check in a separate callback therefore recorded a miss. Measure from submission return to the start of the last miss and the end of the successful check. A first-check hit gives only an upper bound. The engine can load resources during dispatch waits. Adding those waits to readiness would double-count time. The trace cannot identify the individual missing handle, GPU time or the first visible frame.
+
+## Neon Core frame times
+
+Run from the repository root. The default command tests the scorer offline. For an authorized live comparison use the [runtime prerequisites](../README.md#runtime-verification), a verified observer, the Stella and Hana downloads, and the [release ZIP](../README.md#release-and-save-types) matching the local releasedbg DLL.
+
+```powershell
+pwsh -NoProfile -File .\tools\bench-city.ps1
+pwsh -NoProfile -File .\tools\bench-city.ps1 -Live -ReleasePackage .\dist\OSF-Identity-1.0.0.zip
+```
+
+Run the controller directly. It submits each fresh session to the desktop watcher and waits for cleanup. The default three pairs alternate Off/On, On/Off, Off/On. Add `-IncludeEmpty` to rotate through all three conditions, with three launches per condition by default. All use the same isolated seed, game harness, appearance observer and private frame observer. A timeout leaves the session outcome unknown. Check the watcher result and its log before retrying.
+
+For a control with the runtime active, choose one of these series. Run each series separately.
+
+```powershell
+# Original male template, Off / Empty / Vanilla / On
+pwsh -NoProfile -File .\tools\bench-city.ps1 -Live -IncludeVanilla -ReleasePackage .\dist\OSF-Identity-1.0.0.zip
+# Female template with Stella, Empty / Vanilla / On
+pwsh -NoProfile -File .\tools\bench-city.ps1 -Live -StellaCrowd -ReleasePackage .\dist\OSF-Identity-1.0.0.zip
+```
+
+| Condition | Release DLL | Presets staged in the test mod | Verification |
+|---|---|---|---|
+| Off | Absent | Yes, inert | No framework module, original crowd faces |
+| Empty | Loaded | None | Zero assignments in the startup log, original crowd faces |
+| Vanilla | Loaded | Yes | Seven winning assignments, original appearance with generated faces |
+| On | Loaded | Yes | Seven winning assignments, changed crowd faces |
+
+The runner archives the release DLL and pack inputs for replay. Empty uses the pack removal path. A missing Packs directory is expected. With zero assignments the startup scan returns before registering the save guard, scheduler and actor listener. Off to Empty measures the loaded DLL during gameplay. These windows exclude startup.
+
+The original crowd uses male template `000124AD` with a high-contrast Star Wars preset in On. Stella is assigned to Sarah. The separate Stella series uses female template `000124A4` with a byte-identical copy of Stella on the crowd in On. The scorer checks the observed preset fields against the pinned download. Keep these two templates in separate reports.
+
+Vanilla reconstructs a CharGen v2 preset from the first Off or Empty trial. Only the stress template assignment changes between active conditions. All 24 actors must match the reference at spawn and after settling, including ordered head parts, morphs, colors and texture layers. The generated-face flag must switch on. Empty to Vanilla measures the combined cost of the active runtime and the engine's generated faces. Vanilla to On measures changing the preset with the runtime active. Identical observed fields cannot establish pixel identity, identical GPU work or plugin CPU time.
+
+Neon Core loads by console command. AI stays active. Dynamic resolution, frame generation, VSync and idle camera rotation are disabled in the temporary profile. The test waits 12 seconds, captures the view and allows three more seconds before measuring.
+
+| Window | Duration | Workload |
+|---|---:|---|
+| Street | 15 s | Native pedestrians, fixed viewpoint |
+| Spawn | 5 s | Dispatch one command adding 24 actors from the selected template. Includes the command round trip. |
+| Settled | 25 s | Same street after checking the clones, taking a screenshot and waiting five seconds |
+
+The appearance observer must find the same 24 loaded clones after spawning and after the settled interval. They share one face texture template. AI movement changes which actors are visible. The results include the rendering cost of the selected face and hair assets. They do not isolate plugin CPU time or simulate 24 independent texture jobs.
+
+### Reading and replaying a series
+
+Open `results/index.html` under the printed series directory. Each run retains its screenshots, gameplay snapshots, exact window boundaries in `city.json` and raw frame records in `frames.bin`. Each little-endian record has a signed 64-bit QPC timestamp at Present entry, a signed 32-bit return status and an unsigned 32-bit sync interval. The private frame observer checks the Steam 1.16.244 renderer bindings and filters Present calls by engine return address to avoid double-counting a nested presentation by an upscaler. These intervals measure application frame pacing. They cannot establish GPU execution time or which frames reached the monitor.
+
+```powershell
+pwsh -NoProfile -File .\tools\bench-city.ps1 -Replay "$series\runs.txt" -Output "$series\rescored"
+```
+
+Use a fresh output folder. The replay list contains the absolute trial directories in launch order, one per line. Supply at least two complete Off/On pairs or equal counts of the selected conditions with at least two launches each. Reports with three or four conditions compare independent medians, so previously recorded pairs can be compared with later controls. The scorer rejects missing coverage, mismatched builds, inputs, appearances and incomplete cleanup.
+
+The frame spanning the window start counts if it ends within the window. Compare per-run mean and nearest-rank p95/p99 frame times, plus counts over 33.33 ms and 50 ms. A rise over 5% in median mean or p95 frame time flags a window for review. This is a practical screening threshold for a short live comparison. Check the individual pairs and the frame timeline before attributing a hitch to Identity.
