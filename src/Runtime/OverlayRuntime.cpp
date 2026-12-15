@@ -117,7 +117,7 @@ namespace Runtime
             }
 
             bases.emplace(baseID, assignment);
-            plan.Add(baseID, Token(target), needsComposite);
+            plan.Add(baseID, Token(target), assignment->dependencies.avmLayers.size());
 
             if (needsComposite) {
                 ++avmPendingCount;

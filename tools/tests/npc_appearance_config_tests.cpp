@@ -262,6 +262,45 @@ int main()
         Check(!plan.Pending(), "disabled submission leaves no queued slot");
     }
     {
+        using Plan = Runtime::OverlayPlan;
+        using R = Plan::Result;
+        using S = Plan::Stage;
+        using T = Plan::Transition;
+        for (bool reverse : { false, true }) {
+            Plan plan;
+            plan.Add(1, 101, 2);
+            plan.Add(2, 102, 9);
+            plan.Add(3, 103, 15);
+            plan.Add(4, 104, 9);
+            plan.Add(5, 105, 20);
+            plan.Add(6, 106, 0);
+            plan.TransitionWorld(T::BeginLoad);
+            for (unsigned i = 1; i <= 4; ++i) {
+                const auto id = reverse ? 5 - i : i;
+                plan.Observe({ id, id, id, id, id });
+            }
+            plan.Observe({ 7, 77, 3, 7, 77 });
+            Check(!plan.Dispatchable() && !plan.Take(), "initial wave stays suspended during load");
+            Check(plan.TransitionWorld(T::Loaded) && plan.Dispatchable(), "accepted load can post immediately");
+            auto first = plan.Take().value();
+            Check(first.stage == S::Rebind && first.id == 6, "load ordering preserves rebind precedence");
+            Check(!plan.TransitionWorld(T::Loaded) && !plan.Take() && plan.Current(first),
+                "duplicate completion and pump cannot reserve twice");
+            plan.Drop(first);
+            Check(plan.Dispatchable() && plan.Take()->id == 6, "dropped load post remains available");
+            plan.TransitionWorld(T::BeginLoad);
+            plan.TransitionWorld(T::Refused);
+            plan.Finish(plan.Take().value(), R::Ready);
+            plan.Observe({ 5, 5, 5, 5, 5 });
+            for (auto id : { 3u, 2u, 4u, 1u, 5u }) {
+                const auto step = plan.Take().value();
+                Check(step.id == id && step.stage == S::Submit, "descending layers then ID before live arrivals");
+                plan.Finish(step, R::Disable);
+            }
+            Check(!plan.Pending(), "actors sharing one template submit once");
+        }
+    }
+    {
         using Ticket = Runtime::PublicationTicket;
         const auto ticket = Ticket::Capture(19, 20);
         Check(!ticket.Drained(19, 20) && !ticket.Drained(20, 21), "outstanding renderer work keeps the arming step");

@@ -1,10 +1,13 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 namespace Runtime
 {
@@ -48,11 +51,12 @@ namespace Runtime
             }
         };
 
-        void Add(ID id, std::uintptr_t token, bool needsComposite)
+        void Add(ID id, std::uintptr_t token, std::size_t layerCount)
         {
             auto& slot = slots[id];
             slot.token = token;
-            slot.stage = needsComposite ? Stage::Dormant : Stage::Ready;
+            slot.layers = layerCount;
+            slot.stage = layerCount ? Stage::Dormant : Stage::Ready;
         }
 
         bool Observe(const Binding& actor)
@@ -120,6 +124,7 @@ namespace Runtime
                 loading = false;
                 for (const auto& [id, ref] : deferred) Observe(ref);
                 deferred.clear();
+                if (retire && submit.head != submit.tail) OrderLoadSubmissions();
             }
             return retire;
         }
@@ -258,6 +263,7 @@ namespace Runtime
             Stage stage{};
             ID next{};
             std::uintptr_t token{};
+            std::size_t layers{};
             std::deque<Request> waiting;
             Clock::time_point started{};
             bool barrierArmed{};
@@ -267,6 +273,26 @@ namespace Runtime
         // nonzero form ID, so moves, map rehashes and plan copies stay safe.
         struct Queue { ID head{}, tail{}; };
         Queue ready, submit, rebind;
+
+        // The first readiness check after loading often arrives late.
+        // Give that interval to the most layered template in the load.
+        // Leave later arrivals, retries and actor order within a base alone.
+        void OrderLoadSubmissions()
+        {
+            std::vector<ID> ids;
+            for (ID id = submit.head; id; id = slots.at(id).next) ids.push_back(id);
+            std::sort(ids.begin(), ids.end(), [this](ID a, ID b) {
+                const auto left = slots.at(a).layers;
+                const auto right = slots.at(b).layers;
+                return left != right ? left > right : a < b;
+            });
+            submit = {};
+            for (ID id : ids) {
+                auto& slot = slots.at(id);
+                slot.next = 0;
+                Enqueue(id, slot);
+            }
+        }
 
         void Enqueue(ID id, Slot& slot)
         {
