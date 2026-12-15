@@ -383,7 +383,9 @@ namespace Runtime
             }
             return Result::Finalized;
         } else if (step.stage == Stage::Publish) {
-            if (!step.barrierArmed) return Result::Wait;
+            // A consumed update replaces only the empty arming dispatch.
+            // Finalization always yields and CharGen must still be idle.
+            if (!step.barrierArmed && !WasFaceTextureUpdateConsumed(output)) return Result::Wait;
             if (!IDENTITY_TIME("engine.barrier", step.id, IsFaceTexturePublicationIdle())) {
                 if (!step.Expired(now)) return Result::Wait;
                 REX::WARN("[OverlayRuntime] face-texture publication barrier timed out for base=0x{:08X}, disabling base", step.id);

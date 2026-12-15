@@ -14,5 +14,6 @@ namespace Runtime
     [[nodiscard]] bool StartFaceTextureComposite(FaceTextureComposite* a_composite, RE::TESNPC* a_npc) noexcept;
     [[nodiscard]] bool IsFaceTextureCompositeReady(FaceTextureComposite* a_composite) noexcept;
     [[nodiscard]] bool FinalizeFaceTextureComposite(FaceTextureComposite* a_composite) noexcept;
+    [[nodiscard]] bool WasFaceTextureUpdateConsumed(const FaceTextureComposite* a_composite) noexcept;
     [[nodiscard]] bool IsFaceTexturePublicationIdle() noexcept;
 }

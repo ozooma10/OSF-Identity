@@ -3,6 +3,7 @@
 #include "Config/RuntimeFormID.h"
 #include "Runtime/GeneratedFaceFlags.h"
 #include "Runtime/OverlayPlan.h"
+#include "Runtime/PublicationTicket.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -102,7 +103,7 @@ int main()
               step.Expired(start + std::chrono::seconds(30)), "composition deadline");
         plan.Finish(step, R::Finalized);
         step = take();
-        Check(step.stage == S::Publish && !step.barrierArmed, "first publication step waits");
+        Check(step.stage == S::Publish && !step.barrierArmed, "first publication step requires renderer evidence");
         plan.Finish(step, R::Wait);
         step = take();
         Check(step.barrierArmed, "publication barrier armed on later drain");
@@ -240,6 +241,30 @@ int main()
         Check(s.stage == S::Submit && s.id == 4, "next submission follows ready actor");
         plan.Finish(s, R::Disable);
         Check(!plan.Pending(), "disabled submission leaves no queued slot");
+    }
+    {
+        using Ticket = Runtime::PublicationTicket;
+        const auto ticket = Ticket::Capture(19, 20);
+        Check(!ticket.Drained(19, 20) && !ticket.Drained(20, 21), "outstanding renderer work keeps the arming step");
+        Check(ticket.Drained(20, 20) && ticket.Drained(22, 22), "consumed update allows an earlier idle check");
+        Check(!Ticket::Capture(19, 19).Drained(19, 19) && !Ticket::Capture(19, 21).Drained(21, 21),
+            "missing and ambiguous enqueues fall back");
+        Check(!Ticket::Capture(Ticket::invalid - 1, 0).Drained(0, 0) &&
+            !ticket.Drained(Ticket::invalid, Ticket::invalid) && !ticket.Drained(1, 1) &&
+            !Ticket{}.Drained(20, 20), "wrap, sentinel, reset and unsupported mappings fall back");
+        using Plan = Runtime::OverlayPlan;
+        using R = Plan::Result;
+        Plan plan;
+        plan.Add(1, 101, true);
+        plan.Observe({ 9, 91, 1, 90, 91 });
+        plan.Finish(plan.Take().value(), R::Submitted);
+        plan.Finish(plan.Take().value(), R::Finalized);
+        auto next = plan.Take().value();
+        plan.Drop(next);
+        next = plan.Take().value();
+        Check(next.stage == Plan::Stage::Publish && !next.barrierArmed, "a dropped publication does not arm the barrier");
+        plan.Finish(next, R::Ready);
+        Check(plan.Take()->stage == Plan::Stage::Ready, "early idle result permits a refresh");
     }
     {
         using Flags = Runtime::GeneratedFaceFlags;

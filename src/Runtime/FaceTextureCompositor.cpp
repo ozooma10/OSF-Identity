@@ -1,10 +1,12 @@
 #include "FaceTextureCompositor.h"
+#include "PublicationTicket.h"
 
 #include "RuntimeSafety.h"
 
 #include <Util/NativeMainThreadQueue.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <new>
@@ -43,6 +45,65 @@ namespace Runtime
         using FinalizeComposite = void (*)(void*);
         using DestroyRequests = void (*)(void*);
 
+        // Optional Steam 1.16.244 renderer queue. Read the loaded V5 table
+        // without invoking the required-ID lookup on an absent capability.
+        struct AddressTable : REL::IDDB
+        {
+            static std::span<const std::uint32_t> Offsets()
+            {
+                using View = std::span<std::uint32_t> (REL::IDDB::*)() const noexcept;
+                const auto view = static_cast<View>(&AddressTable::get_id2offset<std::uint32_t>);
+                return (REL::IDDB::GetSingleton()->*view)();
+            }
+        };
+
+        using Position = PublicationTicket::Position;
+        struct UpdateQueue
+        {
+            Position* published{};
+            Position* consumed{};
+
+            static Position Read(Position* cursor) noexcept
+            {
+                return cursor ? std::atomic_ref<Position>(*cursor).load(std::memory_order_acquire) :
+                                PublicationTicket::invalid;
+            }
+        };
+        UpdateQueue updates;
+
+        UpdateQueue FindUpdateQueue()
+        {
+            const auto module = REX::FModule::GetExecutingModule();
+            if (module.GetFileVersion() != REL::Version{ 1, 16, 244, 0 }) return {};
+            const auto offsets = AddressTable::Offsets();
+            const auto data = module.GetSection(".data");
+            const auto code = module.GetSection(".text");
+            const auto address = [&](std::size_t id, const REX::FModuleSection& section, std::size_t bytes) {
+                if (id >= offsets.size() || !offsets[id] || bytes > section.GetSize()) return std::uintptr_t{};
+                const auto offset = offsets[id] - static_cast<std::uintptr_t>(section.GetOffset());
+                return offset <= section.GetSize() - bytes ? section.GetAddress() + offset : std::uintptr_t{};
+            };
+            // Check the actual enqueue call and both cursor stores, including
+            // their RIP-relative destinations. Never follow a queue slot.
+            const auto finalize = address(69634, code, 0x4C);
+            const auto push = address(54145, code, 0x182);
+            const auto drain = address(54146, code, 0x154);
+            const auto published = address(821725, data, sizeof(Position));
+            const auto consumed = address(821728, data, sizeof(Position));
+            if (!finalize || !push || !drain || !published || !consumed ||
+                published % alignof(Position) || consumed % alignof(Position) || published == consumed) return {};
+            const auto matches = [](std::uintptr_t site, std::string_view op, std::uintptr_t target) {
+                if (std::memcmp(reinterpret_cast<const void*>(site), op.data(), op.size()) != 0) return false;
+                std::int32_t displacement{};
+                std::memcpy(&displacement, reinterpret_cast<const void*>(site + op.size()), sizeof(displacement));
+                return site + op.size() + sizeof(displacement) + displacement == target;
+            };
+            if (!matches(finalize + 0x47, "\xE8", push) ||
+                !matches(push + 0x17B, "\x48\x87\x05", published) ||
+                !matches(drain + 0x14D, "\x48\x89\x05", consumed)) return {};
+            return { reinterpret_cast<Position*>(published), reinterpret_cast<Position*>(consumed) };
+        }
+
         [[nodiscard]] bool InsideNativeDrain(const std::string_view a_operation) noexcept
         {
             const auto queueState = Util::NativeMainThreadQueue::SnapshotState();
@@ -64,6 +125,7 @@ namespace Runtime
     struct alignas(16) FaceTextureComposite
     {
         std::array<std::byte, kOutputSize> storage{};
+        PublicationTicket update;
         bool submitted{ false };
         bool finalized{ false };
     };
@@ -101,6 +163,10 @@ namespace Runtime
                     site.name, site.functionID.id(), site.offset);
                 valid = false;
             }
+        }
+        if (valid) {
+            updates = FindUpdateQueue();
+            REX::INFO("[FaceTextureCompositor] renderer queue tracking={}", updates.published != nullptr);
         }
         return valid;
     }
@@ -197,10 +263,20 @@ namespace Runtime
         }
 
         static REL::Relocation<FinalizeComposite> finalize{ REL::ID(69634) };
+        const auto before = UpdateQueue::Read(updates.published);
         finalize(a_composite->storage.data());
+        a_composite->update = PublicationTicket::Capture(before, UpdateQueue::Read(updates.published));
         a_composite->finalized = true;
         REX::DEBUG("[FaceTextureCompositor] finalized generated face textures with ownerReferences={}", OwnerReferenceCount(a_composite));
         return true;
+    }
+
+    bool WasFaceTextureUpdateConsumed(const FaceTextureComposite* a_composite) noexcept
+    {
+        if (!a_composite || !a_composite->finalized || !IsRuntimeOperational() ||
+            !InsideNativeDrain("renderer queue poll")) return false;
+        const auto consumed = UpdateQueue::Read(updates.consumed);
+        return a_composite->update.Drained(consumed, UpdateQueue::Read(updates.published));
     }
 
     bool IsFaceTexturePublicationIdle() noexcept

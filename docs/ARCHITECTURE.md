@@ -24,7 +24,7 @@ Starfield ReferenceSet3d event
        - if the configured plugin base still needs AVM post-blend layers:
            -> submit the plugin-owned configured TESNPC to the engine CharGen face-texture compositor
            -> poll until all generated texture resources report ready
-           -> finalize into FaceDB, advance one native drain tick, and wait for the publication barrier
+           -> finalize into FaceDB, yield, and check the publication barrier on a later dispatch
        - enable the configured base's generated-face bit without calling AddChange
        - re-resolve each actor and verify the current world, base, leveled source and loaded 3D
        - apply leveled presets with faceNPC = configured base and generated-face bit enabled
@@ -64,7 +64,11 @@ Starfield ReferenceSet3d event
 3. Replaces mismatched headpart slots (`1..kEyelashes`), adds requested headparts (`ChangeHeadPart`), sets skin tone and color atoms, replaces `tintAVMData` categories (`RemoveAVMData` / `SetAVMData`), and clears `faceNPC`.
 4. Sets `actorBaseFlags |= 0x8000` (the runtime-generated-face bit tested by FaceDB) directly without calling `TESNPC::AddChange`. For AVM-bearing presets, `0x8000` is held clear until the FaceDB compositor finishes publishing so initial 3D builds do not request and cache an ungenerated face texture path prematurely.
 
-Because Starfield's normal actor 3D rebuild does not composite `TESNPC::tintAVMData`, `FaceTextureCompositor` invokes the engine's CharGen compositor on the real `TESNPC`. `OverlayRuntime` serializes compositing single-flight across bases (one active base at a time) to avoid concurrent contention on CharGen's shared render resources. Once `IsFaceTextureCompositeReady` succeeds, it finalizes the output, advances one native drain tick, waits for `IsFaceTexturePublicationIdle`, enables `0x8000`, marks the base `kReady`, and refreshes loaded waiting references once.
+Because Starfield's normal actor 3D rebuild does not composite `TESNPC::tintAVMData`, `FaceTextureCompositor` invokes the engine's CharGen compositor on the real `TESNPC`. Only one template can use the shared CharGen resources at a time. After all requests report ready, Identity finalizes and yields. It enables `0x8000` and refreshes waiting actors only after a later native callback observes the CharGen publication barrier idle.
+
+On Steam 1.16.244.0 the optional earlier check tracks a renderer queue position on the submitted carrier. Finalization (`69634+0x47`) calls `54145`. The producer advances `821725` at `54145+0x17B` after copying the update. The consumer advances `821728` at `54146+0x14D` after transferring the entry and releasing its slot. Startup checks the V5 mappings, sections, call and store destinations. Identity only reads the two positions. A single increment across finalization followed by a drained queue permits the idle check on the first subsequent dispatch. This establishes queue consumption only. CharGen's separate busy flag (`1141378`, tested at `69553+0x380`) still gates publication.
+
+An unsupported mapping, an ambiguous enqueue or outstanding queue work keeps the original extra dispatch before the first idle check. A busy barrier always yields and retries within the existing deadline.
 
 ## Generated-face flag during saves
 
@@ -86,7 +90,7 @@ Dynamic `FFxxxxxx` forms lack a plugin file for FaceDB texture paths. Identity r
 
 The SFSE worker posts one step and skips further dispatch while the plan has a reservation. The native drain checks ownership and resolves references from IDs for each step. The actor and base tokens are compared for equality and never dereferenced. Each step has its own serial, including continuations claimed under the state lock. Late results and drops cannot release a newer step.
 
-After a successful rebind, publication or actor refresh, the same callback may start another step if no composition is active. A batch runs at most four steps and starts no additional step once 500 µs have elapsed. The budget cannot interrupt a step already in progress. The drain yields after submission, polling, finalization, waits, failures or retries. The compositor still requires a later dispatch to arm the barrier and another to check it. A drop makes the reserved work available to the pump again.
+After a successful rebind, publication or actor refresh, the same callback may start another step if no composition is active. A batch runs at most four steps and starts no additional step once 500 µs have elapsed. The budget cannot interrupt a step already in progress. The drain yields after submission, polling, finalization, waits, failures or retries. A drop makes the reserved work available to the pump again.
 
 Load begin suspends dispatch and invalidates queued callbacks while keeping pending work. A failed or refused request resumes that work. A reset or accepted replacement retires old actor bindings, pending composition and generated form records even if the engine reuses both IDs and addresses. A reset during loading keeps dispatch paused. The first completion replays events collected for the incoming world. Duplicate completion notifications have no effect.
 
