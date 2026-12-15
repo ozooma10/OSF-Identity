@@ -277,8 +277,8 @@ try {
         Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "Direct apply on $baseHex did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
     }
 
-    # Summon Sarah (plugin-owned + bold AVM), Andreja (Sarah composite), CharGen JSON (000143A0),
-    # leveled Star Wars NPC Clone 1 (000124AD + bold AVM), and zero-AVM JSON NPC (00005638) in the baseline room.
+    # Freeze AI before summoning so actors stay framed and cannot enter combat or block saving.
+    $null = Invoke-ConsoleCommand 'tai'
     $null = Invoke-ConsoleCommand '00005986.moveto player'
     $null = Invoke-ConsoleCommand '000059A9.moveto player'
     $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1'
@@ -360,7 +360,6 @@ try {
         $null = Invoke-ConsoleCommand ('setangle z ' + $Yaw.ToString('F0', $inv))
     }
 
-    $null = Invoke-ConsoleCommand 'tai'
     $null = Invoke-ConsoleCommand '00005986.moveto player'
     $null = Invoke-ConsoleCommand ('player.setpos x ' + ($px - 1.25).ToString('F3', $inv))
     $null = Invoke-ConsoleCommand ('player.setpos y ' + ($py + 0.55).ToString('F3', $inv))
