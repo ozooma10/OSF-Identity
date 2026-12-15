@@ -163,6 +163,14 @@ namespace Runtime
             return Application::Rejected;
         }
 
+#ifdef OSF_IDENTITY_RECOVERY
+        static bool injected{};
+        if (!injected && a_faceNPC && a_faceNPC->GetFormID() == 0x124AD) {
+            injected = true;
+            REX::INFO("[Recovery] injected transient clone failure");
+            return Application::Retry;
+        }
+#endif
         auto* targetRace = a_target->GetRace();
         auto* inheritedRace = a_target->faceNPC ? a_target->faceNPC->GetRace() : nullptr;
         if (targetRace != a_dependencies.race) {

@@ -18,6 +18,11 @@ option("test_fixtures", function()
     set_description("Install companion smoke fixtures for live testing")
 end)
 
+option("recovery_tests", function()
+    set_default(false)
+    set_description("Inject controlled appearance failures in the private debug build")
+end)
+
 target("OSF Identity")
     add_rules("commonlibsf.plugin", {
         name = "OSF Identity",
@@ -39,6 +44,11 @@ target("OSF Identity")
 
     add_packages("glaze")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+
+    if is_mode("debug") and has_config("recovery_tests") then
+        add_defines("OSF_IDENTITY_RECOVERY")
+        set_targetdir("$(builddir)/recovery")
+    end
 
     if has_config("test_fixtures") then
         add_installfiles(
@@ -81,3 +91,12 @@ target("OSFIdentityObserver")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "NOGDI")
     set_pcxxheader("src/pch.h")
     add_files("tools/runtime/Observer.cpp")
+
+-- Opt-in test driver for a second character in the same game process.
+target("OSFIdentityMenuLoad")
+    set_kind("shared")
+    set_default(false)
+    add_deps("commonlibsf")
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "NOGDI")
+    set_pcxxheader("src/pch.h")
+    add_files("tools/runtime/MenuLoad.cpp")

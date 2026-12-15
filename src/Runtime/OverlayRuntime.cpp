@@ -27,6 +27,27 @@ namespace Runtime
             return *data && (*data)->data3D;
         }
 
+#ifdef OSF_IDENTITY_RECOVERY
+        bool HoldCloneForCellExit(const OverlayPlan::Step& step)
+        {
+            static std::uint32_t initialCell{};
+            static bool released{};
+            if (released) return false;
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* cell = player ? player->parentCell : nullptr;
+            if (!initialCell && cell) {
+                initialCell = cell->GetFormID();
+                REX::INFO("[Recovery] holding clone publication cell=0x{:08X}", initialCell);
+            }
+            if ((cell && cell->IsAttached() && cell->GetFormID() != initialCell) ||
+                step.Expired(OverlayPlan::Clock::now())) {
+                released = true;
+                REX::INFO("[Recovery] released clone publication cell=0x{:08X}", cell ? cell->GetFormID() : 0);
+            }
+            return !released;
+        }
+#endif
+
         RE::TESBoundObject* GetConfiguredLeveledBase(RE::TESObjectREFR* a_ref)
         {
             if (!a_ref || !a_ref->extraDataList) {
@@ -300,7 +321,12 @@ namespace Runtime
             }
         } else if (step.stage == Stage::Compose) {
             if (!output) return Result::Disable;
-            const bool ready = IsFaceTextureCompositeReady(output);
+            bool ready = IsFaceTextureCompositeReady(output);
+#ifdef OSF_IDENTITY_RECOVERY
+            if (step.id == 0x124AD && HoldCloneForCellExit(step)) return Result::Wait;
+            // Exercise the real deadline and give another base time to queue.
+            if (step.id == 0x124A4 || step.id == 0x29A8EB) ready = false;
+#endif
             if (!ready) {
                 if (!step.Expired(now)) return Result::Wait;
                 // Submitted carriers keep their engine references. Abandon the

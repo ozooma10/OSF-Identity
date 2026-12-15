@@ -2,6 +2,7 @@
 #include <glaze/glaze.hpp>
 #include <map>
 #include <Windows.h>
+#include "TestBindings.h"
 
 SFSE_PLUGIN_VERSION = []() noexcept {
     SFSE::PluginVersionData version{};
@@ -26,10 +27,45 @@ namespace IdentityObserver
         LONG state;  // 0 idle, 1 requested, 2 queued, 3 complete, -1 error
         DWORD length;
         ULONGLONG deadline;
-        char data[1024 * 1024 - 16];
+        char data[1024 * 1024 - 32];
+        volatile LONG loads, refusals, mainMenus, resets;
     };
     static_assert(offsetof(Mailbox, data) == 16);
+    static_assert(sizeof(Mailbox) == 1024 * 1024);
     Mailbox* box{};
+
+    struct Reset { bool fullReset; };
+    class Events final : public RE::BSTEventSink<RE::TESLoadGameEvent>,
+                         public RE::BSTEventSink<RE::SaveLoadEvent>,
+                         public RE::BSTEventSink<RE::MenuOpenCloseEvent>,
+                         public RE::BSTEventSink<Reset>
+    {
+        using Result = RE::BSEventNotifyControl;
+    public:
+        Result ProcessEvent(const RE::TESLoadGameEvent&, RE::BSTEventSource<RE::TESLoadGameEvent>*) noexcept override
+        {
+            InterlockedIncrement(&box->loads);
+            return Result::kContinue;
+        }
+        Result ProcessEvent(const RE::SaveLoadEvent& event, RE::BSTEventSource<RE::SaveLoadEvent>*) noexcept override
+        {
+            using Status = RE::SaveLoadEvent::Status;
+            if (event.opType == RE::SaveLoadEvent::OpType::kQuickload &&
+                (event.status == Status::kFailed || event.status == Status::kLoadDispatchRefused))
+                InterlockedIncrement(&box->refusals);
+            return Result::kContinue;
+        }
+        Result ProcessEvent(const RE::MenuOpenCloseEvent& event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) noexcept override
+        {
+            if (event.opening && event.menuName == "MainMenu") InterlockedIncrement(&box->mainMenus);
+            return Result::kContinue;
+        }
+        Result ProcessEvent(const Reset&, RE::BSTEventSource<Reset>*) noexcept override
+        {
+            InterlockedIncrement(&box->resets);
+            return Result::kContinue;
+        }
+    };
 
     struct Layer
     {
@@ -62,6 +98,8 @@ namespace IdentityObserver
     struct Snapshot
     {
         ID cell{};
+        std::uint64_t character{};
+        bool timeoutBaseGenerated{};
         std::map<std::string, ActorSample> actors;
         std::vector<ActorSample> clones;
     };
@@ -168,6 +206,9 @@ namespace IdentityObserver
         auto* cell = player ? player->parentCell : nullptr;
         if (!cell || !cell->IsAttached()) return snapshot;
         snapshot.cell = cell->GetFormID();
+        if (auto* manager = RE::BGSSaveLoadManager::GetSingleton()) snapshot.character = manager->currentPlayerID;
+        if (auto* fault = RE::TESForm::LookupByID<RE::TESNPC>(0x124A4))
+            snapshot.timeoutBaseGenerated = (fault->actorData.actorBaseFlags.underlying() & 0x8000U) != 0;
         for (const auto& [name, id] : { std::pair{ "sarah", 0x5986U }, { "andreja", 0x59A9U } }) {
             auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
             if (!actor || actor->parentCell != cell) continue;
@@ -239,6 +280,9 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
     try {
         if (sfse->RuntimeVersion() != REL::Version{ 1, 16, 244, 0 }) return false;
         SFSE::Init(sfse, SFSE::InitInfo{ .hook = false });
+        if (!TestBindings::Supported({ { 883588, 0x5E6D6E8 }, { 937580, 0x5FD9B80 },
+                { 44957, 0x51A7A0 }, { 99638, 0x18A2BB0 }, { 939772, 0x61EFD00 },
+                { 64149, 0xB9A260 }, { 82710, 0x12EDC50 } })) return false;
         const auto name = L"Local\\OSFIdentityObserver-" + std::to_wstring(GetCurrentProcessId());
         // Keep the mapping name open for later samples in this one test process.
         static const auto file = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Mailbox), name.c_str());
@@ -249,8 +293,20 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
         if (!messaging || !SFSE::GetTaskInterface()) return false;
         return messaging->RegisterListener([](SFSE::MessagingInterface::Message* msg) noexcept {
             try {
-                if (msg && msg->type == SFSE::MessagingInterface::kPostPostDataLoad)
+                if (msg && msg->type == SFSE::MessagingInterface::kPostPostDataLoad) {
+                    static IdentityObserver::Events listener;
+                    REL::Relocation<RE::BSTEventSource<IdentityObserver::Reset>* (*)()> reset{ REL::ID(99638) };
+                    auto* complete = RE::TESLoadGameEvent::GetEventSource();
+                    auto* saves = RE::SaveLoadEvent::GetEventSource();
+                    auto* ui = RE::UI::GetSingleton();
+                    auto* resets = reset();
+                    if (!complete || !saves || !ui || reinterpret_cast<std::uintptr_t>(resets) != REL::ID(939772).address()) return;
+                    complete->RegisterSink(&listener);
+                    saves->RegisterSink(&listener);
+                    ui->RegisterSink<RE::MenuOpenCloseEvent>(&listener);
+                    resets->RegisterSink(&listener);
                     SFSE::GetTaskInterface()->AddPermanentTask(Pump);
+                }
             } catch (...) {}
         });
     } catch (...) { return false; }

@@ -135,7 +135,7 @@ function Read-IdentitySnapshot {
             } while ($state -in @(1,2) -and [Environment]::TickCount64 -lt $deadline)
             [Threading.Thread]::MemoryBarrier()
             $length = $view.ReadInt32(4)
-            if ($state -ne 3 -or $length -le 0 -or $length -gt 1MB - 16) { throw '[blocked] Missing or incomplete observer response.' }
+            if ($state -ne 3 -or $length -le 0 -or $length -gt 1MB - 32) { throw '[blocked] Missing or incomplete observer response.' }
             $data = [byte[]]::new($length)
             if ($view.ReadArray(16,$data,0,$length) -ne $length) { throw '[blocked] Truncated observer response.' }
             return [Text.Encoding]::UTF8.GetString($data) | ConvertFrom-Json -AsHashtable

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$NexusDownloads = '')
+param([string]$NexusDownloads = '', [switch]$Recovery)
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -16,12 +16,13 @@ try {
     $env:OSF_IDENTITY_TEST_DOWNLOADS = if ($NexusDownloads) { $NexusDownloads } else { $null }
     # -y installs missing xmake packages without prompting, so the same script
     # drives an interactive shell and unattended CI identically.
-    & xmake f -m debug -y --test_fixtures=n
+    & xmake f -m debug -y --test_fixtures=n --recovery_tests=n
     if ($LASTEXITCODE -ne 0) { throw "xmake configure failed with exit code $LASTEXITCODE" }
 
     foreach ($target in @(
         'OSF Identity',
         'OSFIdentityObserver',
+        'OSFIdentityMenuLoad',
         'npc-appearance-config-tests',
         'npc-appearance-preset-tests'
     )) {
@@ -58,8 +59,23 @@ try {
     }
 
     $verified = @{}
-    foreach ($dll in 'OSF Identity.dll','OSFIdentityObserver.dll') {
+    foreach ($dll in 'OSF Identity.dll','OSFIdentityObserver.dll','OSFIdentityMenuLoad.dll') {
         $verified[$dll] = (Get-FileHash -LiteralPath (Join-Path $repoRoot "build\windows\x64\debug\$dll")).Hash
+    }
+    if ($Recovery) {
+        $env:XSE_SF_MODS_PATH = Join-Path $repoRoot 'build\verify-recovery-mods'
+        try {
+            & xmake f -m debug -y --test_fixtures=n --recovery_tests=y
+            if ($LASTEXITCODE) { throw 'Could not configure the recovery build' }
+            & xmake build 'OSF Identity'
+            if ($LASTEXITCODE) { throw 'Could not build the recovery DLL' }
+            $verified['recovery'] = (Get-FileHash -LiteralPath 'build\recovery\OSF Identity.dll').Hash
+            $staged = Join-Path $env:XSE_SF_MODS_PATH 'OSF Identity\SFSE\Plugins\OSF Identity.dll'
+            if ((Get-FileHash -LiteralPath $staged).Hash -cne $verified.recovery) { throw 'Recovery install mismatch' }
+        } finally {
+            & xmake f -m debug -y --test_fixtures=n --recovery_tests=n
+            if ($LASTEXITCODE) { throw 'Could not restore normal debug configuration' }
+        }
     }
     $verified | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $repoRoot 'build\verified-debug.json')
     Write-Host '[verify] all OSF Identity checks passed' -ForegroundColor Green
