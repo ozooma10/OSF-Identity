@@ -165,7 +165,7 @@ namespace Runtime
 #ifdef OSF_IDENTITY_PROFILE
             IdentityPerf::SetGeneration(static_cast<std::uint32_t>(m_plan.Generation()));
 #endif
-            m_hasPendingWork.store(IDENTITY_TIME("queue.pending", 0, m_plan.Pending()), std::memory_order_release);
+            m_hasPendingWork.store(IDENTITY_TIME("queue.pending", 0, m_plan.Dispatchable()), std::memory_order_release);
             using T = OverlayPlan::Transition;
             REX::DEBUG("[OverlayRuntime] world {} generation={} suspended={}",
                 event == T::BeginLoad ? "loading" : event == T::Reset ? "reset" : event == T::Loaded ? "loaded" : "refused",
@@ -194,7 +194,7 @@ namespace Runtime
         // worker pump may dispatch. Never refresh in the 3D event itself.
         const std::scoped_lock lock{ m_stateMutex };
         if (generation != m_plan.Generation() || !IDENTITY_TIME("event.observe", binding.configured, m_plan.Observe(binding))) return;
-        m_hasPendingWork.store(IDENTITY_TIME("queue.pending", 0, m_plan.Pending()), std::memory_order_release);
+        m_hasPendingWork.store(IDENTITY_TIME("queue.pending", 0, m_plan.Dispatchable()), std::memory_order_release);
         if (created) {
             REX::DEBUG("[OverlayRuntime] leveled actor inherited preset: ref=0x{:08X} configuredBase=0x{:08X} runtimeBase=0x{:08X}",
                 binding.ref, binding.configured, binding.base);
@@ -236,6 +236,9 @@ namespace Runtime
         {
             const std::scoped_lock lock{ m_stateMutex };
             work = IDENTITY_TIME("queue.take", 0, m_plan.Take());
+            // No pump work while a dispatch owns the plan. Drop, completion
+            // and world transitions restore the flag under this same mutex.
+            m_hasPendingWork.store(false, std::memory_order_release);
         }
         if (!work) return;
         const auto step = *work;
@@ -263,6 +266,7 @@ namespace Runtime
         IDENTITY_SCOPE("queue.drop", step.id);
         const std::scoped_lock lock{ m_stateMutex };
         m_plan.Drop(step);
+        m_hasPendingWork.store(m_plan.Dispatchable(), std::memory_order_release);
     }
 
     bool OverlayRuntime::Current(const Step& step)
@@ -271,30 +275,45 @@ namespace Runtime
         return m_plan.Current(step) && IsArmed() && !FaceSaveInProgress();
     }
 
-    void OverlayRuntime::Run(const Step& step) noexcept
+    void OverlayRuntime::Run(const Step& first) noexcept
     {
+        auto step = first;
         try {
 #ifdef OSF_IDENTITY_PROFILE
-            IdentityPerf::Scope task{ "queue.run", step.id, step.serial };
+            IdentityPerf::Scope task{ "queue.run", first.id, first.serial };
 #endif
-            FaceTextureComposite* output{};
-            {
+            const auto started = OverlayPlan::Clock::now();
+            for (unsigned completed = 1; ; ++completed) {
+                FaceTextureComposite* output{};
+                {
+                    const std::scoped_lock lock{ m_stateMutex };
+                    if (!m_plan.Current(step)) return;
+                    if (FaceSaveInProgress() || !IsArmed() ||
+                        !Util::NativeMainThreadQueue::SnapshotState().insideDrain) {
+                        m_plan.Drop(step);
+                        m_hasPendingWork.store(m_plan.Dispatchable(), std::memory_order_release);
+                        return;
+                    }
+                    output = m_output;
+                }
+
+                const auto result = Execute(step, output);
                 const std::scoped_lock lock{ m_stateMutex };
-                if (!m_plan.Current(step)) return;
-                if (FaceSaveInProgress() || !IsArmed()) {
-                    m_plan.Drop(step);
+                if (!IDENTITY_TIME("queue.finish", step.id, m_plan.Finish(step, result))) return;
+                if (step.stage != OverlayPlan::Stage::Ready) {
+                    m_output = (result == Result::Ready || result == Result::Disable) ? nullptr : output;
+                }
+                // Claim the next serial before releasing the lock. Never post
+                // recursively from the drain or retain resolved actor pointers.
+                const auto next = IDENTITY_TIME("queue.take", 0,
+                    m_plan.Continue(result, completed, OverlayPlan::Clock::now() - started));
+                if (!next) {
+                    m_hasPendingWork.store(IDENTITY_TIME("queue.pending", step.id, m_plan.Dispatchable()),
+                        std::memory_order_release);
                     return;
                 }
-                output = m_output;
+                step = *next;
             }
-
-            const auto result = Execute(step, output);
-            const std::scoped_lock lock{ m_stateMutex };
-            if (!IDENTITY_TIME("queue.finish", step.id, m_plan.Finish(step, result))) return;
-            if (step.stage != OverlayPlan::Stage::Ready) {
-                m_output = (result == Result::Ready || result == Result::Disable) ? nullptr : output;
-            }
-            m_hasPendingWork.store(IDENTITY_TIME("queue.pending", step.id, m_plan.Pending()), std::memory_order_release);
         } catch (...) {
             REX::ERROR("[OverlayRuntime] appearance task threw for base=0x{:08X}", step.id);
             const std::scoped_lock lock{ m_stateMutex };
@@ -302,7 +321,7 @@ namespace Runtime
                 const bool actor = step.stage == OverlayPlan::Stage::Ready;
                 m_plan.Finish(step, actor ? Result::Unloaded : Result::Disable);
                 if (!actor) m_output = nullptr;
-                m_hasPendingWork.store(m_plan.Pending(), std::memory_order_release);
+                m_hasPendingWork.store(m_plan.Dispatchable(), std::memory_order_release);
             }
         }
     }

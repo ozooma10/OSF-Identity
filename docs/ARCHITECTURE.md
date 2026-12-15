@@ -82,7 +82,11 @@ Dynamic `FFxxxxxx` forms lack a plugin file for FaceDB texture paths. Identity r
 
 ## Recovery and world lifetime
 
-`OverlayPlan` owns queues, deadlines and completion records. The SFSE worker only schedules a step. The native drain rechecks ownership and resolves references from IDs. The actor and base tokens are compared for equality and never dereferenced. A single serial identifies each posted step. Late results and drops cannot release a newer step.
+`OverlayPlan` owns queues, deadlines and completion records. Rebinds, ready actors and pending submissions have separate FIFO lists linked by configured form ID. A template occupies at most one list. Selecting work and checking for pending work take constant time regardless of the number of dormant templates. A ready template with more actors moves to the back after service. Rebinds take priority, and ready actors alternate with compositor work.
+
+The SFSE worker posts one step and skips further dispatch while the plan has a reservation. The native drain checks ownership and resolves references from IDs for each step. The actor and base tokens are compared for equality and never dereferenced. Each step has its own serial, including continuations claimed under the state lock. Late results and drops cannot release a newer step.
+
+After a successful rebind, publication or actor refresh, the same callback may start another step if no composition is active. A batch runs at most four steps and starts no additional step once 500 µs have elapsed. The budget cannot interrupt a step already in progress. The drain yields after submission, polling, finalization, waits, failures or retries. The compositor still requires a later dispatch to arm the barrier and another to check it. A drop makes the reserved work available to the pump again.
 
 Load begin suspends dispatch and invalidates queued callbacks while keeping pending work. A failed or refused request resumes that work. A reset or accepted replacement retires old actor bindings, pending composition and generated form records even if the engine reuses both IDs and addresses. A reset during loading keeps dispatch paused. The first completion replays events collected for the incoming world. Duplicate completion notifications have no effect.
 

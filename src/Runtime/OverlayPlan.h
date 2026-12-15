@@ -77,6 +77,8 @@ namespace Runtime
             }
             slot.waiting.push_back({ actor });
             if (slot.stage == Stage::Dormant) slot.stage = Stage::Submit;
+            if (slot.waiting.size() == 1 && slot.stage != Stage::Rebind)
+                Enqueue(actor.configured, slot);
             return true;
         }
 
@@ -98,7 +100,10 @@ namespace Runtime
                 Cancel();
                 finished.clear();
                 active = 0;
+                ready = submit = rebind = {};
+                servedReady = false;
                 for (auto& [id, slot] : slots) {
+                    slot.next = 0;
                     slot.waiting.clear();
                     // Loading can restore the on-disk flag on plugin-owned
                     // forms even when no actor 3D event is emitted for them.
@@ -106,6 +111,7 @@ namespace Runtime
                         slot.stage = reset ? Stage::Ready : Stage::Rebind;
                     else if (slot.stage != Stage::Disabled)
                         slot.stage = Stage::Dormant;
+                    if (slot.stage == Stage::Rebind) Enqueue(id, slot);
                 }
             }
             if (reset) {
@@ -120,12 +126,20 @@ namespace Runtime
 
         bool Pending() const noexcept
         {
-            if (loading) return false;
-            if (active) return true;
-            for (const auto& [id, slot] : slots) {
-                if (slot.stage == Stage::Rebind || !slot.waiting.empty()) return true;
-            }
-            return false;
+            return !loading && (active || rebind.head || submit.head || ready.head);
+        }
+
+        bool Dispatchable() const noexcept { return !inFlight && Pending(); }
+
+        // Share a verified drain only after successful work. Polls, publication
+        // barriers, failures and retries always yield to a later dispatch.
+        static constexpr unsigned maxBatch = 4;
+        static constexpr auto batchBudget = std::chrono::microseconds{ 500 };
+        std::optional<Step> Continue(Result result, unsigned completed, Clock::duration elapsed)
+        {
+            if (completed >= maxBatch || elapsed >= batchBudget || active ||
+                (result != Result::Applied && result != Result::Ready)) return {};
+            return Take();
         }
 
         std::optional<Step> Take()
@@ -133,20 +147,9 @@ namespace Runtime
             if (loading || inFlight) return {};
             // A slow compositor must not delay actors whose textures are ready.
             // Alternate with polling so a stream of spawns cannot starve it.
-            ID id = active;
-            if (!active || !servedReady) {
-                ID ready{}, submit{};
-                for (const auto& [candidate, slot] : slots) {
-                    if (!active && slot.stage == Stage::Rebind) {
-                        id = candidate;
-                        break;
-                    }
-                    if (!ready && slot.stage == Stage::Ready && !slot.waiting.empty()) ready = candidate;
-                    if (!submit && slot.stage == Stage::Submit) submit = candidate;
-                }
-                if (active && ready) id = ready;
-                if (!id) id = ready && (!servedReady || !submit) ? ready : submit;
-            }
+            ID id = active ? active : rebind.head;
+            if (ready.head && !rebind.head && (!servedReady || (!active && !submit.head))) id = ready.head;
+            if (!id) id = submit.head;
             if (!id) return {};
             auto& slot = slots.at(id);
             servedReady = slot.stage == Stage::Ready;
@@ -209,6 +212,12 @@ namespace Runtime
                 slot.waiting.pop_front();
                 break;
             }
+            // Reserve the head until completion so a dropped post or
+            // refused load needs no list repair. Rotate after serving an actor.
+            if (step.stage == Stage::Submit && slot.stage != Stage::Submit) Pop(submit, slot);
+            if (step.stage == Stage::Rebind && slot.stage != Stage::Rebind) Pop(rebind, slot);
+            if (step.stage == Stage::Ready) Pop(ready, slot);
+            if (slot.stage == Stage::Ready && !slot.waiting.empty()) Enqueue(step.id, slot);
             return true;
         }
 
@@ -231,11 +240,32 @@ namespace Runtime
         struct Slot
         {
             Stage stage{};
+            ID next{};
             std::uintptr_t token{};
             std::deque<Request> waiting;
             Clock::time_point started{};
             bool barrierArmed{};
         };
+
+        // Each configured form belongs to at most one FIFO. Link by stable
+        // nonzero form ID, so moves, map rehashes and plan copies stay safe.
+        struct Queue { ID head{}, tail{}; };
+        Queue ready, submit, rebind;
+
+        void Enqueue(ID id, Slot& slot)
+        {
+            auto& queue = slot.stage == Stage::Ready ? ready : slot.stage == Stage::Submit ? submit : rebind;
+            if (queue.tail) slots.at(queue.tail).next = id;
+            else queue.head = id;
+            queue.tail = id;
+        }
+
+        static void Pop(Queue& queue, Slot& slot) noexcept
+        {
+            queue.head = slot.next;
+            if (!queue.head) queue.tail = 0;
+            slot.next = 0;
+        }
 
         std::unordered_map<ID, Slot> slots;
         std::unordered_map<ID, Binding> deferred;

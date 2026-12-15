@@ -180,6 +180,68 @@ int main()
         Check(take().stage == S::Compose, "refusal keeps the original composition alive");
     }
     {
+        using Plan = Runtime::OverlayPlan;
+        using R = Plan::Result;
+        using S = Plan::Stage;
+        using T = Plan::Transition;
+        using namespace std::chrono_literals;
+        Plan plan;
+        plan.Add(1, 101, false);
+        plan.Add(2, 102, false);
+        for (unsigned i = 1; i <= 8; ++i)
+            plan.Observe({ i, 0xFF000000 + i, i == 8 ? 2u : 1u, i, i });
+        auto s = plan.Take().value();
+        Check(s.id == 1 && plan.Pending() && !plan.Dispatchable(), "reserved work sleeps the pump");
+        plan.Drop(s);
+        Check(plan.Dispatchable(), "drop wakes the pump");
+        s = plan.Take().value();
+        plan.Finish(s, R::Applied);
+        s = plan.Continue(R::Applied, 1, 100us).value();
+        Check(s.id == 2 && s.actor.ref == 8, "ready bases rotate before a busy template repeats");
+        plan.Finish(s, R::Applied);
+        Check(!plan.Continue(R::Applied, 2, 500us) && plan.Dispatchable(), "time budget defers remaining work");
+        for (unsigned i = 1; i <= 4; ++i) {
+            s = (i == 1 ? plan.Take() : plan.Continue(R::Applied, i-1, 1us)).value();
+            Check(s.actor.ref == i+1, "batch preserves actor order");
+            plan.Finish(s, R::Applied);
+        }
+        Check(!plan.Continue(R::Applied, 4, 1us) && plan.Dispatchable(), "batch stops at step cap");
+        s = plan.Take().value();
+        plan.Finish(s, R::Retry);
+        Check(!plan.Continue(R::Retry, 1, 1us) && plan.Dispatchable(), "retry needs a new dispatch");
+        s = plan.Take().value();
+        plan.Finish(s, R::Applied);
+        const auto retired = plan.Continue(R::Applied, 1, 10us).value();
+        plan.TransitionWorld(T::BeginLoad);
+        Check(!plan.Current(retired) && !plan.Dispatchable(), "load fences reserved continuation");
+        plan.TransitionWorld(T::Refused);
+        auto fresh = plan.Take().value();
+        plan.Drop(retired);
+        Check(fresh.actor == retired.actor && plan.Current(fresh), "refusal reoffers the reserved actor once");
+        plan.Finish(fresh, R::Applied);
+        Check(!plan.Pending(), "ready queues drained");
+
+        plan.Add(3, 103, true);
+        plan.Add(4, 104, true);
+        plan.Observe({ 9, 91, 3, 90, 91 });
+        plan.Observe({ 10, 101, 4, 100, 101 });
+        s = plan.Take().value();
+        plan.Finish(s, R::Submitted);
+        Check(s.id == 3 && !plan.Continue(R::Submitted, 1, 1us), "submit FIFO yields before polling");
+        plan.Finish(plan.Take().value(), R::Finalized);
+        Check(!plan.Continue(R::Finalized, 1, 1us), "no inline publication after finalization");
+        plan.Finish(plan.Take().value(), R::Wait);
+        Check(!plan.Continue(R::Wait, 1, 1us), "barrier advances only on a later dispatch");
+        plan.Finish(plan.Take().value(), R::Ready);
+        s = plan.Continue(R::Ready, 1, 10us).value();
+        Check(s.stage == S::Ready && s.id == 3, "cleared barrier can immediately refresh");
+        plan.Finish(s, R::Applied);
+        s = plan.Continue(R::Applied, 2, 250us).value();
+        Check(s.stage == S::Submit && s.id == 4, "next submission follows ready actor");
+        plan.Finish(s, R::Disable);
+        Check(!plan.Pending(), "disabled submission leaves no queued slot");
+    }
+    {
         using Flags = Runtime::GeneratedFaceFlags;
         Flags state;
         std::uint32_t bits = 0x4020;
