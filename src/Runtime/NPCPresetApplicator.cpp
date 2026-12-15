@@ -1,4 +1,6 @@
 #include "NPCPresetApplicator.h"
+#include "FaceSaveGuard.h"
+#include "GeneratedFaceFlags.h"
 
 #include "Util/String.h"
 
@@ -9,12 +11,6 @@ namespace Runtime
 {
     namespace
     {
-        // TESNPC::AddChange(0x800) sets this actor-base bit before entering the
-        // save-game change manager. FaceDB tests this bit to choose runtime face
-        // generation over the baked FaceGen DDS path. Setting it directly avoids
-        // marking the canonical TESNPC dirty in the change manager.
-        constexpr std::uint32_t kRuntimeGeneratedFaceFlag = 0x8000U;
-
         void ApplyMorphs(RE::TESNPC* a_target, const Config::AppearancePreset& a_preset)
         {
             if (a_target->shapeBlendData) {
@@ -142,13 +138,12 @@ namespace Runtime
         }
     }
 
-    void EnableRuntimeGeneratedFace(RE::TESNPC* a_target) noexcept
+    void EnableRuntimeGeneratedFace(RE::TESNPC* a_target)
     {
         if (!a_target) {
             return;
         }
-        a_target->actorData.actorBaseFlags = static_cast<RE::ACTOR_BASE_DATA::Flag>(
-            a_target->actorData.actorBaseFlags.underlying() | kRuntimeGeneratedFaceFlag);
+        SetGeneratedFace(*a_target, GeneratedFaceFlags::Read(a_target->actorData.actorBaseFlags.underlying()), true);
     }
 
     bool ApplyPresetToNPC(
@@ -186,6 +181,7 @@ namespace Runtime
             }
         }
 
+        const bool beforeGeneratedFace = GeneratedFaceFlags::Read(a_target->actorData.actorBaseFlags.underlying());
         const auto beforeFormChangeFlags = a_target->formChangeFlags;
         const auto beforeChangeFlags = a_target->changeFlags;
         const auto beforeFaceNPC = a_target->faceNPC ? a_target->faceNPC->GetFormID() : RE::TESFormID{ 0 };
@@ -194,12 +190,7 @@ namespace Runtime
             ApplyMorphs(a_target, a_preset);
             ApplyVisuals(a_target, a_preset, a_dependencies, a_faceNPC);
 
-            if (a_enableRuntimeGeneratedFace) {
-                EnableRuntimeGeneratedFace(a_target);
-            } else {
-                a_target->actorData.actorBaseFlags = static_cast<RE::ACTOR_BASE_DATA::Flag>(
-                    a_target->actorData.actorBaseFlags.underlying() & ~kRuntimeGeneratedFaceFlag);
-            }
+            SetGeneratedFace(*a_target, beforeGeneratedFace, a_enableRuntimeGeneratedFace);
 
             const auto afterFaceNPC = a_target->faceNPC ? a_target->faceNPC->GetFormID() : RE::TESFormID{ 0 };
             REX::DEBUG("[NPCPresetApplicator] applied preset directly to base=0x{:08X} avmLayers={} runtimeFaceFlag={} faceNPC=0x{:08X}->0x{:08X} formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",

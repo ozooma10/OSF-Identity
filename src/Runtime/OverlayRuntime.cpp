@@ -1,6 +1,7 @@
 #include "OverlayRuntime.h"
 
 #include "FaceTextureCompositor.h"
+#include "FaceSaveGuard.h"
 #include "NPCPresetApplicator.h"
 #include "RuntimeSafety.h"
 
@@ -240,7 +241,7 @@ namespace Runtime
 
         {
             const std::scoped_lock lock{ m_stateMutex };
-            if (m_taskInFlight || !IsArmed()) {
+            if (m_taskInFlight || !IsArmed() || FaceSaveInProgress()) {
                 return;
             }
 
@@ -308,6 +309,12 @@ namespace Runtime
         const auto result = Util::NativeMainThreadQueue::Post(
             [this, baseID, expectedNPC, assignment = std::move(assignment), composite, status, leveledReadyOnly]() mutable {
                 try {
+                    if (FaceSaveInProgress()) {
+                        const std::scoped_lock lock{ m_stateMutex };
+                        m_taskInFlight = false;
+                        UpdatePendingFlagLocked();
+                        return;
+                    }
                     if (leveledReadyOnly) {
                         RunApplyPendingLeveled(baseID, expectedNPC, std::move(assignment));
                         return;

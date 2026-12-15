@@ -1,5 +1,6 @@
 #include "Config/PackScanner.h"
 #include "Events/ReferenceSet3dEvent.h"
+#include "Runtime/FaceSaveGuard.h"
 #include "Runtime/FaceTextureCompositor.h"
 #include "Runtime/OverlayRuntime.h"
 
@@ -19,6 +20,10 @@ namespace
             return;
         }
 
+        if (!Runtime::InstallFaceSaveGuard()) {
+            REX::ERROR("[PackScanner] save protection unavailable; leaving NPCs untouched");
+            return;
+        }
         auto& runtime = Runtime::GetOverlayRuntime();
         if (!runtime.Arm(std::move(assignments))) {
             REX::WARN("[PackScanner] failed to arm overlay runtime");
@@ -56,7 +61,9 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
     constexpr auto kLogLevel = REX::ELogLevel::Debug;
 #endif
     SFSE::Init(a_sfse, SFSE::InitInfo{
-        .logLevel = kLogLevel
+        .logLevel = kLogLevel,
+        .trampoline = true,
+        .trampolineSize = 32
     });
     if (!Runtime::PreflightFaceTextureCompositorContract()) {
         REX::CRITICAL("[OSF Identity] face-texture compositor contract failed closed; refusing to load the plugin");

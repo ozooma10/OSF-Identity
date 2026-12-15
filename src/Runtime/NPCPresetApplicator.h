@@ -13,5 +13,5 @@ namespace Runtime
         bool a_enableRuntimeGeneratedFace,
         RE::TESNPC* a_faceNPC = nullptr);
 
-    void EnableRuntimeGeneratedFace(RE::TESNPC* a_target) noexcept;
+    void EnableRuntimeGeneratedFace(RE::TESNPC* a_target);
 }

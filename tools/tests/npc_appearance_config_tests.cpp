@@ -1,6 +1,7 @@
 #include "Config/AssignmentSelection.h"
 #include "Config/Config.h"
 #include "Config/RuntimeFormID.h"
+#include "Runtime/GeneratedFaceFlags.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -75,6 +76,49 @@ namespace
 
 int main()
 {
+    {
+        using Flags = Runtime::GeneratedFaceFlags;
+        Flags state;
+        std::uint32_t bits = 0x4020;
+        std::uintptr_t token = 1;
+        const auto exchange = [&](std::uint32_t, std::uintptr_t expectedToken, bool expected, bool value) noexcept {
+            if (token != expectedToken || Flags::Read(bits) != expected) return false;
+            bits = Flags::With(bits, value);
+            return true;
+        };
+        const auto set = [&](bool enabled, std::uint32_t id = 0x5983) {
+            bits = Flags::With(bits, state.Set(id, token, Flags::Read(bits), enabled));
+        };
+        set(true);
+        set(true);
+        Check(state.Begin(exchange) == 1 && bits == 0x4020, "repeated face enable preserves original bit for save");
+        Check(state.Begin(exchange) == 0 && !Flags::Read(bits), "nested save keeps original flag");
+        bits |= 2;
+        Check(state.End(exchange) == 0 && state.Saving() && bits == 0x4022, "inner return cannot resume early");
+        Check(state.End(exchange) == 1 && bits == 0xC022, "save return restores only the owned bit");
+        Check(state.Begin(exchange) == 1 && bits == 0x4022, "second save still uses original bit");
+        Check(state.End(exchange) == 1 && bits == 0xC022, "failed or cancelled save can resume");
+        bits &= ~Flags::kMask;
+        Check(state.Begin(exchange) == 0 && state.End(exchange) == 0 && bits == 0x4022,
+            "outside flag change relinquishes ownership");
+        bits |= Flags::kMask;
+        set(false);
+        Check(state.Begin(exchange) == 1 && bits == 0xC022, "pending compositor preserves original true bit in save");
+        set(true);
+        Check(state.End(exchange) == 0 && bits == 0xC022, "originally enabled face needs no override after publication");
+        set(false);
+        state.Begin(exchange);
+        ++token;
+        Check(state.End(exchange) == 0 && bits == 0xC022, "replacement forms are never resumed");
+        bits &= ~Flags::kMask;
+        state.Begin(exchange);
+        set(true, 0xFF001234);
+        Check(!Flags::Read(bits) && state.End(exchange) == 1 && Flags::Read(bits),
+            "new override during a save waits for return");
+        state.ForgetGenerated();
+        Check(state.Begin(exchange) == 0 && state.End(exchange) == 0, "reset retires generated IDs even at reused addresses");
+    }
+
     const std::vector<Config::ResolvedAssignmentIdentity> collisionCandidates{
         { 0x00005983u, "Zulu Pack", "Starfield.esm", 0x00005983u },
         { 0x00005983u, "alpha pack", "Starfield.esm", 0x00005983u },
