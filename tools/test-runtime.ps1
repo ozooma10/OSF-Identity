@@ -287,13 +287,16 @@ try {
     } 45
     Start-Sleep -Seconds 2
 
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $px = [double]$lodgeState.position.x
+    $py = [double]$lodgeState.position.y
+    $pz = [double]$lodgeState.position.z
+
     $null = Invoke-ConsoleCommand 'tai'
     $null = Invoke-ConsoleCommand 'player.setangle x 0'
-    $null = Invoke-ConsoleCommand 'player.setangle z 180'
-    $null = Invoke-ConsoleCommand '00005986.moveto player -0.10 -1.20 0'
-    $null = Invoke-ConsoleCommand '00005986.setangle z 0'
-    $null = Invoke-ConsoleCommand '000059A9.moveto player 0.40 -1.45 0'
-    $null = Invoke-ConsoleCommand '000059A9.setangle z 0'
+    $null = Invoke-ConsoleCommand 'player.setangle z 0'
+    $null = Invoke-ConsoleCommand '00005986.moveto player'
+    $null = Invoke-ConsoleCommand '000059A9.moveto player'
     $null = Invoke-ConsoleCommand 'player.placeatme 000143A0 1'
     $null = Invoke-ConsoleCommand 'player.placeatme 000124AD 1'
     $null = Invoke-ConsoleCommand 'player.placeatme 00005638 1'
@@ -316,15 +319,29 @@ try {
     $leveledMatch = [regex]::Match($afterSummonLog, 'leveled actor inherited preset: ref=(0x[0-9A-Fa-f]+) configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)')
     Assert-Test $leveledMatch.Success 'Leveled Star Wars NPC (0x000124AD) inherited preset onto dynamic FFxxxxxx runtime base and completed 15-layer AVM compositing' $null
 
-    # Place leveled Star Wars NPC right beside Sarah in front of the South-facing (-Y) Lodge camera.
+    # Position Sarah (plugin-owned + bold AVM) and leveled Star Wars NPC (FFxxxxxx + bold AVM) side-by-side
+    # in the open center-right of the North-facing (+Y) Lodge foyer using exact meter coordinates.
     $leveledRefHex = $leveledMatch.Groups[1].Value.Substring(2)
-    $null = Invoke-ConsoleCommand "$leveledRefHex.moveto player -0.58 -1.20 0"
-    $null = Invoke-ConsoleCommand "$leveledRefHex.setangle z 0"
-    # Re-pin Sarah and Andreja right after placing the leveled NPC.
-    $null = Invoke-ConsoleCommand '00005986.moveto player -0.10 -1.20 0'
-    $null = Invoke-ConsoleCommand '00005986.setangle z 0'
-    $null = Invoke-ConsoleCommand '000059A9.moveto player 0.40 -1.45 0'
-    $null = Invoke-ConsoleCommand '000059A9.setangle z 0'
+    $sarahX = ($px + 0.15).ToString('F3', $inv)
+    $leveledX = ($px + 0.72).ToString('F3', $inv)
+    $andrejaX = ($px + 1.28).ToString('F3', $inv)
+    $frontY = ($py + 1.75).ToString('F3', $inv)
+    $floorZ = $pz.ToString('F3', $inv)
+
+    $null = Invoke-ConsoleCommand "00005986.setpos x $sarahX"
+    $null = Invoke-ConsoleCommand "00005986.setpos y $frontY"
+    $null = Invoke-ConsoleCommand "00005986.setpos z $floorZ"
+    $null = Invoke-ConsoleCommand '00005986.setangle z 180'
+
+    $null = Invoke-ConsoleCommand "$leveledRefHex.setpos x $leveledX"
+    $null = Invoke-ConsoleCommand "$leveledRefHex.setpos y $frontY"
+    $null = Invoke-ConsoleCommand "$leveledRefHex.setpos z $floorZ"
+    $null = Invoke-ConsoleCommand "$leveledRefHex.setangle z 180"
+
+    $null = Invoke-ConsoleCommand "000059A9.setpos x $andrejaX"
+    $null = Invoke-ConsoleCommand "000059A9.setpos y $frontY"
+    $null = Invoke-ConsoleCommand "000059A9.setpos z $floorZ"
+    $null = Invoke-ConsoleCommand '000059A9.setangle z 180'
 
     Assert-Test (-not ($afterSummonLog -match '\[(critical|error)\]')) 'No error or critical messages during compositing and refresh' $null
     Assert-Test (-not $afterSummonLog.Contains('[NativeMainThreadQueue] DROP')) 'No native main-thread queue drops observed' $null
@@ -341,23 +358,25 @@ try {
         Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "RefreshAppearance on $refHex ($baseHex) did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
     }
 
-    # Capture crisp close-up portrait of Sarah (plugin-owned + bold AVM) and leveled Star Wars NPC (FFxxxxxx + bold AVM) BEFORE save.
-    $null = Invoke-ConsoleCommand 'fov 38 38'
+    # Capture crisp close-up portrait of Sarah (plugin-owned + bold AVM) and leveled Star Wars NPC (FFxxxxxx + bold AVM).
+    $null = Invoke-ConsoleCommand 'fov 35 35'
     Start-Sleep -Seconds 3
     $null = Save-Capture 'session1-avm-closeup'
 
-    # Save cleanly in Session 1 for Session 2 pack-removal verification.
+    # Save cleanly in Session 1 only when Session 2 revert check is requested.
     $saveName = 'osfidentitytest'
     $savedSfsPath = Join-Path $script:SaveRoot ($saveName + '.sfs')
-    $null = Invoke-ConsoleCommand ('save ' + $saveName)
-    $savedFile = Wait-Observed 'Session 1 test save written to disk' {
-        if (Test-Path -LiteralPath $savedSfsPath) {
-            $fi = Get-Item -LiteralPath $savedSfsPath
-            @{ path = $fi.FullName; length = $fi.Length }
-        }
-    } { param($f) $null -ne $f -and $f.length -gt 0 } 30
-    Start-Sleep -Milliseconds 600
-    Assert-Test ((Get-Item -LiteralPath $savedSfsPath).Length -eq $savedFile.length) 'Session 1 save stabilized on disk' $savedFile
+    if (-not $SkipRevertCheck) {
+        $null = Invoke-ConsoleCommand ('save ' + $saveName)
+        $savedFile = Wait-Observed 'Session 1 test save written to disk' {
+            if (Test-Path -LiteralPath $savedSfsPath) {
+                $fi = Get-Item -LiteralPath $savedSfsPath
+                @{ path = $fi.FullName; length = $fi.Length }
+            }
+        } { param($f) $null -ne $f -and $f.length -gt 0 } 30
+        Start-Sleep -Milliseconds 600
+        Assert-Test ((Get-Item -LiteralPath $savedSfsPath).Length -eq $savedFile.length) 'Session 1 save stabilized on disk' $savedFile
+    }
 
     Copy-Item -LiteralPath $identityLogPath -Destination (Join-Path $script:Run.path 'OSF-Identity-session1.log') -Force
     Stop-TestGame
