@@ -44,7 +44,7 @@ echo "[verify-host] running host test suites"
 "$build_dir/npc-appearance-preset-tests"
 
 echo "[verify-host] running fixture validator tests"
-python3 -m unittest tools.tests.npc_appearance_fixture_check_tests tools.tests.runtime_compare_tests
+python3 -m unittest tools.tests.npc_appearance_fixture_check_tests tools.tests.runtime_compare_tests tools.tests.performance_tests
 
 echo "[verify-host] running fixture provenance gate"
 python3 tools/re/npc_appearance_fixture_check.py

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OSF Identity · CPU benchmark</title>
+<style>
+:root{color-scheme:dark;--ink:#f0f3ee;--sub:#a5b4bc;--bg:#0b121b;--panel:#111e2a;--line:#243748;--a:#73e2cc;--warn:#ffbe76}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1360px;margin:auto;padding:34px clamp(14px,4vw,58px) 56px}
+header,.controls,.brand,.headline,nav{display:flex;align-items:center;flex-wrap:wrap;gap:14px}header,.headline{justify-content:space-between}
+.brand,small,.tag,th,button,code,.num,select,.key{font:12px/1.5 Consolas,monospace;letter-spacing:.045em}
+.brand,.tag,.key,.good{color:var(--a)}.brand{font-weight:700;letter-spacing:.17em}
+svg{width:36px;height:36px}nav a{color:var(--sub);text-decoration:none;border-bottom:1px solid var(--line)}
+a:hover,th button:hover{color:var(--a)}h1,h2,p{margin:0}h1{font-size:clamp(28px,4vw,44px);letter-spacing:-.04em}
+h2{font-size:20px;font-weight:550;letter-spacing:-.015em}.headline{margin:28px 0 20px}
+p,small,.muted{color:var(--sub)}.warn{color:var(--warn)}
+.stats,.growth{display:grid;gap:12px;grid-template-columns:repeat(4,1fr)}
+.stat{border-top:2px solid var(--line);background:var(--panel);padding:17px 18px;border-radius:4px;min-width:0;overflow-wrap:anywhere}
+.num{display:block;font-size:26px;margin:5px 0;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.growth{margin:16px 0 24px;grid-template-columns:1fr 1fr;gap:9px 38px}
+.growth button{color:var(--ink);display:grid;grid-template-columns:156px 1fr 70px;align-items:center;gap:10px;text-align:left;padding:3px 0}
+.growth b{text-align:right;color:var(--a);font-weight:500}
+.track{height:8px;background:var(--line);border-radius:2px}.fill{background:var(--a);height:100%;border-radius:2px}
+button{border:none;cursor:pointer;background:transparent;color:inherit;padding:0}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--a)}.growth button:hover{background:var(--panel)}
+input,select{background:var(--panel);color:var(--ink);border:1px solid var(--line);padding:9px 12px;border-radius:5px;max-width:100%}
+.controls{gap:7px}.table{overflow:auto;border:1px solid var(--line);max-height:68vh;border-radius:6px}
+table{font-variant-numeric:tabular-nums;border-collapse:collapse;white-space:nowrap;width:100%;text-align:right;font-size:13px}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line)}th{position:sticky;top:0;background:#192b3a;z-index:2;color:var(--sub)}
+td:first-child,th:first-child{text-align:left;position:sticky;left:0}td:first-child{background:#101923;z-index:1}th:first-child{z-index:3}
+tbody tr:hover td{background:var(--panel)}th[aria-sort] button{color:var(--a)}
+td.bar{background:linear-gradient(90deg,#153933 var(--w),transparent var(--w))}
+footer,details{margin-top:22px;color:var(--sub)}summary{cursor:pointer;color:var(--ink)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 Consolas,monospace}
+@media(max-width:920px){.stats{grid-template-columns:1fr 1fr}.growth{grid-template-columns:1fr}th,td{padding:9px 8px}}
+@media(max-width:520px){.stats{gap:6px}.stat{padding:10px}.num{font-size:22px}.growth button{grid-template-columns:140px 1fr 63px}code{letter-spacing:0;font-size:11px}input{width:100%}nav{font-size:13px}.controls{width:100%}}
+</style></head>
+<body><main>
+<header><div class="brand"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2"><circle cx="20" cy="20" r="17"/><path d="M10 22h5l3-10 4 16 3-10 2 4h4"/></svg>OSF / IDENTITY</div>
+<nav><a href="report.md">Markdown</a><a href="cases.csv">CSV</a><a href="result.json">JSON</a><a href="events.jsonl">Samples</a></nav></header>
+<div class="headline"><div><h1>CPU benchmark</h1><p id="subtitle"></p></div><span class="tag" id="status"></span></div>
+<div class="stats" id="stats"></div>
+<div class="headline"><div><h2>Scaling cost</h2><p>Change in median time per item from 8 to 1,024. Select a workload to inspect each size.</p></div></div>
+<div class="growth" id="growth"></div>
+<div class="headline"><h2 id="title">Measurements</h2><div class="controls">
+<input type="search" id="search" placeholder="Filter cases" aria-label="Filter cases">
+<select id="filter" aria-label="Show cases"><option value="all">All cases</option><option value="alloc">Allocating</option><option value="noise">Noisy</option><option value="flags">Regression flags</option></select>
+<button id="clear">Reset</button></div></div>
+<div class="table"><table><thead><tr id="h"></tr></thead><tbody id="body"></tbody></table></div>
+<footer><p id="note"></p><p>Times are µs per workload. Each sample averages one timed batch. Per item divides the median by the workload size. Duplicate and queue probes measure one operation at the stated size. Allocations are C++ requests from a separate untimed pass. Totals from different workloads overlap.</p>
+<p>Median, p95 and batch size are medians across trials. Select a case for its individual trials. High variability marks a median absolute deviation above 10% within a trial or a spread above 20% for medians or 30% for p95 across trials. This test excludes Starfield, rendering and engine calls.</p></footer>
+<details><summary>Build, machine and comparison rules</summary><pre id="meta"></pre></details>
+</main>
+<script id="raw" type="application/json">__RESULT__</script>
+<script>
+const el=id=>document.getElementById(id), r=JSON.parse(el('raw').textContent), rows=r.cases;
+function add(parent,tag,value='',cls=''){const node=document.createElement(tag);node.className=cls;node.textContent=value;parent.appendChild(node);return node}
+const num=v=>v.toLocaleString('en-US',{maximumFractionDigits:v<1?4:2});
+el('subtitle').textContent=[r.run.config.suite+' suite',r.protocol.trials+' × '+r.protocol.rounds+' rounds','releasedbg',r.run.revision.slice(0,8)+(r.run.dirty?' + local edits':''),r.run.run].join('   ·   ');
+el('status').textContent=r.outcome==='failed'?'FAILED GATE':r.flagged.length?'REVIEW FLAGS':r.baseline?'COMPARED':'MEASURED';
+if(r.flagged.length)el('status').className='tag warn';
+el('note').textContent=r.baseline?'Compared with '+r.baseline.run+' · '+r.baseline.revision.slice(0,8)+'. Positive timing deltas are slower.':'No comparison baseline selected.';
+el('meta').textContent=JSON.stringify({capture:r.run,protocol:r.protocol,limits:r.limits,baseline:r.baseline},null,2);
+const slow=rows[0], growth=r.scaling[0], noisy=x=>x.noise||x.noisy_baseline;
+const noise=(r.baseline?'Noisy (either run) · ':'Noisy · ')+rows.filter(noisy).length;
+for(const [k,v,n] of [['CASES',rows.length,r.protocol.warmup+' warm-up batches'],['LONGEST MEDIAN',num(slow.median_us)+' µs',slow.id],['LARGEST GROWTH',num(growth.factor)+'×',growth.family],['FLAGS',r.baseline?r.flagged.length:'—',noise]]){
+ const box=add(el('stats'),'div','','stat');add(box,'small',k);add(box,'strong',v,'num');add(box,'code',n,'muted')}
+for(const s of r.scaling){
+ const b=add(el('growth'),'button',s.family), t=add(b,'div','','track');add(t,'div','','fill').style.width=100*s.factor/growth.factor+'%';
+ add(b,'b',num(s.factor)+'×');b.title=num(s.first)+' → '+num(s.last)+' µs per item';
+ b.onclick=()=>{el('search').value=s.family;el('filter').value='all';sort='units';dir=1;draw()}}
+const cols={id:'Case',units:'Items',median_us:'Median',p95_us:'p95'};
+if(r.baseline)Object.assign(cols,{before_median_us:'Before',median_pct:'Δ median',p95_pct:'Δ p95'});
+Object.assign(cols,{per_unit_us:'Per item',mean_us:'Mean',max_us:'Max',allocations:'Allocs',bytes:'Bytes',batch:'Batch'});
+if(r.baseline)Object.assign(cols,{allocations_delta:'Δ allocs',bytes_delta:'Δ bytes'});
+let sort='median_us',dir=-1;
+function draw(){
+ const f=el('filter').value,q=el('search').value.toLowerCase().trim();
+ const a=rows.filter(x=>x.id.includes(q)&&(f==='all'||(f==='alloc'&&x.allocations)||(f==='noise'&&noisy(x))||(f==='flags'&&x.flags?.length)));
+ a.sort((l,h)=>dir*(sort==='id'?l.id.localeCompare(h.id,'en',{numeric:true}):l[sort]-h[sort]||l.id.localeCompare(h.id,'en',{numeric:true})));
+ el('title').textContent='Measurements in µs · '+a.length;el('body').replaceChildren();el('h').replaceChildren();
+ for(const [key,label] of Object.entries(cols)){
+  const h=add(el('h'),'th');if(key===sort)h.setAttribute('aria-sort',dir===1?'ascending':'descending');
+  add(h,'button',label+(key===sort?(dir===1?' ↑':' ↓'):'')).onclick=()=>{dir=key===sort?-dir:(key==='id'?1:-1);sort=key;draw()}}
+ add(el('h'),'th','Review');
+ const max=Math.max(...a.map(x=>x.median_us));
+ for(const row of a){
+  const tr=add(el('body'),'tr');
+  for(const k of Object.keys(cols)){
+   const v=row[k],td=add(tr,'td');if(k==='id'){
+    const b=add(td,'button',v,'good');b.setAttribute('aria-expanded','false');
+    b.onclick=()=>{
+     if(b.getAttribute('aria-expanded')==='true'){tr.nextElementSibling.remove();b.setAttribute('aria-expanded','false');return}
+     const more=document.createElement('tr');tr.after(more);b.setAttribute('aria-expanded','true');
+     const cell=add(more,'td');cell.colSpan=Object.keys(cols).length+1;
+     for(const [i,t] of row.trials.entries())add(cell,'div','Trial '+(i+1)+'  ·  Median '+num(t.median_us)+' µs  ·  p95 '+num(t.p95_us)+' µs  ·  Batch '+t.batch,'muted');
+    }
+   }
+   else if(k.endsWith('_pct')){td.textContent=(v>0?'+':'')+v.toFixed(1)+'%';td.className=v<0?'good':row.flags.length?'warn':''}
+   else{td.textContent=num(v);if(k==='median_us'){td.className='bar';td.style.setProperty('--w',100*v/max+'%')}}}
+  const labels=[...(row.flags||[]),...(row.noise?['noise']:[]),...(row.noisy_baseline?['baseline noise']:[])];
+  add(tr,'td',labels.join(', ')||'—',labels.length?'warn':'muted')}
+ if(!a.length)add(add(el('body'),'tr'),'td','No matching cases').colSpan=Object.keys(cols).length+1;
+}
+el('filter').onchange=el('search').oninput=draw;el('clear').onclick=()=>{el('search').value='';el('filter').value='all';dir=-1;sort='median_us';draw()};draw();
+</script></body></html>

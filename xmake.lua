@@ -101,6 +101,18 @@ target("OSFIdentityMenuLoad")
     set_pcxxheader("src/pch.h")
     add_files("tools/runtime/MenuLoad.cpp")
 
+-- Engine-free performance cases link the production loader and scheduler.
+-- No plugin rule, install target or game dependency.
+target("identity-bench")
+    set_kind("binary")
+    set_default(false)
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+    add_includedirs("src")
+    add_packages("glaze")
+    add_files("tools/profiling/Benchmark.cpp",
+        "src/Config/AssignmentSelection.cpp", "src/Config/ConfigDetail.cpp",
+        "src/Config/PackDiscovery.cpp", "src/Config/Preset.cpp")
+
 -- Standalone optimized profiling DLL. No commonlibsf.plugin deployment rule.
 target("identity-profile")
     set_kind("shared")

@@ -61,6 +61,19 @@ jobs:
         shell: pwsh
         run: ./tools/verify.ps1
 
+      - name: Smoke test benchmark and private profiler build
+        shell: pwsh
+        run: ./tools/bench.ps1 -Quick -BuildProfile
+
+      - name: Retain benchmark diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Identity-benchmark-${{ github.sha }}
+          path: build/profiling/runs/
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Build production package
         shell: pwsh
         run: ./tools/build-release.ps1 -SkipVerify
