@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/ozooma10/OSF-Identity/actions/workflows/ci.yml/badge.svg)](https://github.com/ozooma10/OSF-Identity/actions/workflows/ci.yml)
 
-OSF Identity distributes appearance presets to starfield NPCs from drop-in packs at runtime without needing to edit any plugins or baking the presets into the save.
+OSF Identity distributes appearance presets to Starfield NPCs from drop-in packs at runtime without editing any plugins or baking presets into saves.
 
 As such it is safe to add/remove/change presets mid-save.
 
@@ -38,7 +38,7 @@ packs discover presets from `<OwningPlugin>/<localFormId>.npc` or `<OwningPlugin
 
 Runtime/load-order FormIDs and EditorID targets are not accepted.
 
-When several valid packs resolve to the same NPC base, the alphabetically earliest pack folder name wins
+When several valid packs resolve to the same NPC base, the alphabetically earliest pack folder name wins.
 
 Mod-manager load order is irrelevant.
 
@@ -52,5 +52,6 @@ Example packs live in `fixtures/osf-identity/Packs`.
 
 ```powershell
 git clone --recursive <repository-url>   # pulls commonlibsf submodule
-xmake build
+pwsh -NoProfile -File .\tools\verify.ps1
+pwsh -NoProfile -File .\tools\build-release.ps1
 ```

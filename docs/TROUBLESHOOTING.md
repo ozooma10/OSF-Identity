@@ -71,16 +71,17 @@ The preset and target must have the same race and sex. Race conversion and sex c
 
 ## The actor still looks vanilla (or missing makeup / scars / freckles)
 
-Search the log for the actor's base and reference FormIDs. At startup, look for:
+Search the log for startup summaries (and per-NPC debug traces in debug builds):
 
 ```text
-[NPCPresetApplicator] applied preset directly to base=...
+[PackScanner] preset selection overview: ...
 [OverlayRuntime] startup apply complete: ready=... awaitingAVM=... failed=...
 ```
 
-For NPCs with post-blend AVM face layers, first encounter in-game logs:
+In debug builds, per-NPC startup application and first-encounter AVM compositing also log:
 
 ```text
+[NPCPresetApplicator] applied preset directly to base=...
 [FaceTextureCompositor] submitted ... generated face-texture requests ...
 [OverlayRuntime] face-texture composition finalized ...
 [OverlayRuntime] face-texture publication barrier cleared ...
@@ -89,7 +90,7 @@ For NPCs with post-blend AVM face layers, first encounter in-game logs:
 
 Other relevant messages:
 
-- `leveled actor inherited preset` - the placed actor uses a dynamically created `FFxxxxxx` NPC rather than the configured pack target. The runtime inherited the configured assignment and will apply and composite it on the main thread.
+- `leveled actor inherited preset` - the placed actor uses a dynamically created `FFxxxxxx` NPC rather than the configured pack target. The runtime applies the preset with `faceNPC` pointing to the configured plugin base and reuses its composited face textures.
 - `waiting ref ... is no longer loaded; refresh skipped` - the actor unloaded before its catch-up refresh ran. Later 3D builds will use the already-applied `TESNPC` and generated FaceDB textures directly.
 - `native queue dropped task for base=...; retained for retry` - the task reached the wrong drain thread and will retry.
 - `face-texture composition timed out` / `face-texture publication barrier timed out` - the engine did not finish generating textures within 30 seconds; runtime compositing shuts down for safety.
