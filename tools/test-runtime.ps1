@@ -347,19 +347,12 @@ try {
         Assert-Test ($fBefore -eq $fAfter -and $cBefore -eq $cAfter) "RefreshAppearance on $refHex ($baseHex) did not dirty formChangeFlags ($fBefore->$fAfter) or changeFlags ($cBefore->$cAfter)" $null
     }
 
-    $null = Invoke-ConsoleCommand 'fov 30 30'
-    $directions = @(
-        @{ name = 'avm-north'; sx = $px + 0.15; sy = $py + 1.55; lx = $px + 0.65; ly = $py + 1.55; yaw = 180 }
-        @{ name = 'avm-south'; sx = $px - 0.15; sy = $py - 1.55; lx = $px - 0.65; ly = $py - 1.55; yaw = 0 }
-        @{ name = 'avm-east';  sx = $px + 1.55; sy = $py - 0.15; lx = $px + 1.55; ly = $py - 0.65; yaw = 270 }
-        @{ name = 'avm-west';  sx = $px - 1.55; sy = $py + 0.15; lx = $px - 1.55; ly = $py + 0.65; yaw = 90 }
-    )
-    foreach ($dir in $directions) {
-        Place-ActorAt '00005986' $dir.sx $dir.sy $dir.yaw
-        Place-ActorAt $leveledRefHex $dir.lx $dir.ly $dir.yaw
-        Start-Sleep -Milliseconds 900
-        $null = Save-Capture $dir.name
-    }
+    $null = Invoke-ConsoleCommand 'fov 24 24'
+    # In avm-west framing, -X is closer in front of the Lodge camera, -Y goes right into the open doorway, and yaw=90 faces the camera.
+    Place-ActorAt '00005986' ($px - 1.65) ($py - 0.05) 90
+    Place-ActorAt $leveledRefHex ($px - 1.65) ($py - 0.58) 90
+    Start-Sleep -Seconds 2
+    $null = Save-Capture 'session1-avm-closeup'
 
     # Save cleanly in Session 1 only when Session 2 revert check is requested.
     $saveName = 'osfidentitytest'
