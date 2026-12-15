@@ -125,7 +125,7 @@ function Invoke-IdentityControl {
     Stop-TestGame
 }
 
-function Read-IdentitySnapshot {
+function Read-IdentitySnapshot([int]$TemplateID=0x124AD) {
     $game = Get-OwnedGame
     if (-not $game -or $game.Id -ne $script:Session.pid) { throw '[blocked] Observer session changed.' }
     $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\OSFIdentityObserver-$($game.Id)")
@@ -134,6 +134,7 @@ function Read-IdentitySnapshot {
         try {
             if ($view.Capacity -ne 1MB -or $view.ReadInt32(0) -notin @(0,3)) { throw '[blocked] Observer unavailable.' }
             $deadline = [Environment]::TickCount64 + 5000
+            $view.Write(4, $TemplateID)
             $view.Write(8, [long]$deadline)
             [Threading.Thread]::MemoryBarrier()
             $view.Write(0, [int]1)

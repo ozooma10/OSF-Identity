@@ -92,6 +92,15 @@ target("OSFIdentityObserver")
     set_pcxxheader("src/pch.h")
     add_files("tools/runtime/Observer.cpp")
 
+-- Private DXGI frame timestamps for the Neon stress test only.
+target("OSFIdentityFrames")
+    set_kind("shared")
+    set_default(false)
+    add_deps("commonlibsf")
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "NOGDI")
+    set_pcxxheader("src/pch.h")
+    add_files("tools/runtime/Frames.cpp")
+
 -- Opt-in test driver for a second character in the same game process.
 target("OSFIdentityMenuLoad")
     set_kind("shared")

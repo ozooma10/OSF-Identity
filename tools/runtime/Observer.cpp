@@ -18,14 +18,13 @@ namespace IdentityObserver
 {
     using Queue = RE::BSService::TaskQueue;
     using ID = std::uint32_t;
-    constexpr ID kTemplate = 0x124AD;
 
     // One request at a time from the handshaken process's runner. The mapping
     // contains no addresses. The writer publishes the state last in both directions.
     struct Mailbox
     {
         LONG state;  // 0 idle, 1 requested, 2 queued, 3 complete, -1 error
-        DWORD length;
+        DWORD templateOrLength;  // requested template on input, JSON length on completion
         ULONGLONG deadline;
         char data[1024 * 1024 - 32];
         volatile LONG loads, refusals, mainMenus, resets;
@@ -199,7 +198,7 @@ namespace IdentityObserver
         return { actor.GetFormID(), base.GetFormID(), actor.scale, loaded, ReadAppearance(base) };
     }
 
-    Snapshot Observe()
+    Snapshot Observe(ID templateID)
     {
         Snapshot snapshot;
         auto* player = RE::PlayerCharacter::GetSingleton();
@@ -216,7 +215,7 @@ namespace IdentityObserver
             if (auto* npc = object ? object->As<RE::TESNPC>() : nullptr)
                 snapshot.actors.emplace(name, Sample(*actor, *npc));
         }
-        for (const auto& [name, id] : { std::pair{ "template", kTemplate }, { "json", 0x143A0U }, { "noLayers", 0x5638U } }) {
+        for (const auto& [name, id] : { std::pair{ "template", templateID }, { "json", 0x143A0U }, { "noLayers", 0x5638U } }) {
             if (auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(id))
                 snapshot.actors.emplace(name, ActorSample{ 0, id, 0, false, ReadAppearance(*npc) });
         }
@@ -237,7 +236,7 @@ namespace IdentityObserver
             auto* npc = object ? object->As<RE::TESNPC>() : nullptr;
             if (!npc || !npc->IsCreated()) continue;
             auto* source = original(actor->extraDataList.get());
-            if (source && source->GetFormID() == kTemplate) snapshot.clones.push_back(Sample(*actor, *npc));
+            if (source && source->GetFormID() == templateID) snapshot.clones.push_back(Sample(*actor, *npc));
         }
         return snapshot;
     }
@@ -247,10 +246,15 @@ namespace IdentityObserver
         try {
             if (GetTickCount64() < box->deadline && Queue::IsQueueEnabled() &&
                 Queue::GetDrainOwnerThreadID() == GetCurrentThreadId()) {
-                auto json = glz::write_json(Observe());
+                const auto requested = box->templateOrLength;
+                if (requested != 0x124AD && requested != 0x124A4) {
+                    InterlockedExchange(&box->state, -1);
+                    return;
+                }
+                auto json = glz::write_json(Observe(requested));
                 if (json && json->size() <= sizeof(box->data)) {
                     std::memcpy(box->data, json->data(), json->size());
-                    box->length = static_cast<DWORD>(json->size());
+                    box->templateOrLength = static_cast<DWORD>(json->size());
                     InterlockedExchange(&box->state, 3);
                     return;
                 }
