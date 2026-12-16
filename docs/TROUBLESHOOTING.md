@@ -65,6 +65,7 @@ Look for one of these messages:
 - `did not resolve to TESNPC` - the ID is wrong or refers to a non-NPC form (such as a placed actor reference instead of the base NPC).
 - `preset issue` - the file is malformed or does not satisfy the contract selected by its extension. Use a real Creation Kit/CK-compatible `.npc` or CharGenMenu Version 2 `.json` export.
 - `dependency issue` - a race, headpart, morph, color, or AVM entry referenced by the preset could not be resolved or is incompatible with the target. The issue code and field printed on the same line identify the failed value.
+- `texture_not_found` means the texture did not match that layer in FaceDB and the game could not open it as a resource stream. Check the path and installed assets. For a custom texture stored only in a DX10 archive, try a loose DDS at the same path. A FaceDB match alone cannot verify the contents of the DDS.
 - `shadowed by alphabetically earlier pack` - another valid pack targets the same NPC and won. Pack folder names, not mod-manager priority, decide this conflict.
 
 The preset and target must have the same race and sex. Race conversion and sex conversion are not supported.

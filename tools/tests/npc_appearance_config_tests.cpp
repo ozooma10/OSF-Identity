@@ -146,9 +146,13 @@ int main()
         unsigned rebound{};
         while ((step = take()).stage == S::Rebind) {
             rebound |= 1u << step.id;
-            plan.Finish(step, R::Ready);
+            Check(!step.configuredToken, "reset invalidates all configured form tokens");
+            plan.Finish(step, R::Ready, Plan::Clock::now(), step.id + 200);
         }
-        Check(rebound == 6, "ready bases regain their generated flags even without 3D events");
+        Check(rebound == 14 && step.stage == S::Submit && step.configuredToken == 201,
+              "reset rebuilds dormant and ready templates and recomposes only observed bases");
+        plan.Finish(step, R::Ready);
+        step = take();
         Check(!plan.Outcome(clone) && step.actor == clone, "new-world event survives reuse of identical IDs and addresses");
         plan.TransitionWorld(T::Reset);
         Check(!plan.Pending() && !plan.Loading(), "standalone reset retires old work");
@@ -156,8 +160,17 @@ int main()
         auto fresh = take();
         plan.Drop(step);
         Check(plan.Current(fresh) && !plan.Finish(step, R::Applied), "retired task cannot release new owner");
-        plan.Finish(fresh, R::Submitted);
+        Check(fresh.stage == S::Rebind, "first encounter after standalone reset must rebuild");
+        plan.Finish(fresh, R::Ready, Plan::Clock::now(), 303);
         plan.Observe(next);
+        plan.Finish(take(), R::Ready, Plan::Clock::now(), 302);
+        fresh = take();
+        if (fresh.stage == S::Ready) {
+            plan.Drop(fresh);
+            fresh = take();
+        }
+        Check(fresh.stage == S::Submit, "rebuilt template submits fresh work");
+        plan.Finish(fresh, R::Submitted);
         step = take();
         Check(step.id == 2 && step.stage == S::Ready, "ready clone can bypass a stalled composite");
         plan.Finish(step, R::Applied);
@@ -172,13 +185,46 @@ int main()
         plan.TransitionWorld(T::Reset);
         plan.Observe(third);
         plan.TransitionWorld(T::Loaded);
-        while ((fresh = take()).stage == S::Rebind) plan.Finish(fresh, R::Ready);
+        while ((fresh = take()).stage == S::Rebind) plan.Finish(fresh, R::Ready, Plan::Clock::now(), 100 + fresh.id);
         Check(!plan.Finish(poll, R::Finalized) && fresh.stage == S::Submit && plan.Current(fresh),
               "reset discards pending composition and its stale result");
         plan.Finish(fresh, R::Submitted);
         plan.TransitionWorld(T::BeginLoad);
         plan.TransitionWorld(T::Refused);
         Check(take().stage == S::Compose, "refusal keeps the original composition alive");
+    }
+    {
+        using Plan = Runtime::OverlayPlan;
+        using R = Plan::Result;
+        Plan plan;
+        const Plan::Binding actor{ 8, 88, 1, 10, 20 };
+        const Plan::Binding direct{ 9, 1, 1, 30, 40 };
+        plan.Add(1, 101, 8);
+        plan.Observe(actor, true);
+        const auto take = [&] { return plan.Take().value(); };
+        for (auto result : { R::Submitted, R::Finalized, R::Ready }) plan.Finish(take(), result);
+        auto step = take();
+        const auto now = Plan::Clock::now();
+        plan.Finish(step, R::Refreshed, now);
+        Check(!plan.Outcome(actor) && !plan.Observe(actor, true), "refresh waits for material and coalesces 3D");
+        step = take();
+        step.previousFace = 42;
+        plan.Finish(step, R::Settling, now);
+        step = take();
+        const auto later = now + std::chrono::milliseconds(400);
+        Check(step.bindMaterial && !step.FaceReady(0, later) && !step.FaceReady(42, now) &&
+              !step.FaceReady(43, later) && step.FaceReady(42, later),
+              "wait for a stable face and recheck its identity after refresh");
+        plan.Finish(step, R::Wait);
+        plan.Finish(take(), R::Applied);
+        Check(plan.Observe(actor, true) && plan.Observe(direct, true), "new 3D reuses published template");
+        step = take();
+        Check(step.bindMaterial && step.previousFace == 0, "returning actor only needs a material");
+        plan.Finish(step, R::Unloaded);
+        step = take();
+        Check(step.bindMaterial && step.actor == direct, "direct spawns also receive a material");
+        plan.TransitionWorld(Plan::Transition::BeginLoad);
+        Check(!plan.Finish(step, R::Applied), "retired material work cannot complete");
     }
     {
         using Plan = Runtime::OverlayPlan;

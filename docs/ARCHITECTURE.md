@@ -6,7 +6,7 @@ The complete flow is:
 
 ```text
 SFSE plugin load
-  -> byte-gate the 7 CharGen face-texture compositor sites (fail closed on mismatch)
+  -> verify CharGen compositor and face material task contracts (fail closed on mismatch)
 
 SFSE kPostPostDataLoad
   -> discover, parse, resolve, and select pack assignments
@@ -19,17 +19,18 @@ SFSE kPostPostDataLoad
 Starfield ReferenceSet3d event
   -> if the actor's base is a dynamically created leveled TESNPC (FFxxxxxx),
      recover its configured plugin base via ExtraLeveledCreature and route it to that configured base
-  -> ignore completed bindings and coalesce repeated 3D events
+  -> coalesce pending events and rebind materials on returning layered actors
   -> record IDs and equality tokens, then post work to the native game queue
        - if the configured plugin base still needs AVM post-blend layers:
            -> submit the plugin-owned configured TESNPC to the engine CharGen face-texture compositor
            -> poll until all generated texture resources report ready
-           -> finalize into FaceDB, yield, and check the publication barrier on a later dispatch
+           -> finalize, yield, check the publication barrier and retain the four template textures
        - enable the configured base's generated-face bit without calling AddChange
        - re-resolve each actor and verify the current world, base, leveled source and loaded 3D
        - apply leveled presets with faceNPC = configured base and generated-face bit enabled
        - refresh waiting loaded actor references once via Actor::RefreshAppearance(false, 0x28, false)
-       - record success only after refresh returns
+       - for AVM layers, wait for stable face geometry and queue the native material update
+       - record dispatch success separately from visual verification
 ```
 
 ## Game integration points
@@ -40,7 +41,8 @@ Starfield ReferenceSet3d event
 | Actor 3D lifecycle | `RuntimeComponentDBFactory::ReferenceSet3d` event source | Triggers lazy AVM texture compositing on first encounter and inherits configured assignments onto dynamically created leveled `TESNPC`s via `ExtraLeveledCreature` (`REL::ID(44957)`). |
 | Retry scheduling | `SFSE::TaskInterface::AddPermanentTask` | Advances single-flight compositor polling and retries pending bases when the native queue is temporarily unavailable during loading. |
 | Game-thread execution | `RE::BSService::TaskQueue::QueueTask` | Runs leveled-base preset application, face-texture composition, finalization, publication-barrier polling, and catch-up actor refreshes inside the verified native main-thread drain. |
-| Post-blend texture generation | Engine CharGen face compositor (7 byte-gated sites) | Composites `TESNPC::tintAVMData` layers (freckles, makeup, scars, wrinkles, complexion) into FaceDB before enabling `0x8000` and refreshing waiting actors. |
+| Post-blend texture generation | Engine CharGen face compositor | Produces the four texture handles from `TESNPC::tintAVMData` before enabling `0x8000` and refreshing waiting actors. |
+| Face material | CharGen geometry lookup and native task `40881` | Binds the retained template textures to the actor's live face after refresh. |
 | Save dispatch | `REL::THook` at `98622+0xCD` | Exposes the original generated-face bit for the duration of the synchronous save call. |
 | World replacement | `SaveLoadEvent`, `TESLoadGameEvent`, `GameResetEvent` | Fences posted callbacks on load begin, resumes on refusal, and retires old bindings and generated flag records on reset or successful load. |
 
@@ -72,6 +74,14 @@ An unsupported mapping, an ambiguous enqueue or outstanding queue work keeps the
 
 Keep submissions serialized through publication. On Steam 1.16.244.0, `69597+0x331` calls `140022` to replace four shared texture handles at `910760`. Finalization copies references through `69601` and `140237`, but reference ownership alone does not establish render completion. A private Stella test on 2026-12-15 allowed another submission immediately after enqueue. The game crashed in `FaceCustomizationRenderPass` at `Starfield.exe+2B36E30` with a null read and the customization layer texture column in RDX. The trace was incomplete. Do not use enqueue as a substitute for the publication barrier.
 
+## Face material binding
+
+Enabling the generated-face bit and refreshing the actor can leave the original material visible. On Steam 1.16.244.0 CharGen follows composition with a separate traversal (`69553+0x3D4` → `69552` → `69662` → `1015376`). Identity retains one set of four renderer references per configured base in the native drain. It checks that the shared outputs still match the submitted handles before finalizing and retaining them. A later composition for that base replaces the references and releases the old set. The cache contains no actor or geometry pointers. After a world reset the plan requires a fresh composition before binding.
+
+The drain resolves the current face head part through `68105` and searches loaded 3D for its named geometry. The scheduler tracks only a mesh equality token across callbacks. During the Davits tint test, dispatch at first sight of the replacement mesh (about 60 ms after refresh) still left the lips and stubble unchanged. Identity now samples at 50 ms intervals and requires the same mesh for 400 ms, with a 30 s deadline. This timing is an empirical safeguard. A new 3D event for a completed layered actor queues another material update without repeating the preset writes.
+
+Identity supplies the template's own handles to the native task constructor (`40881`) and uses the same allocator, queue and wake sequence as `1015376`. The task owns references to the geometry and textures, retries pending materials (`1015375`), accepts a null CharGen completion flag and releases its references (`40882`). This avoids replacing shared CharGen slots to display a previously composed face. A queued task establishes dispatch only. Use the paired screenshots and the Davits tint control in the [portrait runbook](../fixtures/osf-identity/Packs/starwars-test/README.md) to check rendering.
+
 ## Generated-face flag during saves
 
 `FaceSaveGuard` records the value of `actorBaseFlags & 0x8000` before Identity changes a base. It tracks only differences, including the temporary clear while a preset waits for AVM textures. Repeated refreshes preserve the first value. Each write masks only that bit on a freshly resolved base with the expected identity and bit value. A mismatch retires the entry. The reset sink drops generated IDs using plugin-owned data only.
@@ -80,7 +90,7 @@ On Steam 1.16.244.0, the save manager calls `98623` at `98622+0xCD` after accept
 
 At the outermost save, the guard pauses queued appearance work and exposes the original bits. It releases the tracking mutex before calling the engine. Scope exit restores the live overrides on success or failure, including after a nested save. The guard writes no persistent metadata and makes no attempt to infer ownership of bits already stored in older saves.
 
-The default scenario uses a named console save. The `-AllSaveTypes` scenario also issues `qsave` and calls `Game.RequestAutoSave()`. It compares the six live appearances after each write, then loads each file in three fresh processes for fallback, pack removal and framework removal. It does not exercise exit saves or the gameplay triggers for an autosave.
+The default scenario uses a named console save. The `-AllSaveTypes` scenario also issues `qsave` and calls `Game.RequestAutoSave()`. It compares the six live appearances after each write, then loads each file in three fresh processes for fallback, pack removal and framework removal. The release lifecycle option `-ExitSave` also archives the `savequit` file for the three reloads. The runner requests autosaves directly and does not test individual gameplay triggers.
 
 ## Leveled / dynamically created NPCs
 
@@ -98,8 +108,10 @@ After successful publication the drain can submit the next waiting template befo
 
 Load begin suspends dispatch and invalidates queued callbacks while keeping pending work. A failed or refused request resumes that work. A reset or accepted replacement retires old actor bindings, pending composition and generated form records even if the engine reuses both IDs and addresses. A reset during loading keeps dispatch paused. The first completion replays events collected for the incoming world. Duplicate completion notifications have no effect.
 
-Ready plugin-owned templates retain their shared textures, but Starfield can restore their saved generated-face bits. After a successful load the drain re-resolves every ready template, including bases with no new 3D event, and restores the runtime override if it was cleared. This also covers presets with no AVM layers.
+During ordinary loads ready plugin-owned templates retain their shared textures, but Starfield can restore their saved generated-face bits. After a successful load the drain re-resolves every ready template, including bases with no new 3D event, and restores the runtime override if it was cleared. This also covers presets with no AVM layers.
 
-Validation failures skip the assignment before mutation. An incompatible clone is rejected for that binding. A transient application or refresh failure allows up to three attempts. A composition or publication timeout after 30 seconds disables only that configured base for the process. Already-ready actors can run between polls. New compositions still require the global publication barrier to be idle. Submitted renderer carriers remain allocated for the process lifetime, including abandoned results. A violated engine ownership or thread contract still stops the runtime.
+Returning to the main menu can replace the entire form table. A reset invalidates every template token. On the next load Identity resolves the original plugin and local ID, checks the runtime ID, resolves dependencies again from the parsed preset and applies it to the current NPC. Only observed templates queue new AVM work. An expired callback cannot install replacement dependencies.
+
+Validation failures skip the assignment before mutation. An incompatible clone is rejected for that binding. A transient application or refresh failure allows up to three attempts. A composition or publication timeout after 30 seconds disables only that configured base until the next full reset or restart. Already-ready actors can run between polls. New compositions still require the global publication barrier to be idle. Submitted renderer carriers remain allocated for the process lifetime, including abandoned results. A violated engine ownership or thread contract still stops the runtime.
 
 There is no rollback of native headpart, morph or tint writes after a partial failure. The affected NPC may retain incomplete changes until restart. The save guard covers the generated-face bit only.

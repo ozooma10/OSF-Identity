@@ -229,23 +229,24 @@ function Save-IdentityGame([string]$Name) {
     Write-JsonFile (Join-Path $snapshotDir "$($script:Capture.phase).json") $script:Capture
 }
 
-function Save-IdentitySlot([ValidateSet('quick','auto')][string]$Kind) {
+function Save-IdentitySlot([ValidateSet('quick','auto','exit')][string]$Kind, [switch]$AfterSwitch) {
     Assert-IdentitySaveFolder $saveOwner
     $pattern = "$($Kind)save*.sfs"
-    if (Get-ChildItem -LiteralPath $saveOwner.path -Filter $pattern -File) {
+    $existing = @(Get-ChildItem -LiteralPath $saveOwner.path -Filter $pattern -File | ForEach-Object Name)
+    if ($existing.Count -and !$AfterSwitch) {
         throw "[blocked] Existing $Kind slot in private directory."
     }
     $null = Wait-Observed "Unpaused before $Kind save" { Get-GameState } {
         param($s) $s.loaded -and -not $s.snapshotStale -and $s.menus.Count -eq 0 -and $s.pauseRequestCount -eq 0
     } 15
-    $command = if ($Kind -eq 'quick') { 'qsave' } else { 'cgf "Game.RequestAutoSave"' }
-    # The slot must be absent above. Allow for file timestamp granularity
+    $command = @{ quick='qsave'; auto='cgf "Game.RequestAutoSave"'; exit='savequit' }[$Kind]
+    # Only accept a new filename. Allow for file timestamp granularity
     # when comparing a new entry with the higher precision request clock.
     $earliest = [datetime]::UtcNow.AddSeconds(-1)
     $null = Invoke-ConsoleCommand $command
     $slot = Wait-Observed "New private $Kind save" {
         $files = @(Get-ChildItem -LiteralPath $saveOwner.path -Filter $pattern -File |
-            Where-Object LastWriteTimeUtc -ge $earliest)
+            Where-Object { $_.LastWriteTimeUtc -ge $earliest -and $_.Name -notin $existing })
         if ($files.Count -gt 1) { throw "[blocked] Ambiguous $Kind save." }
         if ($files.Count) { @{path=$files[0].FullName; name=$files[0].BaseName; size=$files[0].Length} }
     } { param($s) $s -and $s.size -gt 0 } 30

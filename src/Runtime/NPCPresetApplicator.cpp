@@ -32,8 +32,13 @@ namespace Runtime
             a_target->morphWeight.muscular = static_cast<float>(a_preset.morphWeights.y);
             a_target->morphWeight.fat = static_cast<float>(a_preset.morphWeights.z);
 
-            for (std::size_t i = 0; i < a_preset.bodyMorphRegionValues.size(); ++i) {
-                a_target->SetBodyMorph(static_cast<std::uint32_t>(i), static_cast<float>(a_preset.bodyMorphRegionValues[i]));
+            const auto& regions = a_preset.bodyMorphRegionValues;
+            // Omitted or empty regions mean neutral. Avoid allocating an array on a
+            // target that already has no region overrides.
+            const auto count = regions.empty() && a_target->bodyMorphValues ?
+                a_target->bodyMorphValues->size() : regions.size();
+            for (std::size_t i = 0; i < count; ++i) {
+                a_target->SetBodyMorph(static_cast<std::uint32_t>(i), regions.empty() ? 0.0f : static_cast<float>(regions[i]));
             }
             for (const auto& morph : a_preset.facialMorphSliders) {
                 const RE::BSFixedStringCS key{ morph.name.c_str() };
@@ -75,13 +80,16 @@ namespace Runtime
                 auto headParts = a_target->headParts.Lock();
                 originalHeadParts.assign((*headParts).begin(), (*headParts).end());
             }
-            for (std::size_t i = 1; i < a_dependencies.uniqueHeadParts.size(); ++i) {
-                auto* expected = a_dependencies.uniqueHeadParts[i];
-                for (auto* part : originalHeadParts) {
-                    if (part && part != expected && static_cast<std::size_t>(part->type.get()) == i) {
-                        a_target->RemoveHeadPart(part, false);
-                    }
+            for (auto* part : originalHeadParts) {
+                if (!part) continue;
+                const auto slot = static_cast<std::size_t>(part->type.get());
+                if (slot >= a_dependencies.uniqueHeadParts.size()) continue;
+                if (part == a_dependencies.uniqueHeadParts[slot]) continue;
+                if (part->type.get() == RE::BGSHeadPart::HeadPartType::kMisc &&
+                    std::ranges::find(a_dependencies.miscHeadParts, part) != a_dependencies.miscHeadParts.end()) {
+                    continue;
                 }
+                a_target->RemoveHeadPart(part, false);
             }
             for (auto* part : a_dependencies.uniqueHeadParts) {
                 if (!part) {

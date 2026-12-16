@@ -2,6 +2,9 @@
 
 #include "PluginLookup.h"
 #include "RuntimeFormID.h"
+#include "Util/AddressTable.h"
+#include "Util/String.h"
+#include <RE/B/BSResourceNiBinaryStream.h>
 
 #include <format>
 
@@ -244,6 +247,27 @@ namespace Config
             return a_category == "Scars" || a_category == "Accents1" || a_category == "Accents2" || a_category == "ColorlessAccents1" || a_category == "ColorlessAccents2";
         }
 
+        bool IsRegisteredTexture(const PresetTintLayer& layer, const RE::BSFixedString& category, const std::string& path)
+        {
+            // DX10 texture archives are not general resource streams. Check the
+            // registered FaceDB path, not just the display name of the layer.
+            const RE::BSFixedString name{ layer.value };
+            const auto matches = [&](const RE::BSFixedString& group) {
+                RE::AVMData::Entry entry{};
+                if (!RE::BSFaceDB::ResolveEntry(1, group, name, entry)) return false;
+                std::string registered = Util::SafeText(entry.texturePath.c_str());
+                std::ranges::replace(registered, '/', '\\');
+                return ::_stricmp(registered.c_str(), path.c_str()) == 0;
+            };
+            if (matches(category)) return true;
+            if (*layer.materialType == 2) {
+                RE::BSScrapArray<RE::BSFixedString> groups;
+                RE::BSFaceDB::GetCategoryValues(2, category, groups);
+                return std::ranges::any_of(groups, matches);
+            }
+            return false;
+        }
+
         void ResolveAvmReferences(ResolvedAppearanceDependencies& a_result, const AppearancePreset& a_preset)
         {
             if (a_preset.postBlendLayers.empty()) {
@@ -263,6 +287,21 @@ namespace Config
                         continue;
                     }
 
+                    auto path = *layer.texturePath;
+                    std::ranges::replace(path, '/', '\\');
+                    if (!IsRegisteredTexture(layer, category, path)) {
+                        if (Util::AddressTable::Offset(RE::ID::BSResourceNiBinaryStream::ctor.id()) != 0x2BCEAE0 ||
+                            Util::AddressTable::Offset(RE::ID::BSResourceNiBinaryStream::dtor.id()) != 0x2BCEDD0) {
+                            AddIssue(a_result, "HeadPartData.Texture", layer.name, "texture_lookup_unavailable", "unverified game resource reader");
+                            return;
+                        }
+                        RE::BSResourceNiBinaryStream texture(path);
+                        if (!texture.Good()) {
+                            ok = false;
+                            AddIssue(a_result, "HeadPartData.Texture", path, "texture_not_found", "texture not registered for layer or available as a resource stream");
+                            continue;
+                        }
+                    }
                     RE::AVMData materialized{};
                     materialized.type = static_cast<RE::AVMData::Type>(*layer.materialType);
                     materialized.category = category;

@@ -1,10 +1,12 @@
 import copy
 import json
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 
 from tools.runtime.compare import PHASES, TARGETS, compare, score
+from tools.runtime.compatibility import copy_record, field, score as score_compatibility
 
 
 def original():
@@ -81,7 +83,9 @@ class ComparisonTests(unittest.TestCase):
             write("alternate", dict(snap, character=101))
             write("lodge-clone", pair["clones"][1])
             events = dict(session=active["session"], pair="A"*64,
-                          quick=dict(command="qsave", sha256="F"*64),
+                          quick=dict(command="qsave", sha256="F"*64, name="Quicksave0_00000000M41_1"),
+                          characterSave=dict(command='cgf "Game.RequestAutoSave"', sha256="C"*64,
+                                             source="Save4_02345678M42_1", name="Autosave0_00000000M42_2"),
                           recovery=dict(cell=42, away=85, timeoutBase=0x124A4))
             for index, name in enumerate(("start", "refused", "quick-one", "named-pair", "quick-two", "menu", "alternate")):
                 events[name] = dict(loads=(1, 1, 2, 3, 4, 4, 5)[index], refusals=int(index > 0),
@@ -100,12 +104,16 @@ class ComparisonTests(unittest.TestCase):
             events["quick-one"]["loads"] = 1
             write("lifecycle", events)
             write("alternate", dict(snap, character=100 + 2**32))
+            events["characterSave"]["name"] = "Autosave0_00000000M41_2"
+            write("lifecycle", events)
             write("timeout", dict(snap, timeoutBaseGenerated=True))
+            returned = dict(snap["actors"], sarah=dict(snap["actors"]["sarah"], loaded=False))
+            write("returned", dict(snap, actors=returned))
             pair["clones"][1]["scale"] = 125
             write("named-pair", pair)
             result = score(root)
             self.assertEqual(result["outcome"], "failed")
-            for key in ("quick-one", "named-pair", "alternate", "timeout"):
+            for key in ("quick-one", "named-pair", "alternate", "timeout", "reentry"):
                 self.assertFalse(result["lifecycle"][key])
             (root / "quick-two.json").unlink()
             self.assertEqual(score(root)["outcome"], "blocked")
@@ -162,6 +170,18 @@ class ComparisonTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(sample, all_saves=True)
 
+        slots["exit"] = dict(name="Exitsave0_test", command="savequit", sha256="E"*64)
+        for phase in PHASES[2:]:
+            key = f"exit-{phase}"
+            self.samples[key] = dict(self.samples[phase], phase=key, session=key,
+                                     processStart=key, fixture=slots["exit"]["sha256"])
+        results = compare(self.samples, all_saves=True, exit_save=True)
+        self.assertEqual(len(results), 78)
+        self.assertTrue(all(item["passed"] for item in results))
+        self.samples["exit-removed"]["fixture"] = slots["auto"]["sha256"]
+        with self.assertRaisesRegex(ValueError, "wrong save"):
+            compare(self.samples, all_saves=True, exit_save=True)
+
     def test_full_rescore_requires_same_live_flags_after_save(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -212,3 +232,67 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(score(root)["outcome"], "blocked")
             (root / "baseline.json").write_text("{")
             self.assertEqual(score(root, apply_only=True)["outcome"], "blocked")
+
+
+class CompactPluginTests(unittest.TestCase):
+    def test_fixture_inherits_human_bindings_and_redirects_extra_parts(self):
+        human = struct.pack("<I", 0x347D)
+        before, after = field(b"WNAM", bytes(4)), field(b"PTOP", bytes(4))
+        race = before + field(b"SAKD", bytes(4)) + field(b"SGNM", b"npc") + after
+        self.assertEqual(copy_record(race, b"RACE", 0x800, "Fixture")[24:],
+                         before + field(b"RNAM", human) + field(b"SRAC", human) + after)
+        with self.assertRaises(ValueError):
+            copy_record(race[:-len(after)], b"RACE", 0x800, "Truncated")
+        part = field(b"HNAM", struct.pack("<I", 0x78273))
+        self.assertEqual(copy_record(part, b"HDPT", 0x810, "Part", extra_parts={0x78273: 0x819})[24:],
+                         field(b"HNAM", struct.pack("<I", 0x01000819)))
+
+    def test_compact_records_must_change_and_publish_in_a_distinct_process(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            def write(path, data):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(json.dumps(data), encoding="utf-8")
+
+            write("release.json", dict(dll="A" * 64))
+            before = dict(actors={}, cell=10, races={})
+            after = copy.deepcopy(before)
+            for key, base, path in (
+                ("medium", 0xFD021280, "compatibility/IdentityMedium.esm/1280.json"),
+                ("small", 0xFE005801, "compatibility/IdentitySmall.esm/801.json"),
+                ("lin", 0x5638, "02-vanilla-json/Starfield.esm/00005638.json"),
+            ):
+                small = key == "small"
+                source = "IdentitySmall.esm|810" if small else "Starfield.esm|810"
+                before["races"][key] = after["races"][key] = 0xFE005800 if small else 0x347D
+                actor = dict(base=base, ref=0xFF000002 if small else 0xFF000001, loaded=True)
+                before["actors"][key] = dict(actor, appearance=original())
+                face = dict(original(), generatedFace=True, hairSource=source, body=[],
+                            headParts=[0xFE005810 if small else 0x810],
+                            layers=[dict(texture="example", category="a", name="b", type=1,
+                                         intensity=25, color=[0, 0, 0, 0])])
+                after["actors"][key] = dict(actor, appearance=face)
+                write("packs/" + path, dict(HeadParts=[source], EyeColor="Black", HairColor="Black",
+                                            HeadPartData=[dict(Texture="example")]))
+            common = dict(run="test", fixture="B" * 64, observer="C" * 64)
+            write("appearances/baseline.json", dict(common, snapshot=before, phase="baseline",
+                                                    session="one", processStart=1, identity=""))
+            initial = copy.deepcopy(before)
+            for row in initial["actors"].values():
+                row.update(ref=0, loaded=False)
+            write("appearances/active-initial.json", initial)
+            active = dict(common, snapshot=after, phase="active", session="two", processStart=2, identity="A" * 64)
+            write("appearances/active.json", active)
+            self.assertTrue(all(score_compatibility(root).values()))
+            after["actors"]["small"]["appearance"]["headParts"].append(123)
+            after["actors"]["medium"]["appearance"]["body"] = [.12]
+            after["actors"]["medium"]["loaded"] = False
+            write("appearances/active.json", active)
+            checks = score_compatibility(root)
+            self.assertFalse(checks["small exact head parts"])
+            self.assertFalse(checks["medium neutral body regions"])
+            self.assertFalse(checks["medium loaded actor"])
+            write("appearances/active.json", dict(active, processStart=1))
+            with self.assertRaises(ValueError):
+                score_compatibility(root)

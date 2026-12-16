@@ -101,6 +101,7 @@ namespace IdentityObserver
         bool timeoutBaseGenerated{};
         std::map<std::string, ActorSample> actors;
         std::vector<ActorSample> clones;
+        std::map<std::string, ID> races;
     };
 
     std::string Text(const auto& value)
@@ -198,6 +199,22 @@ namespace IdentityObserver
         return { actor.GetFormID(), base.GetFormID(), actor.scale, loaded, ReadAppearance(base) };
     }
 
+    // Release the cell lock before looking up extra data or taking actor locks.
+    std::vector<ID> CreatedActors(RE::TESObjectCELL& cell)
+    {
+        std::vector<ID> refs;
+        cell.ForEachReference([&](const auto& ref) {
+            if (ref->IsCreated() && ref->template As<RE::Actor>()) refs.push_back(ref->GetFormID());
+            return RE::BSContainer::ForEachResult::kContinue;
+        });
+        return refs;
+    }
+
+    // The four portraits include direct NPCs and generated leveled bases.
+    // Identify the latter by their template even with Identity absent.
+    constexpr std::array<ID, 4> portraitTargets{ 0x124A4, 0x124B8, 0x124AD, 0x29A8EB };
+    constexpr ID portraitRequest = 0x29A8EB;
+
     Snapshot Observe(ID templateID)
     {
         Snapshot snapshot;
@@ -206,6 +223,42 @@ namespace IdentityObserver
         if (!cell || !cell->IsAttached()) return snapshot;
         snapshot.cell = cell->GetFormID();
         if (auto* manager = RE::BGSSaveLoadManager::GetSingleton()) snapshot.character = manager->currentPlayerID;
+        if (templateID == 0x5638) {
+            const auto capture = [&](const char* key, ID form) {
+                auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(form);
+                if (!npc) return;
+                auto* race = npc->GetRace();
+                snapshot.actors.emplace(key, ActorSample{ 0, npc->GetFormID(), 0, false, ReadAppearance(*npc) });
+                if (race) snapshot.races.emplace(key, race->GetFormID());
+            };
+            capture("lin", templateID);
+            if (auto* handler = RE::TESDataHandler::GetSingleton()) {
+                const auto& files = handler->compiledFileCollection;
+                for (ID i = 0; i < files.mediumFiles.size(); ++i) {
+                    auto* file = files.mediumFiles[i];
+                    if (file && !::_stricmp(file->fileName, "IdentityMedium.esm"))
+                        capture("medium", 0xFD001280U | (i << 16));
+                }
+                for (ID i = 0; i < files.smallFiles.size(); ++i) {
+                    auto* file = files.smallFiles[i];
+                    if (file && !::_stricmp(file->fileName, "IdentitySmall.esm"))
+                        capture("small", 0xFE000801U | (i << 12));
+                }
+            }
+            for (auto id : CreatedActors(*cell)) {
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
+                if (!actor || actor->parentCell != cell) continue;
+                const auto object = actor->GetBaseObject();
+                auto* npc = object ? object->As<RE::TESNPC>() : nullptr;
+                if (!npc) continue;
+                for (auto& [key, row] : snapshot.actors) {
+                    if (row.base != npc->GetFormID()) continue;
+                    if (row.ref) return {};  // Ambiguous spawn.
+                    row = Sample(*actor, *npc);
+                }
+            }
+            return snapshot;
+        }
         if (auto* fault = RE::TESForm::LookupByID<RE::TESNPC>(0x124A4))
             snapshot.timeoutBaseGenerated = (fault->actorData.actorBaseFlags.underlying() & 0x8000U) != 0;
         for (const auto& [name, id] : { std::pair{ "sarah", 0x5986U }, { "andreja", 0x59A9U } }) {
@@ -221,18 +274,31 @@ namespace IdentityObserver
                 snapshot.actors.emplace(name, ActorSample{ 0, id, 0, false, ReadAppearance(*npc) });
         }
 
-        // Only on explicit request, in the small fixture cell. Release the cell
-        // lock before looking up extra data and taking actor/appearance locks.
-        std::vector<ID> refs;
-        cell->ForEachReference([&](const auto& ref) {
-            if (ref->IsCreated() && ref->template As<RE::Actor>()) refs.push_back(ref->GetFormID());
-            return RE::BSContainer::ForEachResult::kContinue;
-        });
         using Original = RE::TESBoundObject* (*)(RE::ExtraDataList*);
         static REL::Relocation<Original> original{ REL::ID(44957) };
+        if (templateID == portraitRequest) {
+            for (auto id : CreatedActors(*cell)) {
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
+                if (!actor || actor->parentCell != cell) continue;
+                const auto object = actor->GetBaseObject();
+                auto* npc = object ? object->As<RE::TESNPC>() : nullptr;
+                if (!npc) continue;
+                auto source = npc->GetFormID();
+                if (npc->IsCreated()) {
+                    if (!actor->extraDataList) continue;
+                    auto* form = original(actor->extraDataList.get());
+                    if (!form) continue;
+                    source = form->GetFormID();
+                }
+                if (std::ranges::find(portraitTargets, source) == portraitTargets.end()) continue;
+                if (snapshot.actors.size() >= 16) throw std::runtime_error("Too many portrait actors");
+                snapshot.actors.emplace(std::format("{:08X}/{:08X}", source, id), Sample(*actor, *npc));
+            }
+            return snapshot;
+        }
         std::array<ID, 16> targets{};
         if (!templateID) std::memcpy(targets.data(), box->data, sizeof(targets));
-        for (auto id : refs) {
+        for (auto id : CreatedActors(*cell)) {
             auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
             if (!actor || actor->parentCell != cell || !actor->extraDataList) continue;
             const auto object = actor->GetBaseObject();
@@ -258,7 +324,8 @@ namespace IdentityObserver
             if (GetTickCount64() < box->deadline && Queue::IsQueueEnabled() &&
                 Queue::GetDrainOwnerThreadID() == GetCurrentThreadId()) {
                 const auto requested = box->templateOrLength;
-                if (requested != 0 && requested != 0x124AD && requested != 0x124A4) {
+                if (requested != 0 && requested != 0x124AD && requested != 0x124A4 && requested != 0x5638 &&
+                    requested != portraitRequest) {
                     InterlockedExchange(&box->state, -1);
                     return;
                 }

@@ -17,7 +17,7 @@ import zipfile
 
 from tools.runtime import nexus
 from tools.runtime.compare import score
-from tools.tests.runtime_compare_tests import captures
+from tools.tests.runtime_compare_tests import captures, original
 from tools.tests.performance_tests import fake_trace
 from tools.runtime import performance
 
@@ -36,6 +36,7 @@ def game_log():
         "shadowed by alphabetically earlier pack='01-smoke-npc'",
         r"[PackScanner] preset rejected: preset='04\Starfield.esm\00005983.json' value='Starfield_Hair+Beards_Z.esm' code='plugin_not_loaded'",
         r"[PackScanner] preset rejected: preset='03\Starfield.esm\000124B8.npc' field='test' code='headpart_not_found'",
+        r"[PackScanner] preset rejected: preset='00-missing-texture\Starfield.esm\000143A0.json' field='HeadPartData.Texture' code='texture_not_found'",
         "submitted 4 generated face-texture requests for base=0x000124AD layers=15 loadOrderIndex=0x0000",
         "face-texture publication barrier cleared for base=0x000124AD pack='03-starwars'",
         CLONE.replace("\n", "\n[OverlayRuntime] ") + FLAGS,
@@ -130,6 +131,110 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(execution.returncode, expected, f"{output}\n{report.get('message')}")
         self.assertEqual(report["outcome"], ("passed", "failed", "blocked")[expected], output)
         return report
+
+    def setup_portraits(self):
+        path = Path("starwars-test/Starfield.esm")
+        pack = self.root / "mo/mods/OSF Identity - Star Wars Test/SFSE/Plugins/OSFIdentity/Packs" / path
+        shutil.copytree(REPO / "fixtures/osf-identity/Packs" / path, pack)
+        garm = pack / "000124B8.npc"
+        garm.write_bytes(garm.read_bytes()
+                         .replace(b"Human_Male_Hair_Ronin_Long", b"Human_Male_Hair_Ponytail_HairMesh")
+                         .replace(b"Human_Male_Beard_Mustache_Braided", b"Human_Male_Beard_PaintersMoustache")
+                         .replace(b"Human_Male_Hair_Ronin_Hair", b""))
+        winners = [f"preset winner: base=0x{f.stem} target Starfield.esm:{f.stem} pack='starwars-test' preset='{f.name}'"
+                   for f in pack.glob("*.npc")]
+        (self.root / "active.log").write_text("\n".join(winners + ["startup scan complete; overlay runtime armed\n"]))
+        for path in pack.glob("*.npc"):
+            for phase in ("baseline", "active"):
+                ref = "FF" + path.stem[2:]
+                face = original()
+                if phase == "active":
+                    preset = json.loads(path.read_bytes())
+                    face.update(skinTone=preset["SkinTone"] & 255, generatedFace=True,
+                                shapes={m["Name"]: m["Value"] for m in preset["FacialMorphSliderDataA"]},
+                                hair=preset["UniqueHeadPartsA"][3], eyes=preset["EyeColor"],
+                                layers=[dict(category=t["Name"], name=t["Value"]["Value"],
+                                             texture="test.dds", type=1, color=[0]*4,
+                                             intensity=round(t["Intensity"]*128))
+                                        for t in preset["PostBlendFaceCustomization"]["LayersA"]])
+                actor = dict(ref=int(ref, 16), base=int("FF1" + path.stem[3:], 16),
+                             loaded=True, scale=100, appearance=face)
+                self.snapshots[f"{phase}-{path.stem}"] = dict(actors={f"{path.stem}/{ref}": actor})
+
+    def test_portraits(self):
+        self.setup_portraits()
+        report = self.run_mock("normal", 0, "-StarWarsPortraits")
+        self.assertEqual({k: v["template"] for k, v in report["portraits"].items()},
+                         {"Vel-Sartha": "000124A4", "Garm-Bel-Iblis": "000124B8",
+                          "Ardus-Kaine": "000124AD", "Davits-Draven": "0029A8EB"})
+        self.assertEqual(report["saveCleanup"], "removed")
+
+    def test_portraits_reject_unrelated_refresh(self):
+        self.setup_portraits()
+        report = self.run_mock("wrong-ref", 1, "-StarWarsPortraits")
+        self.assertIn("Fresh actor", report["message"])
+        self.assertEqual(report["saveCleanup"], "removed")
+
+    def test_portraits_require_material_dispatch(self):
+        self.setup_portraits()
+        report = self.run_mock("no-material", 1, "-StarWarsPortraits")
+        self.assertIn("Fresh actor", report["message"])
+
+    def test_release_portraits(self):
+        self.setup_portraits()
+        report = self.run_mock("normal", 0, "-StarWarsPortraits", "-ReleasePackage", self.release_package())
+        self.assertEqual(len(report["portraits"]), 4)
+
+    def test_lodge_portraits(self):
+        self.setup_portraits()
+        self.run_mock("normal", 0, "-StarWarsPortraits", "-LodgePortraits", "-ReleasePackage", self.release_package())
+        for phase in ("baseline", "active"):
+            record = json.loads((self.root / f"out/appearances/{phase}-portraits.json").read_bytes())
+            self.assertEqual(record["cell"], 0x6BB29)
+
+    def test_lodge_portraits_reject_wrong_cell(self):
+        self.setup_portraits()
+        report = self.run_mock("missed-lodge", 1, "-StarWarsPortraits", "-LodgePortraits")
+        self.assertIn("Loaded baseline Lodge interior", report["message"])
+
+    def test_skin_control_changes_only_private_dermaesthetic(self):
+        self.setup_portraits()
+        actor = next(iter(self.snapshots["active-0029A8EB"]["actors"].values()))
+        actor["appearance"]["layers"][0].update(name="European_Male_Md2_Sk3", intensity=50)
+        report = self.run_mock("normal", 0, "-StarWarsPortraits", "-DavitsSkinControl", "Blake")
+        self.assertEqual(report["davitsSkinControl"], "Blake")
+        target = "starwars-test/Starfield.esm/0029A8EB.npc"
+        expected = json.loads((REPO / "fixtures/osf-identity/Packs" / target).read_bytes())
+        layer = expected["PostBlendFaceCustomization"]["LayersA"][0]
+        layer["Value"]["Value"] = "European_Male_Md2_Sk3"
+        layer["Intensity"] = 50 / 128
+        self.assertEqual(json.loads((self.root / "out/packs" / target).read_bytes()), expected)
+
+    def setup_tint(self):
+        self.setup_portraits()
+        actor = next(iter(self.snapshots["active-0029A8EB"]["actors"].values()))
+        for layer in actor["appearance"]["layers"]:
+            if layer["category"] in ("ComplexionMask2", "Lipstick1"):
+                layer.update(color=[0, 255, 255, 128], intensity=128)
+
+    def test_tint_control(self):
+        self.setup_tint()
+        report = self.run_mock("normal", 0, "-StarWarsPortraits", "-DavitsSkinControl", "Tint")
+        self.assertEqual(report["davitsSkinControl"], "Tint")
+        self.assertGreater(report["tintPixels"]["control-repeat"]["cyan"], 0)
+
+    def test_tint_values_without_visible_pixels_fail(self):
+        self.setup_tint()
+        report = self.run_mock("no-tint", 1, "-StarWarsPortraits", "-DavitsSkinControl", "Tint")
+        self.assertIn("Rendered cyan tint in control-repeat", report["message"])
+
+    def test_portraits_detect_wrong_skin_even_if_layer_count_matches(self):
+        self.setup_portraits()
+        actor = next(iter(self.snapshots["active-0029A8EB"]["actors"].values()))
+        actor["appearance"]["layers"][0]["name"] = "Original"
+        self.run_mock("normal", 1, "-StarWarsPortraits")
+        result = json.loads((self.root / "out/portrait-comparison.json").read_bytes())
+        self.assertFalse(result["Davits-Draven"]["checks"]["layerValues"])
 
     def test_normal(self):
         report = self.run_mock()
@@ -233,6 +338,17 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("Lifecycle requires a full run", result["message"])
         self.assertEqual(result["saveCleanup"], "not-created")
 
+    def test_exit_requires_full_release_lifecycle(self):
+        result = self.run_mock("normal", 2, "-ExitSave", "-AllSaveTypes", "-ReleasePackage", self.release_package())
+        self.assertIn("Exit save coverage", result["message"])
+        self.assertEqual(result["saveCleanup"], "not-created")
+
+    def test_compact_masters_require_isolated_release_run(self):
+        result = self.run_mock("normal", 2, "-CompatibilityMaster", "Starfield.esm", "-Lifecycle",
+                               "-ReleasePackage", self.release_package())
+        self.assertIn("Compact plugin testing", result["message"])
+        self.assertEqual(result["saveCleanup"], "not-created")
+
     def test_injection_rejects_release(self):
         result = self.run_mock("normal", 2, "-Lifecycle", "-RecoveryHash", "A"*64,
                                "-ReleasePackage", self.release_package())
@@ -248,7 +364,7 @@ class RunnerTests(unittest.TestCase):
         lodge = self.snapshots["lodge"] = json.loads(json.dumps(self.snapshots["active"]))
         lodge["cell"] = 80
         lodge["clones"][0].update(ref=0xFF001231, base=0xFF001234)
-        (self.root / "active.log").write_text("\n".join(game_log().splitlines()[:5]))
+        (self.root / "active.log").write_text("\n".join(game_log().splitlines()[:6]))
         result = self.run_mock("normal", 0, "-ReleasePackage", self.release_package(), "-AllSaveTypes")
         self.assertEqual(result["release"]["dll"], hashlib.sha256(b"release").hexdigest().upper())
         report = result["appearanceComparison"]
@@ -351,6 +467,18 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(score(path)["outcome"], "passed")
         nexus.target(self.root / "out/packs", "Hana").write_bytes(b"{}")
         self.assertEqual(score(path)["outcome"], "blocked")
+
+    def test_hair_fixture_cannot_change_missing_dependency_case(self):
+        report = self.run_mock("normal", 2, "-SarahPreset", "Stella", "-HanaAssets", str(self.root))
+        self.assertIn("require the Hana appearance scenario", report["message"])
+        self.assertEqual(report["saveCleanup"], "not-created")
+
+    def test_hair_fixture_rejects_unverified_assets(self):
+        for name in ("IDG_Elegant_HairCollection.esm", "IDG_Elegant_HairCollection - Main.ba2"):
+            (self.root / name).write_bytes(b"unexpected file")
+        report = self.run_mock("normal", 2, "-SarahPreset", "Hana", "-HanaAssets", str(self.root))
+        self.assertIn("Missing or changed ELEGANT", report["message"])
+        self.assertEqual(report["saveCleanup"], "not-created")
 
     @unittest.skipUnless(os.getenv("OSF_IDENTITY_TEST_DOWNLOADS"), "Optional private Nexus downloads")
     def test_hana_with_stella_fallback(self):

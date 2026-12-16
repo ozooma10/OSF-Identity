@@ -15,7 +15,19 @@ function Get-GameProcess { if ($script:mode -eq 'busy') { 'unrelated' } }
 function Get-Process { if ($script:mode -eq 'other-mo2') { @{Path='C:\OtherGame\MO2\ModOrganizer.exe'} } }
 function Start-Sleep { }
 function Set-IniValue { }
-function Save-Capture { }
+function Save-Capture($Name) {
+    if ($DavitsSkinControl -ne 'Tint' -or $Name -notin 'active-Davits-Draven','control-repeat') { return }
+    Add-Type -AssemblyName System.Drawing
+    $bitmap = [Drawing.Bitmap]::new(300,150)
+    try {
+        if ($script:mode -ne 'no-tint' -or $Name -ne 'control-repeat') {
+            for ($x = 140; $x -lt 160; $x++) {
+                for ($y = 55; $y -lt 64; $y++) { $bitmap.SetPixel($x,$y,[Drawing.Color]::Cyan) }
+            }
+        }
+        $bitmap.Save((Join-Path $script:Run.path "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bitmap.Dispose() }
+}
 function Assert-TemporaryMO2Reuse { }
 function Assert-ChildPath($Root,$Path) {
     $path = [IO.Path]::GetFullPath($Path)
@@ -63,7 +75,7 @@ function Start-TestGame {
     $script:Session = @{sessionId=$CaptureName; pid=[int]$env:IDENTITY_FAKE_PID; processStartFileTime=$CaptureName; gameVersion='mock'}
     $script:currentPhase = $Phase
     $count = @(Get-ChildItem -LiteralPath $pluginsDir -Recurse -File | Where-Object Extension -in @('.json','.npc')).Count
-    $activeCount = if ($SarahPreset -eq 'Smoke') { 10 } else { 11 }
+    $activeCount = if ($StarWarsPortraits) { 4 } elseif ($SarahPreset -eq 'Smoke') { 11 } else { 12 }
     if ($count -ne @{baseline=0;active=$activeCount;fallback=1;removed=0;uninstalled=0;control=0;controlReload=0}[$Phase]) { throw "Wrong $Phase payload count $count" }
     if ($Phase -eq 'fallback' -and !(Test-Path "$pluginsDir\OSFIdentity\Packs\$fallbackPack\Starfield.esm\00005983.*")) {
         throw 'Expected Sarah fallback missing'
@@ -84,6 +96,19 @@ function Stop-TestGame {
     $script:Session=$null
 }
 function Invoke-ConsoleCommand($Text) {
+    if ($StarWarsPortraits -and $Text -match '^player\.placeatme ([0-9A-F]{8}) 1 1$') {
+        $target = $Matches[1]
+        [IO.File]::WriteAllText("$HarnessRoot\phase", "$script:currentPhase-$target")
+        if ($script:currentPhase -eq 'baseline') { return }
+        $actor = 'FF' + $target.Substring(2)
+        $runtime = 'FF1' + $target.Substring(3)
+        $path = "$script:ArtifactRoot\OSF Identity.log"
+        Add-Content $path "face-texture publication barrier cleared for base=0x$target pack='starwars-test'"
+        Add-Content $path "leveled actor inherited preset: ref=0x$actor configuredBase=0x$target runtimeBase=0x$runtime"
+        if ($script:mode -eq 'wrong-ref') { $actor = 'FF000001' }
+        Add-Content $path "refreshed actor ref=0x$actor base=0x$runtime pack='starwars-test'"
+        if ($script:mode -ne 'no-material') { Add-Content $path "queued face material ref=0x$actor configuredBase=0x$target layers=4" }
+    }
     if ($Lifecycle -and $script:currentPhase -eq 'active') {
         if ($Text -in @('qload','load identitypair','savequit')) {
             $mail = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting("Local\OSFIdentityObserver-$($script:Session.pid)")
@@ -111,6 +136,10 @@ function Invoke-ConsoleCommand($Text) {
     if ($Text -eq 'cgf "Game.RequestAutoSave"') { $Text | Set-Content "$script:SaveRoot\Autosave2_456.sfs" }
     if ($Text -eq 'save osfidentitytest' -and $script:mode -eq 'lost-face-flag') {
         [IO.File]::WriteAllText("$HarnessRoot\phase", 'after-save')
+    }
+    if ($StarWarsPortraits -and $Text -eq 'coc CityNewAtlantisLodgeInt') {
+        if ($script:mode -ne 'missed-lodge') { $script:cell=0x6BB29 }
+        return
     }
     if ($Text -like 'coc *') { $script:cell=80 }
     if ($script:cell -eq 80 -and $Text -like 'player.placeatme*') {

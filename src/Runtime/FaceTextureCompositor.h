@@ -16,4 +16,7 @@ namespace Runtime
     [[nodiscard]] bool FinalizeFaceTextureComposite(FaceTextureComposite* a_composite) noexcept;
     [[nodiscard]] bool WasFaceTextureUpdateConsumed(const FaceTextureComposite* a_composite) noexcept;
     [[nodiscard]] bool IsFaceTexturePublicationIdle() noexcept;
+    [[nodiscard]] bool RetainFaceTextures(FaceTextureComposite* output, std::uint32_t id);
+    [[nodiscard]] RE::NiPointer<RE::NiAVObject> FindFaceGeometry(RE::Actor& actor, RE::TESNPC& base);
+    [[nodiscard]] bool BindFaceTextures(std::uint32_t id, RE::NiAVObject& geometry);
 }

@@ -4,14 +4,20 @@ param(
     [string]$HarnessRoot = '',
     [string]$OutputDirectory = '',
     [ValidateSet('Smoke','Stella','Hana', IgnoreCase=$false)][string]$SarahPreset = 'Smoke',
+    [string]$HanaAssets,
     [ValidatePattern('^\d{8}-\d{6}-\d{3}-IdentityBackgroundSmoke$')][string]$ControlForRun,
     [string]$ReleasePackage,
+    [string]$CompatibilityMaster,
+    [switch]$StarWarsPortraits,
+    [switch]$LodgePortraits,
+    [ValidateSet('Blake','Tint')][string]$DavitsSkinControl,
     [ValidateSet('Off','Empty','Vanilla','On','ScaleEmpty','ScaleActive','ScaleTrace', IgnoreCase=$false)][string]$CityFrames,
     [string]$CityBaseline,
     [switch]$StellaCrowd,
     [ValidatePattern('^[0-9A-F]{64}$')][string]$FrameHash,
     [ValidatePattern('^[0-9A-F]{64}$')][string]$ProfileHash,
     [switch]$AllSaveTypes,
+    [switch]$ExitSave,
     [switch]$Lifecycle,
     [string]$AlternateSave,
     [ValidatePattern('^[0-9A-F]{64}$')][string]$AlternateHash,
@@ -74,6 +80,8 @@ function Convert-ToVanillaCharGenJson([string]$SourcePath, [string]$DestPath, [b
     }
     if ($StripAvm) {
         $doc['HeadPartData'] = @()
+        # This target starts with nonzero body regions and extra head parts.
+        $doc.Remove('BodyMorphRegionValues')
     }
     [IO.File]::WriteAllText($DestPath, ($doc | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
 }
@@ -98,6 +106,10 @@ function Add-HighContrastAvmLayers([string]$SourcePath, [string]$DestPath) {
 
 function Stage-IdentityPacks([string]$PacksRoot) {
     [IO.Directory]::CreateDirectory($PacksRoot) | Out-Null
+    if ($StarWarsPortraits) {
+        Copy-IdentityPortraits $PacksRoot
+        return
+    }
     if ($scale) {
         if ($CityFrames -ne 'ScaleEmpty') {
             $problem = & python -B (Join-Path $PSScriptRoot 'runtime\scale_preset.py') $CityBaseline $PacksRoot 2>&1
@@ -126,6 +138,18 @@ function Stage-IdentityPacks([string]$PacksRoot) {
     Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Presets\CK\Sarah.npc') -Destination (Join-Path $pack02 '00005983.npc')
     Convert-ToVanillaCharGenJson (Join-Path $repoRoot 'fixtures\osf-identity\Packs\lovely-companions\Starfield.esm\00005638.json') (Join-Path $pack02 '00005638.json') $true
     Convert-ToVanillaCharGenJson (Join-Path $repoRoot 'fixtures\osf-identity\Packs\lovely-companions\Starfield.esm\000143A0.json') (Join-Path $pack02 '000143A0.json') $false
+    if (!$CityFrames) {
+        $broken = Join-Path $PacksRoot '00-missing-texture\Starfield.esm'
+        $null = [IO.Directory]::CreateDirectory($broken)
+        $invalid = Get-Content (Join-Path $pack02 '000143A0.json') -Raw | ConvertFrom-Json -AsHashtable
+        $invalid.HeadPartData[0].Texture = 'textures/osfidentity/absent-compatibility-fixture.dds'
+        Write-JsonFile (Join-Path $broken '000143A0.json') $invalid
+    }
+
+    if ($CompatibilityMaster) {
+        $problem = & python -B (Join-Path $PSScriptRoot 'runtime\compatibility.py') $CompatibilityMaster $script:Run.path 2>&1
+        if ($LASTEXITCODE) { throw "[blocked] Could not generate test masters. $problem" }
+    }
 
     # Pack 03: Star Wars Genesis multi-layer AVM test presets (4-15 AVM layers; crank 000124AD to high-contrast AVM for close-up proof).
     $pack03 = Join-Path $PacksRoot '03-starwars\Starfield.esm'
@@ -161,6 +185,8 @@ $TranslationRegistration = $false
 . (Join-Path $PSScriptRoot 'runtime\Lifecycle.ps1')
 . (Join-Path $PSScriptRoot 'runtime\Performance.ps1')
 . (Join-Path $PSScriptRoot 'runtime\City.ps1')
+. (Join-Path $PSScriptRoot 'runtime\Compatibility.ps1')
+if ($StarWarsPortraits) { . (Join-Path $PSScriptRoot 'runtime\Portraits.ps1') }
 
 $saveOwner = $null
 $script:SaveRoot = $null
@@ -181,10 +207,36 @@ try {
     $fallbackPack = if ($SarahPreset -eq 'Hana') { '01-stella' } else { '02-vanilla-json' }
     $script:Run.revertRequested = -not $SkipRevertCheck
     $script:Run.saveCleanup = 'not-created'
+    if ($HanaAssets -and ($SarahPreset -ne 'Hana' -or $ControlForRun)) {
+        throw '[blocked] Private ELEGANT assets require the Hana appearance scenario.'
+    }
     $script:Run.allSaveTypes = [bool]$AllSaveTypes
+    if ($ExitSave -and (!$ReleasePackage -or !$AllSaveTypes -or !$Lifecycle)) {
+        throw '[blocked] Exit save coverage requires a full release lifecycle run with all save types.'
+    }
+    $script:Run.exitSaveRequested = [bool]$ExitSave
     $script:Run.lifecycleRequested = [bool]$Lifecycle
     $optimized = [bool]($ReleasePackage -or $ProfileHash)
     $scale = $CityFrames -like 'Scale*'
+    if ($LodgePortraits -and (!$StarWarsPortraits -or $DavitsSkinControl)) {
+        throw '[blocked] Lodge portraits require StarWarsPortraits with the normal presets.'
+    }
+    if ($DavitsSkinControl -and !$StarWarsPortraits) { throw '[blocked] Skin control requires StarWarsPortraits.' }
+    if ($StarWarsPortraits) {
+        if ($CompatibilityMaster -or $CityFrames -or $ControlForRun -or $ProfileHash -or
+            $SarahPreset -ne 'Smoke' -or $Lifecycle -or $AllSaveTypes -or $SkipRevertCheck) {
+            throw '[blocked] Portraits require a standalone debug or release session.'
+        }
+        $script:Run.revertRequested = $false
+    }
+    if ($CompatibilityMaster) {
+        if (!$ReleasePackage -or $CityFrames -or $SarahPreset -ne 'Smoke' -or $ProfileHash -or
+            $AllSaveTypes -or $Lifecycle -or $SkipRevertCheck -or
+            (Split-Path $CompatibilityMaster -Leaf) -ine 'Starfield.esm') {
+            throw '[blocked] Compact plugin testing requires a separate release run with Starfield.esm.'
+        }
+        $script:Run.revertRequested = $false
+    }
     if ($CityFrames -or $FrameHash -or $CityBaseline -or $StellaCrowd) {
         $cityTemplate = if ($scale) { '00000000' } elseif ($StellaCrowd) { '000124A4' } else { '000124AD' }
         if (!$CityFrames -or !$FrameHash -or (($CityFrames -eq 'ScaleTrace') -ne [bool]$ProfileHash) -or
@@ -201,9 +253,9 @@ try {
     }
     if ($AlternateHash -or $AlternateSave) {
         if (!$Lifecycle -or !$AlternateHash -or !$AlternateSave -or
-            [IO.Path]::GetExtension($AlternateSave) -ine '.sfs' -or
+            [IO.Path]::GetFileName($AlternateSave) -notmatch '^(?:auto|quick|exit)?save\d+_[0-9a-f]{8}M(?:[0-9a-f]{2})+_.*\.sfs$' -or
             (Get-FileHash -LiteralPath $AlternateSave).Hash -cne $AlternateHash) {
-            throw '[blocked] Alternate character requires Lifecycle and a matching pinned SFS.'
+            throw '[blocked] Alternate character requires Lifecycle and a matching pinned SFS with its original game-generated filename.'
         }
     }
     if ($Lifecycle -and ($SkipRevertCheck -or $ControlForRun)) { throw '[blocked] Lifecycle requires a full run.' }
@@ -268,6 +320,7 @@ try {
     if (@(Get-GameProcess).Count) { throw '[blocked] Starfield appeared during setup.' }
 
     # Read and verify any private ZIP inputs before allocating a save or MO2 profile.
+    if ($HanaAssets) { $hairFiles = Get-IdentityHairAssets $HanaAssets }
     if (-not $ControlForRun) { $payload = @(Get-IdentityPayload) }
 
     # Prepare isolated per-run state, save directory, MO2 profile, and staged test mod.
@@ -303,6 +356,7 @@ try {
         throw "[blocked] Missing required dependency mod: $autoLoadSource"
     }
     Copy-Tree $autoLoadSource $stagedModDir
+    if ($HanaAssets) { Add-IdentityHairAssets $HanaAssets $hairFiles }
 
     $pluginsDir = Join-Path $stagedModDir 'SFSE\Plugins'
     [IO.Directory]::CreateDirectory($pluginsDir) | Out-Null
@@ -345,6 +399,7 @@ try {
 
     $compareArgs = @((Join-Path $PSScriptRoot 'runtime\compare.py'), $snapshotDir)
     if ($AllSaveTypes) { $compareArgs += '--all-saves' }
+    if ($ExitSave) { $compareArgs += '--exit-save' }
     if (!$ControlForRun) {
         # Copy pinned baseline fixture save into a per-run fixture folder.
         $seedFixture = $script:FixtureRoot
@@ -354,7 +409,11 @@ try {
         [IO.Directory]::CreateDirectory((Join-Path $script:FixtureRoot 'settings-values')) | Out-Null
     }
 
-    if ($CityFrames) {
+    if ($StarWarsPortraits) {
+        Invoke-IdentityPortraits
+    } elseif ($CompatibilityMaster) {
+        Invoke-IdentityCompatibility
+    } elseif ($CityFrames) {
         Invoke-IdentityCity
     } elseif ($ControlForRun) {
         Invoke-IdentityControl
@@ -394,6 +453,7 @@ try {
         }
         Assert-Test (Test-IdentityRejection $startupLog '00005983.json' 'plugin_not_loaded' 'Starfield_Hair+Beards_Z.esm') 'Missing hair plugin rejected'
         Assert-Test (Test-IdentityRejection $startupLog '000124B8.npc' 'headpart_not_found') 'Missing headpart rejected'
+        Assert-Test (Test-IdentityRejection $startupLog '000143A0.json' 'texture_not_found') 'Missing direct texture rejected before selection'
 
         if (-not $optimized) {
             $applyMatches = [regex]::Matches($startupLog, '\[NPCPresetApplicator\] applied preset directly to base=(0x00[0-9A-Fa-f]{6}) avmLayers=(\d+) runtimeFaceFlag=(true|false) faceNPC=0x[0-9A-Fa-f]+->0x[0-9A-Fa-f]+ formChangeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+) changeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+)')
@@ -423,9 +483,11 @@ try {
                 param($text)
                 $text -and
                 $text.Contains("face-texture publication barrier cleared for base=0x00005983 pack='$activePack'") -and
-                $text.Contains('refreshed actor ref=0x00005986 base=0x00005983') -and
+                ($text.Contains('refreshed actor ref=0x00005986 base=0x00005983') -or
+                    ($RecoveryHash -and $text.Contains('waiting ref=0x00005986 for configuredBase=0x00005983 changed or unloaded, refresh skipped'))) -and
                 $text.Contains('face-texture publication barrier cleared for base=0x000059A7') -and
-                $text.Contains('refreshed actor ref=0x000059A9 base=0x000059A7') -and
+                ($text.Contains('refreshed actor ref=0x000059A9 base=0x000059A7') -or
+                    ($RecoveryHash -and $text.Contains('waiting ref=0x000059A9 for configuredBase=0x000059A7 changed or unloaded, refresh skipped'))) -and
                 $text.Contains('face-texture publication barrier cleared for base=0x000143A0') -and
                 ($text -match "leveled actor inherited preset: ref=0x[0-9A-Fa-f]+ configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)") -and
                 $text.Contains("face-texture publication barrier cleared for base=0x000124AD pack='03-starwars'") -and
@@ -440,7 +502,15 @@ try {
             Assert-Test (-not $afterSummonLog.Contains('[NativeMainThreadQueue] DROP')) 'No native main-thread queue drops observed' $null
 
             $refreshMatches = [regex]::Matches($afterSummonLog, '\[OverlayRuntime\] refreshed actor ref=(0x[0-9A-Fa-f]+) base=(0x[0-9A-Fa-f]+) pack=''([^'']+)'' formChangeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+) changeFlags=(0x[0-9A-Fa-f]+)->(0x[0-9A-Fa-f]+)')
-            Assert-Test ($refreshMatches.Count -ge 4) "Logged actor refreshes after AVM publication (actual=$($refreshMatches.Count))" $null
+            # The recovery transition can unload the companions before publication.
+            # Each skipped companion must be observed with its applied face on re-entry.
+            $minimum = 4
+            if ($RecoveryHash) {
+                foreach ($ref in '00005986','000059A9') {
+                    if (!$afterSummonLog.Contains("refreshed actor ref=0x$ref ")) { $minimum-- }
+                }
+            }
+            Assert-Test ($refreshMatches.Count -ge $minimum) "Logged actor refreshes after AVM publication (actual=$($refreshMatches.Count))" $null
             foreach ($m in $refreshMatches) {
                 $refHex = $m.Groups[1].Value
                 $baseHex = $m.Groups[2].Value
@@ -534,6 +604,10 @@ try {
         Start-Sleep -Seconds 2
         $null = Save-Capture 'active-avm-closeup'
         if ($ProfileHash) { Save-IdentityProfile }
+        if ($ExitSave) {
+            # Use the same marked actor and companions as the other save types.
+            Invoke-IdentityReload 'before-exit' 'qload' 1
+        }
         if ($Lifecycle) { Invoke-IdentityMenu }
 
         $activeLog = Read-SharedText $identityLogPath
@@ -547,7 +621,8 @@ try {
             Set-IdentityFixture 'osfidentitytest'
             $fixtures = [ordered]@{named=$script:FixtureRoot}
             if ($AllSaveTypes) {
-                foreach ($kind in 'quick','auto') {
+                foreach ($kind in 'quick','auto','exit') {
+                    if ($kind -eq 'exit' -and !$ExitSave) { continue }
                     $slot = $script:Capture.extraSaves[$kind]
                     Set-IdentityFixture $slot.name $slot.sha256 $kind
                     $fixtures[$kind] = $script:FixtureRoot
@@ -586,7 +661,14 @@ try {
         }
     }
 
-    if ($CityFrames) {
+    if ($StarWarsPortraits) {
+        $outcome = 'passed'
+        $message = if ($DavitsSkinControl) { "Captured Davits ($DavitsSkinControl control) and three unchanged presets. Inspect the PNGs." }
+            else { 'Four vanilla and replacement pairs captured. Live face values matched the presets. Review PNGs for visual quality.' }
+    } elseif ($CompatibilityMaster) {
+        $outcome = 'passed'
+        $message = 'Verified small and medium masters, custom race and replacement semantics.'
+    } elseif ($CityFrames) {
         $outcome = 'passed'
         $message = "Neon Core with Identity $CityFrames. Captured ambient, spawn and crowded frames."
     } else {
@@ -605,6 +687,7 @@ try {
         $outcome = 'passed'
         $message = if ($ControlForRun) { 'Control matched baseline before and after reloading without Identity.' }
             elseif ($SkipRevertCheck) { 'Baseline and application passed. Fallback, removal and uninstall skipped by request.' }
+            elseif ($ExitSave) { 'Fallback, pack removal and uninstall passed for named, quick, auto and exit saves.' }
             elseif ($AllSaveTypes) { 'Application and all three reload scenarios passed for named saves, quicksaves and autosaves.' }
             else { 'Baseline, application, fallback, pack removal and framework removal passed.' }
     }

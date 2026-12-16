@@ -126,10 +126,14 @@ load. Replay the same `compare.py` command to score these extra snapshots.
 
 For a second character in that process, pass `-AlternateSave` with an absolute
 path to a compatible, unmodded SFS and `-AlternateHash` with its SHA-256.
+Use the original game-generated filename and a different character name.
 The runner copies it into the disposable save directory after reaching the
 menu. The driver requests only `identityalternate` via the engine's named
-load path. The runner checks the changed character ID and a freshly summoned
-clone. Without these options the scenario ends at the menu.
+load path. A new private autosave must match the encoded character name
+from the pinned source and differ from the first character's quicksave.
+Starfield can reset the numeric ID to zero after a named load. The runner
+also checks a freshly summoned clone. Without these options the scenario
+ends at the menu.
 
 For fault testing, build the private variant and submit its exact hash.
 The build restores normal debug configuration after verification.
@@ -176,6 +180,33 @@ This takes 11 fresh processes and scores 60 target comparisons, including the
 six shared active checks. Use `python .\runtime\compare.py .\appearances --all-saves`
 in the run folder to require all three sets of evidence on replay.
 
+For a fourth slot add `-Lifecycle` and `-ExitSave` to the release command.
+The runner quickloads the marked clone before issuing `savequit`. It archives
+the exit save, verifies the menu reset and adds three fresh reloads. Use
+`--all-saves --exit-save` on replay to require all 78 comparisons.
+
+### Compact plugins and a custom race
+
+Run this separately with the same watcher and verified release. Set
+`$master` to the absolute path of the installed `Data\Starfield.esm`.
+
+```powershell
+& $submit -Action script -ScriptPath (Resolve-Path '.\tools\test-runtime.ps1').Path `
+    -ScriptArgs @('-ReleasePackage',$zip,'-CompatibilityMaster',$master,'-SkipBuild') -TimeoutSeconds 600
+```
+
+The runner generates disposable medium and small masters from local records.
+It compares a vanilla control, a medium NPC and a small NPC with a custom
+race and head parts across two sessions. Checks include local IDs, race,
+accessory removal, neutral body regions, loaded actor 3D, textures and
+generated-face flags after spawning. The custom race uses named morphs
+without HumanRace's numeric slider IDs. It sets HumanRace as the
+[armor and animation parent](https://raw.githubusercontent.com/Mutagen-Modding/Mutagen/dev/Mutagen.Bethesda.Starfield/Records/Major%20Records/Race.xml).
+Inspect `compatibility-baseline.png`
+and `compatibility-active.png` alongside the scores. Keep these generated
+masters local. To rescore from the run folder, use
+`python .\runtime\compatibility.py --score .`.
+
 ### No-Identity control
 
 To isolate save and reload effects, submit the same watcher command with
@@ -208,6 +239,14 @@ submission above. Both scenarios use the original JSON files on Sarah.
 | --- | --- | --- |
 | `-ScriptArgs @('-SarahPreset','Stella')` | ELEGANT absent. Hana must be rejected for its missing plugin. Stella wins. | CK Sarah |
 | `-ScriptArgs @('-SarahPreset','Hana')` | `IDG_Elegant_HairCollection.esm` loaded. Hana wins with hair `861`. | Stella |
+
+To test Hana without installing ELEGANT, extract version 1.4.1 to a private
+folder and add `'-HanaAssets',$folder` to the Hana arguments. Set `$folder`
+to the absolute directory containing `IDG_Elegant_HairCollection.esm` and
+`IDG_Elegant_HairCollection - Main.ba2`. The runner verifies both hashes,
+stages only those two files and enables the plugin in the disposable profile
+for all five sessions. Omit this option if the source profile already loads
+ELEGANT. The Stella rejection test requires a profile without ELEGANT.
 
 The observer records the hair plugin and local form ID. Replay checks the
 source headparts, colors, weights, supplied morphs and sliders, and the

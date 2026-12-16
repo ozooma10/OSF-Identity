@@ -26,8 +26,9 @@ namespace Runtime
         bool StartPump();
         void PumpPendingBases();
         void Run(const Step& step) noexcept;
-        Result Execute(const Step& step, FaceTextureComposite*& output);
-        Result ApplyActor(const Step& step, RE::TESNPC& target, const Config::PreparedAssignment& assignment);
+        Result Execute(Step& step, FaceTextureComposite*& output,
+            std::shared_ptr<const Config::PreparedAssignment>& prepared, std::uintptr_t& replacement);
+        Result ApplyActor(Step& step, RE::TESNPC& target, const Config::PreparedAssignment& assignment);
         bool Current(const Step& step);
         void Drop(const Step& step);
 

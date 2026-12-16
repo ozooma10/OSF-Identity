@@ -215,6 +215,13 @@ namespace Config
                     }
                     return false;
                 }
+                auto path = Util::FoldASCII(item.Texture);
+                std::ranges::replace(path, '\\', '/');
+                if (!path.starts_with("textures/") || !path.ends_with(".dds") ||
+                    path.find_first_of(":*?\"<>|") != std::string::npos || path.contains("/../") ||
+                    path.contains("/./") || path.contains("//")) {
+                    return a_validator.Fail("invalid_texture_path", "HeadPartData.Texture must be a relative textures/ DDS path");
+                }
                 if (!a_validator.Index(item.Color.r, 255, "HeadPartData.Color.r") || !a_validator.Index(item.Color.g, 255, "HeadPartData.Color.g") || !a_validator.Index(item.Color.b, 255, "HeadPartData.Color.b") ||
                     !a_validator.Index(item.Color.a, 255, "HeadPartData.Color.a") || !a_validator.Index(item.unk04, kMaxRuntimeID, "HeadPartData.unk04")) {
                     return false;

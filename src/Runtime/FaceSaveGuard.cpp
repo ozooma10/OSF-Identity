@@ -1,4 +1,5 @@
 #include "FaceSaveGuard.h"
+#include "Util/AddressTable.h"
 #include "Util/Performance.h"
 #include "GeneratedFaceFlags.h"
 #include "OverlayRuntime.h"
@@ -131,22 +132,11 @@ namespace Runtime
             }
         };
 
-        // The pinned CommonLib's required-ID accessor terminates on a missing
-        // mapping. Check its dense Steam v5 table before installing anything.
-        struct AddressTable : REL::IDDB
-        {
-            static std::uint32_t Offset(std::size_t id)
-            {
-                using View = std::span<std::uint32_t> (REL::IDDB::*)() const noexcept;
-                const auto view = static_cast<View>(&AddressTable::get_id2offset<std::uint32_t>);
-                const auto offsets = (REL::IDDB::GetSingleton()->*view)();
-                return id < offsets.size() ? offsets[id] : 0;
-            }
-        };
     }
 
     bool InstallFaceSaveGuard()
     {
+        using Util::AddressTable;
         // Replacing an installed THook would chain the thunk to itself.
         auto& hook = SaveHook();
         if (hook) {

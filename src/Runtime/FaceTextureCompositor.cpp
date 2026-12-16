@@ -1,4 +1,5 @@
 #include "FaceTextureCompositor.h"
+#include "Util/AddressTable.h"
 #include "PublicationTicket.h"
 
 #include "RuntimeSafety.h"
@@ -10,6 +11,7 @@
 #include <cstddef>
 #include <cstring>
 #include <new>
+#include <unordered_map>
 
 namespace Runtime
 {
@@ -29,7 +31,18 @@ namespace Runtime
         };
 
         // 1.16.244: the original CharGen state machine proves the submission argument order, output layout, readiness/finalization entry points, and output cleanup routine used below.
-        constexpr std::array<ContractSite, 7> kContractSites{
+        constexpr std::array kContractSites{
+            ContractSite{ "CharGen.facePart", REL::ID(69552), 0x61, { 0x8B, 0xD7, 0x48, 0x8B, 0xCB, 0xE8, 0x95, 0xD4, 0xF4, 0xFF, 0x48, 0x85, 0xC0, 0x74, 0x32, 0x48, 0x8B, 0x48, 0x70 }, 19 },
+            ContractSite{ "CharGen.geometry", REL::ID(69662), 0xC, { 0x48, 0x8B, 0xCA, 0xFF, 0x50, 0x50, 0x48, 0x85, 0xC0 }, 9 },
+            ContractSite{ "CharGen.outputs", REL::ID(69597), 0x1B2, { 0x4C, 0x8D, 0x3D, 0xBF, 0x3B, 0x17, 0x05 }, 7 },
+            ContractSite{ "FaceMaterial.queue", REL::ID(1015376), 0x24, { 0x48, 0x8B, 0x05, 0x55, 0xBA, 0x46, 0x05, 0x48, 0x83, 0xC0, 0x10 }, 11 },
+            ContractSite{ "FaceMaterial.retain", REL::ID(1015376), 0x8B, { 0x4C, 0x8B, 0x3D, 0xB6, 0x0C, 0x17, 0x05, 0x4D, 0x85, 0xFF, 0x74, 0x06, 0xF0, 0x41, 0x0F, 0xC1, 0x4F, 0x14 }, 18 },
+            ContractSite{ "FaceMaterial.release", REL::ID(1015376), 0x126, { 0x49, 0x8B, 0x07, 0x49, 0x8B, 0xCF, 0xFF, 0x50, 0x08 }, 9 },
+            ContractSite{ "FaceMaterial.allocate", REL::ID(1015376), 0xAA, { 0xBA, 0xE0, 0x00, 0x00, 0x00, 0xE8, 0x6C, 0x58, 0xA5, 0x01 }, 10 },
+            ContractSite{ "FaceMaterial.dispatch", REL::ID(1015376), 0xF0, { 0xE8, 0x3B, 0x19, 0x68, 0xFF, 0x4C, 0x8B, 0xC0, 0x48, 0x8D, 0x54, 0x24, 0x40, 0x48, 0x8B, 0xCB, 0xE8, 0xCB, 0x5F, 0xA5, 0x01 }, 21 },
+            ContractSite{ "FaceMaterial.wake", REL::ID(1015376), 0x10A, { 0x48, 0x8B, 0x48, 0x30, 0x48, 0x8B, 0x89, 0x38, 0x02, 0x00, 0x00, 0x48, 0x85, 0xC9, 0x74, 0x07, 0x48, 0x8B, 0x01, 0xFF, 0x50, 0x10 }, 22 },
+            ContractSite{ "FaceMaterial.ownsTextures", REL::ID(40881), 0xEB, { 0x49, 0x8B, 0x0E, 0x48, 0x85, 0xC9, 0x74, 0x09, 0x8B, 0xC7, 0xF0, 0x0F, 0xC1, 0x41, 0x14, 0xEB, 0x03, 0x48, 0x8B, 0xCD }, 20 },
+            ContractSite{ "FaceMaterial.optionalSignal", REL::ID(1015375), 0x10D, { 0x48, 0x8B, 0x87, 0xD8, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x03, 0xC6, 0x00, 0x00 }, 15 },
             ContractSite{ "CharGen.submitCall", REL::ID(69553), 0x1CB, { 0x45, 0x33, 0xC9, 0x4C, 0x8D, 0x05, 0x3B, 0x71, 0x17, 0x05, 0x48, 0x8B, 0x97, 0x28, 0x5B, 0x00, 0x00, 0x49, 0x8B, 0xCA, 0xE8, 0xBC, 0x33, 0x00, 0x00 }, 25 },
             ContractSite{ "CharGen.publicationBarrier", REL::ID(69553), 0x380, { 0x40, 0x38, 0x2D, 0xC9, 0x6F, 0x17, 0x05 }, 7 },
             ContractSite{ "CharGen.outputConstructorCall", REL::ID(69538), 0xA7, { 0x48, 0x8D, 0x8F, 0x90, 0x5B, 0x00, 0x00, 0xE8, 0x6D, 0xD2, 0x00, 0x00 }, 12 },
@@ -45,18 +58,6 @@ namespace Runtime
         using FinalizeComposite = void (*)(void*);
         using DestroyRequests = void (*)(void*);
 
-        // Optional Steam 1.16.244 renderer queue. Read the loaded V5 table
-        // without invoking the required-ID lookup on an absent capability.
-        struct AddressTable : REL::IDDB
-        {
-            static std::span<const std::uint32_t> Offsets()
-            {
-                using View = std::span<std::uint32_t> (REL::IDDB::*)() const noexcept;
-                const auto view = static_cast<View>(&AddressTable::get_id2offset<std::uint32_t>);
-                return (REL::IDDB::GetSingleton()->*view)();
-            }
-        };
-
         using Position = PublicationTicket::Position;
         struct UpdateQueue
         {
@@ -71,11 +72,38 @@ namespace Runtime
         };
         UpdateQueue updates;
 
+        using Textures = std::array<void*, 4>;
+        // Native drain only. One owning set per configured template, independent
+        // of world references. Never release renderer resources from DLL detach.
+        std::unordered_map<std::uint32_t, Textures> templateTextures;
+
+        Textures CurrentTextures()
+        {
+            static REL::Relocation<std::uintptr_t> slots{ REL::ID(910760) };
+            Textures values{};
+            std::memcpy(values.data(), reinterpret_cast<const void*>(slots.address()), sizeof(values));
+            return values;
+        }
+
+        template <class T>
+        T ReadAt(const void* object, std::size_t offset)
+        {
+            T value;
+            std::memcpy(&value, static_cast<const std::byte*>(object) + offset, sizeof(T));
+            return value;
+        }
+
+        template <class T>
+        T Virtual(const void* object, std::size_t slot)
+        {
+            return ReadAt<T>(ReadAt<void*>(object, 0), slot * sizeof(void*));
+        }
+
         UpdateQueue FindUpdateQueue()
         {
             const auto module = REX::FModule::GetExecutingModule();
             if (module.GetFileVersion() != REL::Version{ 1, 16, 244, 0 }) return {};
-            const auto offsets = AddressTable::Offsets();
+            const auto offsets = Util::AddressTable::Offsets();
             const auto data = module.GetSection(".data");
             const auto code = module.GetSection(".text");
             const auto address = [&](std::size_t id, const REX::FModuleSection& section, std::size_t bytes) {
@@ -126,6 +154,7 @@ namespace Runtime
     {
         std::array<std::byte, kOutputSize> storage{};
         PublicationTicket update;
+        Textures targets{};
         bool submitted{ false };
         bool finalized{ false };
     };
@@ -155,8 +184,17 @@ namespace Runtime
 
     bool PreflightFaceTextureCompositorContract() noexcept
     {
+        // Private render-task ABI. Confirm the mapped callees of the gated
+        // edges as well as the globals before constructing REL relocations.
+        if (REX::FModule::GetExecutingModule().GetFileVersion() != REL::Version{ 1, 16, 244, 0 } ||
+            Util::AddressTable::Offset(68105) != 0xCD5F50 || Util::AddressTable::Offset(40881) != 0x410B40 ||
+            Util::AddressTable::Offset(137322) != 0x27E4A30 || Util::AddressTable::Offset(137332) != 0x27E51E0 ||
+            Util::AddressTable::Offset(944382) != 0x61FAB90 || Util::AddressTable::Offset(910760) != 0x5EFFE58 ||
+            Util::AddressTable::Offset(910759) != 0x5EFFE50 || Util::AddressTable::Offset(1141378) != 0x5EFFE90 ||
+            Util::AddressTable::Offset(69597) != 0xD8C0E0) return false;
         bool valid = true;
         for (const auto& site : kContractSites) {
+            if (!Util::AddressTable::Offset(site.functionID.id())) return false;
             const REL::Relocation<std::uintptr_t> location{ site.functionID, site.offset };
             if (std::memcmp(reinterpret_cast<const void*>(location.address()), site.expected.data(), site.size) != 0) {
                 REX::CRITICAL("[FaceTextureCompositor] byte gate failed at '{}' (Address Library ID {} + 0x{:X})",
@@ -241,6 +279,7 @@ namespace Runtime
         }
 
         a_composite->submitted = true;
+        a_composite->targets = CurrentTextures();
         REX::DEBUG("[FaceTextureCompositor] submitted {} generated face-texture requests for base=0x{:08X} layers={} loadOrderIndex=0x{:04X} ownerReferences={}",
             requestCount, a_npc->GetFormID(), a_npc->tintAVMData.size(), a_npc->loadOrderIndex, OwnerReferenceCount(a_composite));
         return true;
@@ -263,6 +302,7 @@ namespace Runtime
         }
 
         static REL::Relocation<FinalizeComposite> finalize{ REL::ID(69634) };
+        if (a_composite->targets != CurrentTextures()) return false;
         const auto before = UpdateQueue::Read(updates.published);
         finalize(a_composite->storage.data());
         a_composite->update = PublicationTicket::Capture(before, UpdateQueue::Read(updates.published));
@@ -287,5 +327,67 @@ namespace Runtime
 
         static REL::Relocation<std::uint8_t*> publicationBusy{ REL::ID(1141378) };
         return *publicationBusy == 0;
+    }
+
+    bool RetainFaceTextures(FaceTextureComposite* output, std::uint32_t id)
+    {
+        if (!output || !output->finalized || !InsideNativeDrain("retain face textures") ||
+            output->targets != CurrentTextures() || std::ranges::find(output->targets, nullptr) != output->targets.end())
+            return false;
+        auto& textures = templateTextures[id];
+        for (auto* item : output->targets)
+            _InterlockedIncrement(reinterpret_cast<volatile long*>(static_cast<std::byte*>(item) + 0x14));
+        for (auto* item : std::exchange(textures, output->targets)) {
+            if (item) Virtual<void (*)(void*)>(item, 1)(item);
+        }
+        return true;
+    }
+
+    RE::NiPointer<RE::NiAVObject> FindFaceGeometry(RE::Actor& actor, RE::TESNPC& base)
+    {
+        if (!InsideNativeDrain("face lookup")) return {};
+        RE::NiPointer<RE::NiAVObject> root;
+        {
+            auto data = actor.loadedData.LockRead();
+            if (*data) root = (*data)->data3D;
+        }
+        if (!root) return {};
+        static REL::Relocation<RE::BGSHeadPart* (*)(RE::TESNPC*, unsigned)> getPart{ REL::ID(68105) };
+        const auto* part = getPart(&base, 1);
+        if (!part || part->formEditorID.empty()) return {};
+        static_assert(offsetof(RE::BGSHeadPart, formEditorID) == 0x70);
+        const RE::BSFixedString name{ part->formEditorID.c_str() };
+        auto* object = root->GetObjectByName(name);
+        if (!object || object->name != name) return {};
+        // 69662 uses vtable +0x50, then 1015376 requires the exact interned name.
+        auto* face = Virtual<RE::NiAVObject* (*)(RE::NiAVObject*)>(object, 10)(object);
+        return RE::NiPointer<RE::NiAVObject>{ face && face->name == name ? face : nullptr };
+    }
+
+    bool BindFaceTextures(std::uint32_t id, RE::NiAVObject& geometry)
+    {
+        if (!InsideNativeDrain("face material update")) return false;
+        const auto it = templateTextures.find(id);
+        if (it == templateTextures.end()) return false;
+        const auto& textures = it->second;
+        // Mirror 1015376 with the template's own handles. 40881 takes strong
+        // references to geometry and all four textures. Its task (1015375)
+        // retries pending materials and accepts a null CharGen busy signal.
+        static REL::Relocation<std::byte**> manager{ REL::ID(944382) };
+        static REL::Relocation<void* (*)(void*, std::size_t)> allocate{ REL::ID(137322) };
+        using Construct = void* (*)(void*, RE::NiAVObject*, void* const*, void* const*, void* const*, void* const*, void*);
+        static REL::Relocation<Construct> construct{ REL::ID(40881) };
+        static REL::Relocation<void (*)(void*, void*, void*)> enqueue{ REL::ID(137332) };
+        if (!*manager) return false;
+        auto* queue = *manager + 0x10;
+        auto* state = ReadAt<void*>(queue, 0x30);
+        if (!state) return false;
+        auto* storage = allocate(queue, 0xE0);
+        if (!storage) return false;
+        auto* task = construct(storage, &geometry, &textures[0], &textures[1], &textures[2], &textures[3], nullptr);
+        alignas(16) std::array<std::byte, 16> ticket{};
+        enqueue(queue, ticket.data(), task);
+        if (auto* wake = ReadAt<void*>(state, 0x238)) Virtual<void (*)(void*)>(wake, 2)(wake);
+        return true;
     }
 }

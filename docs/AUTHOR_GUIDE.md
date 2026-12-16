@@ -57,6 +57,15 @@ The runtime validates forms referenced by the preset, including its race, headpa
 CharGen JSON `Dependencies` must name every plugin used by its `Race` and `HeadParts` references, and every listed plugin must be loaded. 
 If required forms cannot be resolved, that preset is skipped.
 
+Use game-relative DDS paths such as `textures\actors\example.dds` in
+`HeadPartData[].Texture`. Identity accepts matching FaceDB entries or files
+it can open through the game's resource stream. For a custom race, export
+sliders from that race. Numeric slider IDs can differ between races.
+
+Omitting `BodyMorphRegionValues` or leaving it empty resets the target's
+body regions to neutral. Include every accessory you want to keep in
+`HeadParts`.
+
 ## Conflicts
 
 If several valid packs target the same NPC, the alphabetically earliest pack folder name wins. Comparison is case-insensitive first and does not use mod-manager priority.

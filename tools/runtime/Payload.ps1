@@ -1,3 +1,34 @@
+function Get-IdentityHairAssets([string]$Folder) {
+    $files = @{
+        'IDG_Elegant_HairCollection.esm' = '2EF0E4E97E2E1801312A70DB137EF0D1BB9B3E92D48998C3B96DE6B180389B7C'
+        'IDG_Elegant_HairCollection - Main.ba2' = '9DAAB76352D7A62BADD45609440D850D053EC18421CF0E1E7901637BB68E02F8'
+    }
+    foreach ($name in $files.Keys) {
+        $source = Join-Path $Folder $name
+        if (!(Test-Path -LiteralPath $source -PathType Leaf) -or (Get-FileHash -LiteralPath $source).Hash -cne $files[$name]) {
+            throw "[blocked] Missing or changed ELEGANT 1.4.1 fixture: $name"
+        }
+    }
+    return $files
+}
+
+function Add-IdentityHairAssets([string]$Folder, [hashtable]$Files) {
+    # Keep the same dependency in every session, including baseline and uninstall.
+    $plugins = Join-Path $script:ProfileRoot 'plugins.txt'
+    $master = 'IDG_Elegant_HairCollection.esm'
+    if ((Test-Path -LiteralPath $plugins) -and (Select-String -LiteralPath $plugins -SimpleMatch $master -Quiet)) {
+        throw '[blocked] ELEGANT already listed in source profile. Omit -HanaAssets for an enabled installation.'
+    }
+    foreach ($name in $Files.Keys) {
+        $source = Join-Path $Folder $name
+        $dest = Join-Path $stagedModDir $name
+        [IO.File]::Copy((Resolve-Path -LiteralPath $source).Path, $dest, $false)
+        Assert-Test ((Get-FileHash -LiteralPath $dest).Hash -ceq $files[$name]) "Verified private $name"
+    }
+    [IO.File]::AppendAllText($plugins, "`r`n*$master`r`n")
+    Write-JsonFile (Join-Path $script:Run.path 'elegant.json') $files
+}
+
 function Get-IdentityRelease([string]$Path) {
     # Load only the framework binary. The observer remains a separately verified
     # test plugin and the package cannot contribute presets or extra code.

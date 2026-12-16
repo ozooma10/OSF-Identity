@@ -1,4 +1,5 @@
 #include "OverlayRuntime.h"
+#include "Config/PackScanner.h"
 #include "Util/Performance.h"
 
 #include "FaceTextureCompositor.h"
@@ -193,7 +194,7 @@ namespace Runtime
         // Posting from a drain owner can run inline. Only the independent
         // worker pump may dispatch. Never refresh in the 3D event itself.
         const std::scoped_lock lock{ m_stateMutex };
-        if (generation != m_plan.Generation() || !IDENTITY_TIME("event.observe", binding.configured, m_plan.Observe(binding))) return;
+        if (generation != m_plan.Generation() || !IDENTITY_TIME("event.observe", binding.configured, m_plan.Observe(binding, true))) return;
         m_hasPendingWork.store(IDENTITY_TIME("queue.pending", 0, m_plan.Dispatchable()), std::memory_order_release);
         if (created) {
             REX::DEBUG("[OverlayRuntime] leveled actor inherited preset: ref=0x{:08X} configuredBase=0x{:08X} runtimeBase=0x{:08X}",
@@ -285,6 +286,7 @@ namespace Runtime
             const auto started = OverlayPlan::Clock::now();
             for (unsigned completed = 1; ; ++completed) {
                 FaceTextureComposite* output{};
+                std::shared_ptr<const Config::PreparedAssignment> assignment;
                 {
                     const std::scoped_lock lock{ m_stateMutex };
                     if (!m_plan.Current(step)) return;
@@ -295,11 +297,14 @@ namespace Runtime
                         return;
                     }
                     output = m_output;
+                    assignment = m_assignments.at(step.id);
                 }
 
-                const auto result = Execute(step, output);
+                std::uintptr_t replacement{};
+                const auto result = Execute(step, output, assignment, replacement);
                 const std::scoped_lock lock{ m_stateMutex };
-                if (!IDENTITY_TIME("queue.finish", step.id, m_plan.Finish(step, result))) return;
+                if (!IDENTITY_TIME("queue.finish", step.id, m_plan.Finish(step, result, OverlayPlan::Clock::now(), replacement))) return;
+                if (replacement) m_assignments.at(step.id) = std::move(assignment);
                 if (step.stage != OverlayPlan::Stage::Ready) {
                     m_output = (result == Result::Ready || result == Result::Disable) ? nullptr : output;
                 }
@@ -326,11 +331,35 @@ namespace Runtime
         }
     }
 
-    OverlayRuntime::Result OverlayRuntime::Execute(const Step& step, FaceTextureComposite*& output)
+    OverlayRuntime::Result OverlayRuntime::Execute(Step& step, FaceTextureComposite*& output,
+        std::shared_ptr<const Config::PreparedAssignment>& prepared, std::uintptr_t& replacement)
     {
         using Stage = OverlayPlan::Stage;
+        if (step.stage == Stage::Rebind && !step.configuredToken) {
+            // Main Menu can retire all plugin forms. Reuse only owned input,
+            // never a race, head part or texture carrier from the prior world.
+            if (!Current(step)) return Result::Wait;
+            auto* npc = Config::ResolveTarget(prepared->target, RE::TESDataHandler::GetSingleton());
+            if (!npc || npc->GetFormID() != step.id) return Result::Disable;
+            auto fresh = std::make_shared<Config::PreparedAssignment>(Config::PreparedAssignment{
+                .target = prepared->target, .baseFormID = step.id, .packID = prepared->packID,
+                .presetPath = prepared->presetPath, .preset = prepared->preset,
+                .dependencies = Config::ResolveAppearanceDependencies(prepared->preset, npc)
+            });
+            if (!Current(step)) return Result::Wait;
+            if (!fresh->dependencies.Complete() ||
+                ApplyPresetToNPC(npc, fresh->preset, fresh->dependencies, false,
+                    fresh->dependencies.avmLayers.empty(), nullptr) != Application::Applied) {
+                REX::WARN("[OverlayRuntime] could not restore preset after reset for base=0x{:08X}", step.id);
+                return Result::Disable;
+            }
+            prepared = std::move(fresh);
+            replacement = Token(npc);
+            REX::DEBUG("[OverlayRuntime] rebuilt template after reset for base=0x{:08X}", step.id);
+            return Result::Ready;
+        }
         auto* target = RE::TESForm::LookupByID<RE::TESNPC>(step.id);
-        const auto& assignment = *m_assignments.at(step.id);
+        const auto& assignment = *prepared;
         if (!target || Token(target) != step.configuredToken) {
             REX::WARN("[OverlayRuntime] configured base=0x{:08X} changed, skipping assignment", step.id);
             return Result::Disable;
@@ -396,15 +425,20 @@ namespace Runtime
         }
 
         if (!Current(step)) return Result::Wait;
+        if (output && !RetainFaceTextures(output, step.id)) {
+            REX::WARN("[OverlayRuntime] face textures missing or superseded for base=0x{:08X}", step.id);
+            return Result::Disable;
+        }
         IDENTITY_TIME("texture.publish", step.id, EnableRuntimeGeneratedFace(target));
         REX::DEBUG("[OverlayRuntime] face-texture publication barrier cleared for base=0x{:08X} pack='{}'", step.id, assignment.packID);
         return Result::Ready;
     }
 
     OverlayRuntime::Result OverlayRuntime::ApplyActor(
-        const Step& step, RE::TESNPC& target, const Config::PreparedAssignment& assignment)
+        Step& step, RE::TESNPC& target, const Config::PreparedAssignment& assignment)
     {
         const auto& binding = step.actor;
+        if (step.bindMaterial && OverlayPlan::Clock::now() < step.nextSample) return Result::Wait;
         const bool clone = binding.base != binding.configured;
         auto* actor = RE::TESForm::LookupByID<RE::Actor>(binding.ref);
         auto* base = BaseOf(actor);
@@ -417,6 +451,26 @@ namespace Runtime
         }
 
         if (!Current(step)) return Result::Wait;
+        const bool layered = !assignment.dependencies.avmLayers.empty();
+        if (step.bindMaterial) {
+            const auto face = FindFaceGeometry(*actor, *base);
+            const auto now = OverlayPlan::Clock::now();
+            if (!step.FaceReady(Token(face.get()), now)) {
+                if (!step.Expired(now) && step.previousFace != Token(face.get())) {
+                    step.previousFace = Token(face.get());
+                    return Result::Settling;
+                }
+                if (!step.Expired(now)) return Result::Wait;
+                REX::WARN("[OverlayRuntime] face geometry unavailable for ref=0x{:08X}", binding.ref);
+                return Result::Rejected;
+            }
+            if (!Current(step)) return Result::Wait;
+            if (!BindFaceTextures(step.id, *face)) return Result::Retry;
+            REX::DEBUG("[OverlayRuntime] queued face material ref=0x{:08X} configuredBase=0x{:08X} layers={} elapsedMs={}",
+                binding.ref, step.id, assignment.dependencies.avmLayers.size(),
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - step.started).count());
+            return Result::Applied;
+        }
         if (clone) {
             // Defer the entire clone mutation until textures exist. A clone
             // unloaded during composition has no half-applied state to resume.
@@ -442,6 +496,6 @@ namespace Runtime
         REX::DEBUG("[OverlayRuntime] refreshed actor ref=0x{:08X} base=0x{:08X} pack='{}' formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
             binding.ref, binding.base, assignment.packID, beforeFormChangeFlags, base->formChangeFlags,
             static_cast<std::uint32_t>(beforeChangeFlags), static_cast<std::uint32_t>(base->changeFlags));
-        return Result::Applied;
+        return layered ? Result::Refreshed : Result::Applied;
     }
 }

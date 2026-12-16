@@ -50,6 +50,11 @@ function Invoke-IdentityReentry {
     $null = Invoke-ConsoleCommand '000059A9.moveto player'
     $again = Get-IdentitySnapshot
     Write-JsonFile "$snapshotDir\returned.json" $again
+    foreach ($key in 'sarah','andreja') {
+        $actor = $again.actors[$key]
+        Assert-Test ($actor.loaded -and $actor.ref -eq $first.actors[$key].ref -and
+            $actor.appearance.generatedFace) "$key returned with the published face"
+    }
     Assert-Test ($again.clones[0].ref -eq $first.clones[0].ref -and $again.clones[0].appearance.generatedFace -and
         $again.clones[0].appearance.faceSource -eq 0x124AD) 'The original clone recovered its configured face'
     $null = Invoke-ConsoleCommand 'player.placeatme 000124A4 1'
@@ -166,7 +171,10 @@ function Invoke-IdentityMenu {
         } { param($v) $v } 12
     }
     $before = Get-IdentityEvents
-    $null = Invoke-ConsoleCommand 'savequit'
+    if ($ExitSave) {
+        $script:Capture.extraSaves.exit = Save-IdentitySlot exit
+        Write-JsonFile "$snapshotDir\active.json" $script:Capture
+    } else { $null = Invoke-ConsoleCommand 'savequit' }
     $after = Wait-Observed 'Engine returned to Main Menu and reset the world' { Get-IdentityEvents } {
         param($v) $v.menus -gt $before.menus -and $v.resets -gt $before.resets
     } 50
@@ -203,11 +211,12 @@ function Invoke-IdentityAlternate($Menu) {
             $s.clones[0].loaded -and $s.clones[0].appearance.generatedFace
     } 30
     Write-JsonFile "$snapshotDir\alternate.json" $sample
+    # currentPlayerID can be zero for both console-named saves. Ask the
+    # engine to identify the loaded character in a fresh private save.
+    $proof = Save-IdentitySlot auto -AfterSwitch
+    $proof.source = [IO.Path]::GetFileNameWithoutExtension($AlternateSave)
+    $script:Run.lifecycle.characterSave = $proof
     $script:Run.lifecycle.alternate = $loaded
     Write-JsonFile "$snapshotDir\lifecycle.json" $script:Run.lifecycle
-    # A same-character quickload can change the high word (e.g. 0 to
-    # 0x100000000). Compare the character number used by save filenames.
-    Assert-Test (($sample.character -band 4294967295L) -ne
-        ($script:Capture.snapshot.character -band 4294967295L)) 'Main Menu loaded a different character'
     Assert-Test ((Get-FileHash -LiteralPath $AlternateSave).Hash -ceq $AlternateHash) 'Alternate source unchanged'
 }

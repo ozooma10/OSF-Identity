@@ -26,29 +26,30 @@ namespace Config
             return relative.string();
         }
 
-        RE::TESNPC* ResolveTarget(const Target& a_target, const RE::TESDataHandler* a_handler)
-        {
-            const auto plugin = FindLoadedPlugin(a_handler, a_target.plugin);
-            if (!plugin) {
-                REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin not loaded", a_target.plugin, a_target.localFormID);
-                return nullptr;
-            }
+    }
 
-            const auto runtimeFormID = EncodeRuntimeFormID(a_target.localFormID, plugin->tier, plugin->index);
-            if (!runtimeFormID) {
-                REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin {} formID out of range for plugin tier", a_target.plugin, a_target.localFormID, a_target.plugin);
-                return nullptr;
-            }
-
-            auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(*runtimeFormID);
-            if (!npc) {
-                REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin {} formID 0x{:08X} did not resolve to TESNPC", a_target.plugin, a_target.localFormID, a_target.plugin, *runtimeFormID);
-                return nullptr;
-            }
-
-            return npc;
+    RE::TESNPC* ResolveTarget(const Target& a_target, const RE::TESDataHandler* a_handler)
+    {
+        if (!a_handler) return nullptr;
+        const auto plugin = FindLoadedPlugin(a_handler, a_target.plugin);
+        if (!plugin) {
+            REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin not loaded", a_target.plugin, a_target.localFormID);
+            return nullptr;
         }
 
+        const auto runtimeFormID = EncodeRuntimeFormID(a_target.localFormID, plugin->tier, plugin->index);
+        if (!runtimeFormID) {
+            REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin {} formID out of range for plugin tier", a_target.plugin, a_target.localFormID, a_target.plugin);
+            return nullptr;
+        }
+
+        auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(*runtimeFormID);
+        if (!npc) {
+            REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin {} formID 0x{:08X} did not resolve to TESNPC", a_target.plugin, a_target.localFormID, a_target.plugin, *runtimeFormID);
+            return nullptr;
+        }
+
+        return npc;
     }
 
     std::filesystem::path DefaultPacksDirectory()

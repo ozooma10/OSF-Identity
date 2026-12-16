@@ -81,15 +81,16 @@ def appearances(sample, phase):
     return values
 
 
-def capture_phases(apply_only, control, all_saves):
+def capture_phases(apply_only, control, all_saves, exit_save=False):
+    require(not exit_save or all_saves, "Exit saves require the other slots")
     if all_saves:
         require(not apply_only and not control, "Multiple save types require a full run")
-        return ALL_SAVE_PHASES
+        return ALL_SAVE_PHASES + (tuple(f"exit-{phase}" for phase in PHASES[2:]) if exit_save else ())
     return CONTROL_PHASES if control else PHASES[:2] if apply_only else PHASES
 
 
-def compare(samples, apply_only=False, presets=None, control=False, all_saves=False):
-    phases = capture_phases(apply_only, control, all_saves)
+def compare(samples, apply_only=False, presets=None, control=False, all_saves=False, exit_save=False):
+    phases = capture_phases(apply_only, control, all_saves, exit_save)
     results = []
     first = samples["baseline"]
     winner = first["sarahPreset"]
@@ -101,12 +102,14 @@ def compare(samples, apply_only=False, presets=None, control=False, all_saves=Fa
     slots = {}
     if all_saves:
         active = samples["active"]
-        for kind, command in SLOTS.items():
+        required = dict(SLOTS, exit="savequit") if exit_save else SLOTS
+        require(set(active["extraSaves"]) == set(required), "Unscored or missing save slot")
+        for kind, command in required.items():
             slot = active["extraSaves"][kind]
             require(slot["command"] == command and re.fullmatch(kind + r"save[^/\\]*", slot["name"], re.I)
                     and digest(slot["sha256"]), f"{kind}: invalid save receipt")
             slots[kind] = slot["sha256"]
-        require(len({active["saved"], active["fixture"], *slots.values()}) == 4, "Reused save hash")
+        require(len({active["saved"], active["fixture"], *slots.values()}) == len(required) + 2, "Reused save hash")
     for label in phases:
         kind, _, phase = label.rpartition("-")
         sample = samples[label]
@@ -205,8 +208,10 @@ def score_lifecycle(directory, active):
     start, last = events["start"], events["refused"]
     checks["refusal"] = (last["refusals"] > start["refusals"] and last["loads"] == start["loads"]
                          and last["resets"] == start["resets"] and read("after-refusal") == expected)
-    for label, scales in (("pair", [125, 135]), ("quick-one", [125]),
-                          ("named-pair", [125, 135]), ("quick-two", [125])):
+    loads = [("pair", [125, 135]), ("quick-one", [125]), ("named-pair", [125, 135]), ("quick-two", [125])]
+    if "exit" in active.get("extraSaves", {}):
+        loads.append(("before-exit", [125]))
+    for label, scales in loads:
         snapshot = read(label)
         rows = snapshot["clones"]
         require(len(rows) == len(scales), f"{label}: missing or ambiguous clones")
@@ -230,7 +235,21 @@ def score_lifecycle(directory, active):
         other = read("alternate")
         require(len(other["clones"]) == 1, "Missing alternate clone")
         spawned = other["clones"][0]
-        checks["alternate"] = (other["character"] & 0xFFFFFFFF != expected["character"] & 0xFFFFFFFF
+        proof = events["characterSave"]
+        require(proof["command"] == SLOTS["auto"] and digest(proof["sha256"])
+                and proof["sha256"] not in (active["alternate"], quick["sha256"], active["saved"]),
+                "Missing fresh alternate character autosave")
+
+        def character(name):
+            match = re.match(r"^(?:auto|quick|exit)?save\d+_([0-9a-f]{8})M((?:[0-9a-f]{2})+)_", name, re.I)
+            require(match, "Missing save character identifier")
+            return int(match[1], 16), match[2].upper()
+
+        previous, source, saved = map(character, (quick["name"], proof["source"], proof["name"]))
+        # Named loads can reset the numeric ID to zero in both the manager
+        # and the next save. Require distinct names and match the pinned file.
+        require(previous[1] != source[1], "Choose an alternate character with a different name")
+        checks["alternate"] = (saved[1] == source[1] and saved[0] in (0, source[0])
                                and other["cell"] != 0
                                and events["alternate"]["loads"] == menu["loads"] + 1
                                and spawned["loaded"] is True and spawned["appearance"] == clone["appearance"])
@@ -240,24 +259,30 @@ def score_lifecycle(directory, active):
         require(len(held["clones"]) == len(returned["clones"]) == 1, "Missing recovery actor")
         checks["reentry"] = (held["cell"] == returned["cell"] == fault["cell"] != fault["away"]
                              and held["clones"][0]["ref"] == clone["ref"]
-                             and returned["clones"][0] == clone)
+                             and returned["clones"][0] == clone
+                             and all(returned["actors"][key] == expected["actors"][key]
+                                     and returned["actors"][key]["loaded"] is True
+                                     for key in ("sarah", "andreja")))
         post = read("timeout")
         checks["timeout"] = (post["timeoutBaseGenerated"] is False and fault["timeoutBase"] == 0x124A4
                              and post["actors"]["json"]["appearance"] == expected["actors"]["json"]["appearance"])
     return checks
 
 
-def score(directory, apply_only=False, control=False, all_saves=False):
+def score(directory, apply_only=False, control=False, all_saves=False, exit_save=False):
     report = {"skipped": PHASES[2:] if apply_only else [], "checks": []}
     try:
-        if not control and not apply_only and not all_saves:
-            all_saves = "extraSaves" in json.loads((directory / "active.json").read_text(encoding="utf-8-sig"))
-        phases = capture_phases(apply_only, control, all_saves)
+        if not control and not apply_only:
+            active = json.loads((directory / "active.json").read_text(encoding="utf-8-sig"))
+            all_saves = all_saves or "extraSaves" in active
+            exit_save = exit_save or "exit" in active.get("extraSaves", {})
+            require(not exit_save or active.get("lifecycle"), "Exit save requires a measured menu reset")
+        phases = capture_phases(apply_only, control, all_saves, exit_save)
         report["phases"] = phases
         inputs = {p: json.loads((directory / f"{p}.json").read_text(encoding="utf-8-sig")) for p in phases}
         report["sarahPreset"] = None if control else inputs["baseline"]["sarahPreset"]
         presets = nexus.load_staged(directory.parent / "packs") if report["sarahPreset"] in nexus.PRESETS else None
-        report["checks"] = compare(inputs, apply_only, presets, control, all_saves)
+        report["checks"] = compare(inputs, apply_only, presets, control, all_saves, exit_save)
         passed = all(r["passed"] for r in report["checks"])
         if not control and not apply_only:
             live = {}
@@ -284,7 +309,8 @@ if __name__ == "__main__":
     mode.add_argument("--apply-only", action="store_true")
     mode.add_argument("--control", action="store_true")
     mode.add_argument("--all-saves", action="store_true")
+    parser.add_argument("--exit-save", action="store_true")
     args = parser.parse_args()
-    result = score(args.directory, args.apply_only, args.control, args.all_saves)
+    result = score(args.directory, args.apply_only, args.control, args.all_saves, args.exit_save)
     print(json.dumps(result, indent=2))
     raise SystemExit({"passed": 0, "failed": 1, "blocked": 2}[result["outcome"]])

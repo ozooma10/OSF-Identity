@@ -349,6 +349,10 @@ int main(const int a_argc, char* a_argv[])
           "non-quantized CharGen JSON tint intensity rejected");
 
     jsonModified = charGenJsonText;
+    Check(ReplaceOnce(jsonModified, "textures/actors/", "textures/../") && RejectsCharGenJson(jsonModified),
+          "CharGen JSON texture traversal rejected before resource lookup");
+
+    jsonModified = charGenJsonText;
     Check(ReplaceOnce(jsonModified, R"("Type": 1)", R"("Type": 3)") && RejectsCharGenJson(jsonModified),
           "unsupported CharGen JSON AVM type rejected");
 

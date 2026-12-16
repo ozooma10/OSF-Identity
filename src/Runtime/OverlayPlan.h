@@ -21,7 +21,7 @@ namespace Runtime
         using ID = std::uint32_t;
         using Clock = std::chrono::steady_clock;
         enum class Stage { Dormant, Submit, Compose, Publish, Rebind, Ready, Disabled };
-        enum class Result { Wait, Submitted, Finalized, Ready, Applied, Unloaded, Retry, Rejected, Disable };
+        enum class Result { Wait, Submitted, Finalized, Ready, Refreshed, Settling, Applied, Unloaded, Retry, Rejected, Disable };
         enum class Transition { BeginLoad, Refused, Loaded, Reset };
 
         struct Binding
@@ -44,6 +44,17 @@ namespace Runtime
             Clock::time_point started{};
             unsigned attempt{};
             bool barrierArmed{};
+            bool bindMaterial{};
+            std::uintptr_t previousFace{};
+            Clock::time_point firstSeen{};
+            Clock::time_point nextSample{};
+
+            bool FaceReady(std::uintptr_t current, Clock::time_point now) const noexcept
+            {
+                // Native materials can overwrite an early update even after
+                // the refreshed mesh exists. Restart on every mesh change.
+                return current && current == previousFace && now - firstSeen >= std::chrono::milliseconds(400);
+            }
 
             bool Expired(Clock::time_point now) const noexcept
             {
@@ -59,7 +70,7 @@ namespace Runtime
             slot.stage = layerCount ? Stage::Dormant : Stage::Ready;
         }
 
-        bool Observe(const Binding& actor)
+        bool Observe(const Binding& actor, bool new3D = false)
         {
             auto it = slots.find(actor.configured);
             if (it == slots.end() || it->second.stage == Stage::Disabled) return false;
@@ -67,9 +78,12 @@ namespace Runtime
                 return deferred.insert_or_assign(actor.ref, actor).second;
             }
             auto& slot = it->second;
-            if (slot.stage == Stage::Ready && actor.configured == actor.base) return false;
-            if (const auto seen = finished.find(actor.ref); seen != finished.end() && seen->second.actor == actor)
-                return false;
+            bool bindOnly = slot.stage == Stage::Ready && actor.configured == actor.base;
+            if (const auto seen = finished.find(actor.ref); seen != finished.end() && seen->second.actor == actor) {
+                if (seen->second.result != Result::Applied) return false;
+                bindOnly = true;
+            }
+            if (bindOnly && (!new3D || !slot.layers)) return false;
             if (inFlight && checking == actor) {
                 // A new 3D event can race the unloaded check. Remember it
                 // only until that check finishes. Self-refreshes coalesce.
@@ -79,9 +93,11 @@ namespace Runtime
             for (const auto& pending : slot.waiting) {
                 if (pending.actor == actor) return false;
             }
-            slot.waiting.push_back({ actor });
-            if (slot.stage == Stage::Dormant) slot.stage = Stage::Submit;
-            if (slot.waiting.size() == 1 && slot.stage != Stage::Rebind)
+            slot.waiting.push_back({ actor, 0, bindOnly, 0, Clock::now() });
+            if (slot.stage == Stage::Dormant) {
+                slot.stage = slot.token ? Stage::Submit : Stage::Rebind;
+                Enqueue(actor.configured, slot);
+            } else if (slot.waiting.size() == 1 && slot.stage != Stage::Rebind)
                 Enqueue(actor.configured, slot);
             return true;
         }
@@ -109,10 +125,17 @@ namespace Runtime
                 for (auto& [id, slot] : slots) {
                     slot.next = 0;
                     slot.waiting.clear();
+                    // A reset can replace the entire form table, even if the
+                    // allocator reuses addresses. Re-resolve every template.
+                    if (reset) {
+                        slot.token = 0;
+                        slot.stage = Stage::Dormant;
+                        continue;
+                    }
                     // Loading can restore the on-disk flag on plugin-owned
                     // forms even when no actor 3D event is emitted for them.
-                    if (slot.stage == Stage::Ready || slot.stage == Stage::Rebind)
-                        slot.stage = reset ? Stage::Ready : Stage::Rebind;
+                    if (!slot.token || slot.stage == Stage::Ready || slot.stage == Stage::Rebind)
+                        slot.stage = Stage::Rebind;
                     else if (slot.stage != Stage::Disabled)
                         slot.stage = Stage::Dormant;
                     if (slot.stage == Stage::Rebind) Enqueue(id, slot);
@@ -122,7 +145,7 @@ namespace Runtime
                 deferred.clear();
             } else {
                 loading = false;
-                for (const auto& [id, ref] : deferred) Observe(ref);
+                for (const auto& [id, ref] : deferred) Observe(ref, true);
                 deferred.clear();
                 if (retire && submit.head != submit.tail) OrderLoadSubmissions();
             }
@@ -174,7 +197,8 @@ namespace Runtime
         std::uint64_t Generation() const noexcept { return generation; }
         bool Loading() const noexcept { return loading; }
 
-        bool Finish(const Step& step, Result result, Clock::time_point now = Clock::now())
+        bool Finish(const Step& step, Result result, Clock::time_point now = Clock::now(),
+                    std::uintptr_t replacement = 0)
         {
             if (!Current(step)) return false;
             auto& slot = slots.at(step.id);
@@ -182,6 +206,8 @@ namespace Runtime
             switch (result) {
             case Result::Wait:
                 if (slot.stage == Stage::Publish) slot.barrierArmed = true;
+                if (step.bindMaterial && now >= step.nextSample)
+                    slot.waiting.front().nextSample = now + std::chrono::milliseconds(50);
                 break;
             case Result::Submitted:
                 slot.stage = Stage::Compose;
@@ -195,6 +221,15 @@ namespace Runtime
                 break;
             case Result::Ready:
                 slot.stage = Stage::Ready;
+                if (step.stage == Stage::Rebind && !step.configuredToken) {
+                    slot.token = replacement;
+                    if (!replacement) {
+                        slot.stage = Stage::Disabled;
+                        slot.waiting.clear();
+                    } else if (slot.layers) {
+                        slot.stage = slot.waiting.empty() ? Stage::Dormant : Stage::Submit;
+                    }
+                }
                 active = 0;
                 break;
             case Result::Disable:
@@ -205,6 +240,15 @@ namespace Runtime
             case Result::Unloaded:
                 // An unloaded actor is still eligible on its next 3D event.
                 if (!observedAgain) slot.waiting.pop_front();
+                break;
+            case Result::Refreshed:
+                slot.waiting.front().bindMaterial = true;
+                slot.waiting.front().started = now;
+                break;
+            case Result::Settling:
+                slot.waiting.front().previousFace = step.previousFace;
+                slot.waiting.front().firstSeen = now;
+                slot.waiting.front().nextSample = now + std::chrono::milliseconds(50);
                 break;
             case Result::Retry:
                 if (++slot.waiting.front().failures < maxAttempts) break;
@@ -221,7 +265,8 @@ namespace Runtime
             if (step.stage == Stage::Submit && slot.stage != Stage::Submit) Pop(submit, slot);
             if (step.stage == Stage::Rebind && slot.stage != Stage::Rebind) Pop(rebind, slot);
             if (step.stage == Stage::Ready) Pop(ready, slot);
-            if (slot.stage == Stage::Ready && !slot.waiting.empty()) Enqueue(step.id, slot);
+            if ((slot.stage == Stage::Ready && !slot.waiting.empty()) ||
+                (step.stage == Stage::Rebind && slot.stage == Stage::Submit)) Enqueue(step.id, slot);
             return true;
         }
 
@@ -248,6 +293,11 @@ namespace Runtime
             if (servedReady) {
                 step.actor = slot.waiting.front().actor;
                 step.attempt = slot.waiting.front().failures + 1;
+                step.bindMaterial = slot.waiting.front().bindMaterial;
+                step.previousFace = slot.waiting.front().previousFace;
+                step.firstSeen = slot.waiting.front().firstSeen;
+                step.nextSample = slot.waiting.front().nextSample;
+                step.started = slot.waiting.front().started;
             }
             inFlight = step.serial;
             checking = step.actor;
@@ -256,7 +306,16 @@ namespace Runtime
         }
 
         void Cancel() noexcept { ++generation; inFlight = 0; }
-        struct Request { Binding actor; unsigned failures{}; };
+        struct Request
+        {
+            Binding actor;
+            unsigned failures{};
+            bool bindMaterial{};
+            std::uintptr_t previousFace{};
+            Clock::time_point started{};
+            Clock::time_point firstSeen{};
+            Clock::time_point nextSample{};
+        };
         struct Receipt { Binding actor; Result result; };
         struct Slot
         {
