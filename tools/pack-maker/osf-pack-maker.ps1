@@ -602,6 +602,7 @@ function Invoke-InstallZip {
     $packNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $stagedEntries = [Collections.Generic.List[object]]::new()
     $presetCount = 0
+    $hasFomodMetadata = $false
     $archive = [IO.Compression.ZipFile]::OpenRead($zipFull)
     try {
         foreach ($entry in $archive.Entries) {
@@ -621,6 +622,10 @@ function Invoke-InstallZip {
             $entryExt = [IO.Path]::GetExtension($rel)
             if ($entryExt -and $disallowedPackExtensions.Contains($entryExt)) {
                 throw "Refusing to install disallowed binary/script/plugin entry from pack archive: $norm"
+            }
+            if ($rel -ieq 'fomod/info.xml' -or $rel -ieq 'fomod/ModuleConfig.xml') {
+                $hasFomodMetadata = $true
+                continue
             }
             if (-not $rel.StartsWith('SFSE/Plugins/OSFIdentity/Packs/', [StringComparison]::OrdinalIgnoreCase)) {
                 throw "Unexpected entry outside SFSE/Plugins/OSFIdentity/Packs/ in pack archive: $norm"
@@ -671,6 +676,7 @@ function Invoke-InstallZip {
     try {
         foreach ($entry in $archive2.Entries) {
             if ($entry.Name -eq '') { continue }
+            if (-not $relByFullName.ContainsKey($entry.FullName)) { continue }
             $rel = $relByFullName[$entry.FullName]
             $destPath = Join-Path $destModDir ($rel -replace '/', '\')
             Assert-UnderPath -Path $destPath -AllowedRoot $destModDir -Label 'installed mod directory'
@@ -686,6 +692,9 @@ function Invoke-InstallZip {
     }
 
     Write-Host "[OK] Installed $presetCount preset(s) into MO2 mod folder: $destModDir" -ForegroundColor Green
+    if ($hasFomodMetadata) {
+        Write-Host 'Note: This pack includes a FOMOD installer. Installed all NPCs; install the ZIP directly through MO2 to pick individual NPCs.' -ForegroundColor Cyan
+    }
     Write-Host ''
     [void](Invoke-CheckConflicts -OverrideModsPath $targetMods)
 }

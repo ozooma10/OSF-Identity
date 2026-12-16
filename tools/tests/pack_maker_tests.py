@@ -365,12 +365,13 @@ process.stdout.write(JSON.stringify(files));
                 )
                 self.assertNotEqual(proc_dup.returncode, 0)
 
-                # Malicious pack ZIPs (pack name '.', disallowed binary, outside Packs/) must fail closed even with -Force
+                # Malicious pack ZIPs (pack name '.', disallowed binary, outside Packs/, stray fomod file) must fail closed even with -Force
                 sentinel = fake_mo2 / "EarlierMod" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Earlier_Sarah" / "Starfield.esm" / "00005983.npc"
                 for bad_name, bad_entry in [
                     ("dot_pack.zip", "SFSE/Plugins/OSFIdentity/Packs/./Starfield.esm/00005983.json"),
                     ("outside.zip", "evil.txt"),
                     ("dll_leak.zip", "SFSE/Plugins/OSFIdentity/Packs/GoodPack/evil.dll"),
+                    ("fomod_stray.zip", "fomod/stray.txt"),
                     ("traversal.zip", "SFSE/Plugins/OSFIdentity/Packs/GoodPack/../../escape.txt"),
                 ]:
                     bad_zip = sh_root / bad_name
@@ -387,6 +388,26 @@ process.stdout.write(JSON.stringify(files));
                     )
                     self.assertNotEqual(proc_bad.returncode, 0, f"{sh} should reject {bad_name}")
                     self.assertTrue(sentinel.exists(), f"{sh} must not delete existing mods when rejecting {bad_name}")
+
+                # Valid FOMOD pack ZIP installs all NPCs cleanly without copying fomod/*.xml into MO2 mod root
+                fomod_zip = sh_root / "Fomod_Pack.zip"
+                with zipfile.ZipFile(fomod_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    zf.writestr("fomod/info.xml", "<fomod><Name>Fomod_Pack</Name></fomod>")
+                    zf.writestr("fomod/ModuleConfig.xml", "<config><moduleName>Fomod_Pack</moduleName></config>")
+                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Fomod_Pack/Starfield.esm/00005983.json", SARAH_JSON.read_bytes())
+                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Fomod_Pack/Starfield.esm/000059A7.npc", ANDREJA_NPC.read_bytes())
+                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Fomod_Pack/README.txt", "FOMOD pack readme")
+                proc_fomod = subprocess.run(
+                    [sh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script), "-InstallZip", str(fomod_zip), "-ModsPath", str(fake_mo2), "-GameDataPath", str(fake_data)],
+                    cwd=str(REPO_ROOT),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc_fomod.returncode, 0, f"{sh}: {proc_fomod.stdout}\n{proc_fomod.stderr}")
+                self.assertIn("includes a FOMOD installer", proc_fomod.stdout)
+                self.assertTrue((fake_mo2 / "Fomod_Pack" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Fomod_Pack" / "Starfield.esm" / "00005983.json").exists())
+                self.assertFalse((fake_mo2 / "Fomod_Pack" / "fomod").exists(), f"{sh} must not copy fomod/ metadata into MO2 mod dir")
 
                 # -CheckConflicts ordinal ASCII ordering matches C++ AssignmentSelection.cpp ('a-z' < 'a_z' < 'aa')
                 # and JSON without Dependencies property does not crash under Set-StrictMode.
