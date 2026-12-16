@@ -12,10 +12,8 @@ namespace Config
     struct PreparedAssignment
     {
         Target target;
-        RE::TESFormID baseFormID {0};
         std::string packID;
-        std::filesystem::path presetPath;
-        AppearancePreset preset;
+        std::shared_ptr<const AppearancePreset> preset;
         ResolvedAppearanceDependencies dependencies;
     };
 

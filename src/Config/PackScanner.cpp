@@ -1,4 +1,5 @@
 #include <filesystem>
+#include <unordered_map>
 #include "Util/Performance.h"
 #include "./AssignmentSelection.h"
 #include "./Config.h"
@@ -14,42 +15,55 @@ namespace Config
         struct Candidate
         {
             RE::TESFormID baseFormID{ 0 };
+            std::filesystem::path presetPath;
             std::shared_ptr<const PreparedAssignment> assignment;
         };
 
-        std::string RelativeLogPath(const std::filesystem::path& a_path, const std::filesystem::path& a_packsRoot)
+        struct ShadowedEntry
         {
-            const auto relative = a_path.lexically_normal().lexically_relative(a_packsRoot.lexically_normal());
+            RE::TESFormID baseFormID{ 0 };
+            Target target;
+            std::string packID;
+            std::filesystem::path presetPath;
+            std::size_t winnerIndex{ 0 };
+        };
+
+        std::string RelativeLogPath(const std::filesystem::path& a_path, const std::filesystem::path& a_normalizedRoot)
+        {
+            const auto relative = a_path.lexically_normal().lexically_relative(a_normalizedRoot);
             if (relative.empty() || relative == "." || *relative.begin() == "..") {
                 return a_path.filename().string();
             }
             return relative.string();
         }
 
+        RE::TESNPC* ResolveTargetWithPlugin(const Target& a_target, const std::optional<LoadedPlugin>& a_plugin)
+        {
+            if (!a_plugin) {
+                REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin not loaded", a_target.plugin, a_target.localFormID);
+                return nullptr;
+            }
+
+            const auto runtimeFormID = EncodeRuntimeFormID(a_target.localFormID, a_plugin->tier, a_plugin->index);
+            if (!runtimeFormID) {
+                REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin {} formID out of range for plugin tier", a_target.plugin, a_target.localFormID, a_target.plugin);
+                return nullptr;
+            }
+
+            auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(*runtimeFormID);
+            if (!npc) {
+                REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin {} formID 0x{:08X} did not resolve to TESNPC", a_target.plugin, a_target.localFormID, a_target.plugin, *runtimeFormID);
+                return nullptr;
+            }
+
+            return npc;
+        }
     }
 
     RE::TESNPC* ResolveTarget(const Target& a_target, const RE::TESDataHandler* a_handler)
     {
         if (!a_handler) return nullptr;
-        const auto plugin = FindLoadedPlugin(a_handler, a_target.plugin);
-        if (!plugin) {
-            REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin not loaded", a_target.plugin, a_target.localFormID);
-            return nullptr;
-        }
-
-        const auto runtimeFormID = EncodeRuntimeFormID(a_target.localFormID, plugin->tier, plugin->index);
-        if (!runtimeFormID) {
-            REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin {} formID out of range for plugin tier", a_target.plugin, a_target.localFormID, a_target.plugin);
-            return nullptr;
-        }
-
-        auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(*runtimeFormID);
-        if (!npc) {
-            REX::WARN("[PackScanner] assignment skipped: target {}:{} plugin {} formID 0x{:08X} did not resolve to TESNPC", a_target.plugin, a_target.localFormID, a_target.plugin, *runtimeFormID);
-            return nullptr;
-        }
-
-        return npc;
+        return ResolveTargetWithPlugin(a_target, FindLoadedPlugin(a_handler, a_target.plugin));
     }
 
     std::filesystem::path DefaultPacksDirectory()
@@ -61,14 +75,12 @@ namespace Config
     PreparedAssignmentMap RunScan(const std::filesystem::path& a_packsRoot)
     {
         IDENTITY_SCOPE("startup.scan", 0);
+        const auto normalizedRoot = a_packsRoot.lexically_normal();
         const auto discovery = IDENTITY_TIME("startup.discover", 0, DiscoverPacks(a_packsRoot));
 
-        for(const auto& issue : discovery.issues)
-        {
-            REX::WARN("[PackScanner] discovery issue: {}:{}: {} ({})", RelativeLogPath(issue.path, a_packsRoot), issue.offset, issue.code, issue.message);
+        for (const auto& issue : discovery.issues) {
+            REX::WARN("[PackScanner] discovery issue: {}:{}: {} ({})", RelativeLogPath(issue.path, normalizedRoot), issue.offset, issue.code, issue.message);
         }
-
-        std::vector<Candidate> candidates;
 
         const auto* handler = RE::TESDataHandler::GetSingleton();
         if (!handler) {
@@ -76,40 +88,60 @@ namespace Config
             return {};
         }
 
+        const PluginLookupCache pluginCache{ handler };
+        ResolverContext resolverContext{ &pluginCache };
+
+        std::vector<Candidate> candidates;
+        std::vector<ShadowedEntry> shadowed;
+        std::unordered_map<RE::TESFormID, std::size_t> winnerByBase;
+
         for (const auto& pack : discovery.packs) {
             for (const auto& assignment : pack.assignments) {
-                auto* npc = IDENTITY_TIME("startup.target", 0, ResolveTarget(assignment.target, handler));
+                auto* npc = IDENTITY_TIME("startup.target", 0, ResolveTargetWithPlugin(assignment.target, pluginCache.Find(assignment.target.plugin)));
                 if (!npc) {
+                    continue;
+                }
+
+                const auto baseFormID = npc->GetFormID();
+                // DiscoverPacks returns packs in alphabetical priority order. Once an earlier
+                // pack produces a valid assignment for a base, later packs cannot win it.
+                if (const auto existing = winnerByBase.find(baseFormID); existing != winnerByBase.end()) {
+                    shadowed.push_back(ShadowedEntry{
+                        .baseFormID = baseFormID,
+                        .target = assignment.target,
+                        .packID = pack.id,
+                        .presetPath = assignment.presetPath,
+                        .winnerIndex = existing->second
+                    });
                     continue;
                 }
 
                 auto loaded = IDENTITY_TIME("startup.read_parse", 0, LoadPreset(assignment.presetPath));
                 if (!loaded.preset) {
                     for (const auto& issue : loaded.issues) {
-                        REX::WARN("[PackScanner] preset issue: {}:{}: {} ({})", RelativeLogPath(issue.path, a_packsRoot), issue.offset, issue.code, issue.message);
+                        REX::WARN("[PackScanner] preset issue: {}:{}: {} ({})", RelativeLogPath(issue.path, normalizedRoot), issue.offset, issue.code, issue.message);
                     }
                     continue;
                 }
 
-                auto resolvedDependencies = IDENTITY_TIME("startup.dependencies", 0, ResolveAppearanceDependencies(*loaded.preset, npc));
+                auto resolvedDependencies = IDENTITY_TIME("startup.dependencies", 0, ResolveAppearanceDependencies(*loaded.preset, npc, &resolverContext));
                 if (!resolvedDependencies.Complete()) {
                     for (const auto& issue : resolvedDependencies.issues) {
                         REX::WARN("[PackScanner] preset rejected: preset='{}' unresolved dependency field='{}' value='{}' code='{}' detail='{}'",
-                            RelativeLogPath(assignment.presetPath, a_packsRoot), issue.field, issue.value, issue.code, issue.message);
+                            RelativeLogPath(assignment.presetPath, normalizedRoot), issue.field, issue.value, issue.code, issue.message);
                     }
                     continue;
                 }
 
-                const auto baseFormID = npc->GetFormID();
+                auto sharedPreset = std::make_shared<const AppearancePreset>(std::move(*loaded.preset));
                 std::shared_ptr<const PreparedAssignment> prepared = std::make_shared<const PreparedAssignment>(PreparedAssignment{
                     .target = assignment.target,
-                    .baseFormID = baseFormID,
                     .packID = pack.id,
-                    .presetPath = assignment.presetPath,
-                    .preset = std::move(*loaded.preset),
+                    .preset = std::move(sharedPreset),
                     .dependencies = std::move(resolvedDependencies)
                 });
-                candidates.push_back(Candidate{ baseFormID, prepared });
+                winnerByBase.emplace(baseFormID, candidates.size());
+                candidates.push_back(Candidate{ baseFormID, assignment.presetPath, std::move(prepared) });
             }
         }
 
@@ -126,24 +158,24 @@ namespace Config
 
         const auto selection = IDENTITY_TIME("startup.select", 0, SelectAlphabeticalAssignments(identities));
 
-        REX::INFO("[PackScanner] preset selection overview: {} valid, {} winning, {} shadowed", candidates.size(), selection.winnerIndices.size(), candidates.size() - selection.winnerIndices.size());
+        REX::INFO("[PackScanner] preset selection overview: {} valid, {} winning, {} shadowed",
+            candidates.size() + shadowed.size(), selection.winnerIndices.size(), shadowed.size() + (candidates.size() - selection.winnerIndices.size()));
 
         PreparedAssignmentMap selected;
+        selected.reserve(selection.winnerIndices.size());
         for (const auto winnerIndex : selection.winnerIndices) {
             const auto& winner = candidates[winnerIndex];
             selected.emplace(winner.baseFormID, winner.assignment);
-            REX::DEBUG("[PackScanner] preset winner: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}'", 
-                winner.baseFormID, winner.assignment->target.plugin, winner.assignment->target.localFormID, winner.assignment->packID, RelativeLogPath(winner.assignment->presetPath, a_packsRoot));
+#ifndef NDEBUG
+            REX::DEBUG("[PackScanner] preset winner: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}'",
+                winner.baseFormID, winner.assignment->target.plugin, winner.assignment->target.localFormID, winner.assignment->packID, RelativeLogPath(winner.presetPath, normalizedRoot));
+#endif
         }
-        for (std::size_t i = 0; i < candidates.size(); ++i) {
-            const auto winnerIndex = selection.winnerForCandidate[i];
-            if (i == winnerIndex) {
-                continue;
-            }
-            const auto& loser = *candidates[i].assignment;
-            const auto& winner = *candidates[winnerIndex].assignment;
+        for (const auto& loser : shadowed) {
+            const auto& winner = candidates[selection.winnerForCandidate[loser.winnerIndex]];
             REX::INFO("[PackScanner] preset loser: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}' is shadowed by alphabetically earlier pack='{}' preset='{}'",
-                candidates[i].baseFormID, loser.target.plugin, loser.target.localFormID, loser.packID, RelativeLogPath(loser.presetPath, a_packsRoot), winner.packID, RelativeLogPath(winner.presetPath, a_packsRoot));
+                loser.baseFormID, loser.target.plugin, loser.target.localFormID, loser.packID, RelativeLogPath(loser.presetPath, normalizedRoot),
+                winner.assignment->packID, RelativeLogPath(winner.presetPath, normalizedRoot));
         }
 
         return selected;

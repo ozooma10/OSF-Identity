@@ -2,8 +2,16 @@
 
 #include "./Preset.h"
 
+#include <functional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
+
 namespace Config
 {
+    class PluginLookupCache;
+
     struct DependencyIssue
     {
         std::string field;
@@ -31,5 +39,30 @@ namespace Config
         }
     };
 
-    ResolvedAppearanceDependencies ResolveAppearanceDependencies(const AppearancePreset& a_preset, RE::TESNPC* a_target);
+    struct TransparentStringHash
+    {
+        using is_transparent = void;
+
+        [[nodiscard]] std::size_t operator()(const std::string_view a_text) const noexcept
+        {
+            return std::hash<std::string_view>{}(a_text);
+        }
+    };
+
+    using BoneGroupSet = std::unordered_set<std::string, TransparentStringHash, std::equal_to<>>;
+
+    struct ResolverContext
+    {
+        struct BoneGroupCatalog
+        {
+            const RE::TESRace* race{ nullptr };
+            RE::SEX sex{ RE::SEX::kNone };
+            BoneGroupSet groups;
+        };
+
+        const PluginLookupCache* plugins{ nullptr };
+        std::vector<BoneGroupCatalog> boneCatalogs;
+    };
+
+    ResolvedAppearanceDependencies ResolveAppearanceDependencies(const AppearancePreset& a_preset, RE::TESNPC* a_target, ResolverContext* a_context = nullptr);
 }

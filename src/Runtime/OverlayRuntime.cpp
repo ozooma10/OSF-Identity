@@ -110,7 +110,7 @@ namespace Runtime
 
             const bool needsComposite = !assignment->dependencies.avmLayers.empty();
             const auto result = IDENTITY_TIME("apply.template", baseID,
-                ApplyPresetToNPC(target, assignment->preset, assignment->dependencies, false, !needsComposite, nullptr));
+                ApplyPresetToNPC(target, *assignment->preset, assignment->dependencies, false, !needsComposite, nullptr));
             if (result != Application::Applied) {
                 REX::WARN("[OverlayRuntime] failed to apply preset at startup for base=0x{:08X} pack='{}'; skipped", baseID, assignment->packID);
                 ++failedCount;
@@ -342,13 +342,12 @@ namespace Runtime
             auto* npc = Config::ResolveTarget(prepared->target, RE::TESDataHandler::GetSingleton());
             if (!npc || npc->GetFormID() != step.id) return Result::Disable;
             auto fresh = std::make_shared<Config::PreparedAssignment>(Config::PreparedAssignment{
-                .target = prepared->target, .baseFormID = step.id, .packID = prepared->packID,
-                .presetPath = prepared->presetPath, .preset = prepared->preset,
-                .dependencies = Config::ResolveAppearanceDependencies(prepared->preset, npc)
+                .target = prepared->target, .packID = prepared->packID, .preset = prepared->preset,
+                .dependencies = Config::ResolveAppearanceDependencies(*prepared->preset, npc)
             });
             if (!Current(step)) return Result::Wait;
             if (!fresh->dependencies.Complete() ||
-                ApplyPresetToNPC(npc, fresh->preset, fresh->dependencies, false,
+                ApplyPresetToNPC(npc, *fresh->preset, fresh->dependencies, false,
                     fresh->dependencies.avmLayers.empty(), nullptr) != Application::Applied) {
                 REX::WARN("[OverlayRuntime] could not restore preset after reset for base=0x{:08X}", step.id);
                 return Result::Disable;
@@ -475,7 +474,7 @@ namespace Runtime
             // Defer the entire clone mutation until textures exist. A clone
             // unloaded during composition has no half-applied state to resume.
             const auto result = IDENTITY_TIME("apply.clone", step.id,
-                ApplyPresetToNPC(base, assignment.preset, assignment.dependencies, true, true, &target));
+                ApplyPresetToNPC(base, *assignment.preset, assignment.dependencies, true, true, &target));
             if (result != Application::Applied) {
                 const bool retry = result == Application::Retry && step.attempt < OverlayPlan::maxAttempts;
                 REX::WARN("[OverlayRuntime] clone application {} ref=0x{:08X} base=0x{:08X} attempt={}",

@@ -6,6 +6,7 @@
 #include "Util/String.h"
 #include <RE/B/BSResourceNiBinaryStream.h>
 
+#include <cstring>
 #include <format>
 
 namespace Config
@@ -34,9 +35,18 @@ namespace Config
             return std::format("{}|{:X}", a_reference.plugin, a_reference.localFormID);
         }
 
-        std::optional<RE::TESFormID> ResolveFormID(ResolvedAppearanceDependencies& a_result, const std::string_view a_field, const PresetFormReference& a_reference)
+        std::optional<LoadedPlugin> LookupPlugin(const ResolverContext* a_context, const std::string_view a_plugin)
         {
-            const auto plugin = FindLoadedPlugin(RE::TESDataHandler::GetSingleton(), a_reference.plugin);
+            if (a_context && a_context->plugins) {
+                return a_context->plugins->Find(a_plugin);
+            }
+            return FindLoadedPlugin(RE::TESDataHandler::GetSingleton(), a_plugin);
+        }
+
+        std::optional<RE::TESFormID> ResolveFormID(ResolvedAppearanceDependencies& a_result, const std::string_view a_field,
+            const PresetFormReference& a_reference, const ResolverContext* a_context)
+        {
+            const auto plugin = LookupPlugin(a_context, a_reference.plugin);
             if (!plugin) {
                 AddIssue(a_result, std::string{ a_field }, a_reference.plugin, "plugin_not_loaded", "referenced plugin is not loaded");
                 return std::nullopt;
@@ -111,7 +121,7 @@ namespace Config
             }
         }
 
-        void ResolveCharGenHeadParts(ResolvedAppearanceDependencies& a_result, const AppearancePreset& a_preset, const RE::SEX a_sex)
+        void ResolveCharGenHeadParts(ResolvedAppearanceDependencies& a_result, const AppearancePreset& a_preset, const RE::SEX a_sex, const ResolverContext* a_context)
         {
             constexpr auto kUniqueSlots = static_cast<std::size_t>(RE::BGSHeadPart::HeadPartType::kEyelashes) + 1;
             std::unordered_set<const RE::BGSHeadPart*> seen;
@@ -120,7 +130,7 @@ namespace Config
             for (std::size_t i = 0; i < a_preset.headPartForms.size(); ++i) {
                 const auto field = std::format("HeadParts[{}]", i);
                 const auto& reference = a_preset.headPartForms[i];
-                const auto runtimeFormID = ResolveFormID(a_result, field, reference);
+                const auto runtimeFormID = ResolveFormID(a_result, field, reference, a_context);
                 if (!runtimeFormID) {
                     continue;
                 }
@@ -147,26 +157,65 @@ namespace Config
             }
         }
 
-        void ResolveHeadParts(ResolvedAppearanceDependencies& a_result, const AppearancePreset& a_preset, const RE::SEX a_sex)
+        void ResolveHeadParts(ResolvedAppearanceDependencies& a_result, const AppearancePreset& a_preset, const RE::SEX a_sex, const ResolverContext* a_context)
         {
             if (a_preset.sourceFormat == PresetSourceFormat::kCharGenJson) {
-                ResolveCharGenHeadParts(a_result, a_preset, a_sex);
+                ResolveCharGenHeadParts(a_result, a_preset, a_sex, a_context);
             } else {
                 ResolveCkHeadParts(a_result, a_preset, a_sex);
             }
         }
 
-        void ResolveBoneReferences(ResolvedAppearanceDependencies& a_result, const AppearancePreset& a_preset, const RE::SEX a_sex)
+        BoneGroupSet BuildBoneGroups(RE::TESRace* a_race, const RE::SEX a_sex)
         {
-            std::unordered_set<std::string> groupNames;
+            BoneGroupSet groupNames;
             constexpr std::uint32_t kMaxCatalogNames = 128;
             for (std::uint32_t i = 0; i < kMaxCatalogNames; ++i) {
-                const auto* name = a_result.race->GetBoneGroupName(a_sex, i);
+                const auto* name = a_race->GetBoneGroupName(a_sex, i);
                 if (!name) {
                     break;
                 }
                 groupNames.emplace(name->c_str());
             }
+            return groupNames;
+        }
+
+        const BoneGroupSet& GetBoneGroups(RE::TESRace* a_race, const RE::SEX a_sex, ResolverContext* a_context, BoneGroupSet& a_localStorage)
+        {
+            if (!a_context) {
+                a_localStorage = BuildBoneGroups(a_race, a_sex);
+                return a_localStorage;
+            }
+            for (const auto& entry : a_context->boneCatalogs) {
+                if (entry.race == a_race && entry.sex == a_sex) {
+                    return entry.groups;
+                }
+            }
+            a_context->boneCatalogs.push_back({ a_race, a_sex, BuildBoneGroups(a_race, a_sex) });
+            return a_context->boneCatalogs.back().groups;
+        }
+
+        bool HasShapeDescriptor(RE::TESRace* a_race, const RE::SEX a_sex, const RE::SEX a_otherSex, const std::string_view a_descriptor)
+        {
+            char stackBuf[128];
+            std::string heapBuf;
+            const char* cstr = nullptr;
+            if (a_descriptor.size() < sizeof(stackBuf)) {
+                std::memcpy(stackBuf, a_descriptor.data(), a_descriptor.size());
+                stackBuf[a_descriptor.size()] = '\0';
+                cstr = stackBuf;
+            } else {
+                heapBuf.assign(a_descriptor);
+                cstr = heapBuf.c_str();
+            }
+            return a_race->FindShapeDescriptorByName(a_sex, cstr) || a_race->FindShapeDescriptorByName(a_otherSex, cstr);
+        }
+
+        void ResolveBoneReferences(ResolvedAppearanceDependencies& a_result, const AppearancePreset& a_preset, const RE::SEX a_sex, ResolverContext* a_context)
+        {
+            BoneGroupSet localGroups;
+            const auto& groupNames = GetBoneGroups(a_result.race, a_sex, a_context, localGroups);
+            const auto otherSex = a_sex == RE::SEX::kMale ? RE::SEX::kFemale : RE::SEX::kMale;
 
             bool shapeOK = true;
             for (const auto& morph : a_preset.facialMorphSliders) {
@@ -176,11 +225,10 @@ namespace Config
                     AddIssue(a_result, "FacialMorphSliderDataA.Name", morph.name, "facial_shape_name_invalid", "name is not a descriptor/group composite");
                     continue;
                 }
-                const auto descriptorName = morph.name.substr(0, separator);
-                const auto groupName = morph.name.substr(separator + 1);
+                const auto descriptorName = std::string_view{ morph.name }.substr(0, separator);
+                const auto groupName = std::string_view{ morph.name }.substr(separator + 1);
                 // Chargen does not sex-lock archetype faces, so a real export can carry descriptors of either sex (e.g. 'male_as_md1' on a Female preset); accept whichever catalog has it.
-                const auto otherSex = a_sex == RE::SEX::kMale ? RE::SEX::kFemale : RE::SEX::kMale;
-                if (!a_result.race->FindShapeDescriptorByName(a_sex, descriptorName.c_str()) && !a_result.race->FindShapeDescriptorByName(otherSex, descriptorName.c_str())) {
+                if (!HasShapeDescriptor(a_result.race, a_sex, otherSex, descriptorName)) {
                     shapeOK = false;
                     AddIssue(a_result, "FacialMorphSliderDataA.Name", morph.name, "facial_shape_descriptor_not_found", std::format("race/sex descriptor '{}' was not found", descriptorName));
                     continue;
@@ -214,22 +262,18 @@ namespace Config
             a_result.boneReferencesComplete = ok;
         }
 
-        bool ResolveAvmModulation(ResolvedAppearanceDependencies& a_result, const PresetTintLayer& a_layer, const RE::BSFixedString& a_category)
+        void DiagnoseAvmModulationFailure(ResolvedAppearanceDependencies& a_result, const PresetTintLayer& a_layer, const RE::BSFixedString& a_category)
         {
-            if (a_layer.customColor || a_layer.modulationValue.empty()) {
-                return true;
-            }
-
             const auto* catalog = RE::BSFaceDB::FindCategoryData(a_category);
             if (!catalog) {
                 AddIssue(a_result, "PostBlendFaceCustomization.LayersA.ModulationValue", a_layer.modulationValue, "avm_modulation_catalog_not_found", std::format("layer '{}' has no FaceDB modulation catalog", a_layer.name));
-                return false;
+                return;
             }
 
             const auto entries = catalog->GetEntries();
             if (entries.empty()) {
                 AddIssue(a_result, "PostBlendFaceCustomization.LayersA.ModulationValue", a_layer.modulationValue, "avm_modulation_catalog_empty", std::format("layer '{}' AVMD catalog has no entries", a_layer.name));
-                return false;
+                return;
             }
 
             const auto found = std::ranges::any_of(entries, [&](const RE::AVMData::Entry& a_entry) {
@@ -237,9 +281,9 @@ namespace Config
             });
             if (!found) {
                 AddIssue(a_result, "PostBlendFaceCustomization.LayersA.ModulationValue", a_layer.modulationValue, "avm_modulation_not_found", std::format("name is absent from layer '{}' AVMD entries", a_layer.name));
-                return false;
+                return;
             }
-            return true;
+            AddIssue(a_result, "PostBlendFaceCustomization.LayersA.ModulationValue", a_layer.modulationValue, "avm_modulation_materialization_failed", std::format("modulation could not be materialized for layer '{}'", a_layer.name));
         }
 
         RE::Color PackAvmColor(const PresetCustomColor& a_color) noexcept
@@ -321,10 +365,6 @@ namespace Config
                     continue;
                 }
 
-                if (!ResolveAvmModulation(a_result, layer, category)) {
-                    ok = false;
-                }
-
                 RE::AVMData materialized{};
                 materialized.category = category;
                 const RE::BSFixedString value{ layer.value };
@@ -353,7 +393,7 @@ namespace Config
                     RE::AVMData::Entry modulation{};
                     if (!RE::BSFaceDB::ResolveEntry(3, category, modulationValue, modulation)) {
                         ok = false;
-                        AddIssue(a_result, "PostBlendFaceCustomization.LayersA.ModulationValue", layer.modulationValue, "avm_modulation_materialization_failed", std::format("modulation could not be materialized for layer '{}'", layer.name));
+                        DiagnoseAvmModulationFailure(a_result, layer, category);
                         continue;
                     }
                     materialized.unk10.color = modulation.color;
@@ -414,7 +454,7 @@ namespace Config
         }
     }
 
-    ResolvedAppearanceDependencies ResolveAppearanceDependencies(const AppearancePreset& a_preset, RE::TESNPC* a_target)
+    ResolvedAppearanceDependencies ResolveAppearanceDependencies(const AppearancePreset& a_preset, RE::TESNPC* a_target, ResolverContext* a_context)
     {
         ResolvedAppearanceDependencies result;
         if (!a_target) {
@@ -424,7 +464,7 @@ namespace Config
 
         bool formsOK = true;
         for (const auto& plugin : a_preset.requiredPlugins) {
-            if (!FindLoadedPlugin(RE::TESDataHandler::GetSingleton(), plugin)) {
+            if (!LookupPlugin(a_context, plugin)) {
                 formsOK = false;
                 AddIssue(result, "Dependencies", plugin, "plugin_not_loaded", "required CharGen JSON plugin is not loaded");
             }
@@ -439,7 +479,7 @@ namespace Config
                 return result;
             }
             raceValue = DescribeFormReference(*a_preset.raceForm);
-            const auto runtimeFormID = ResolveFormID(result, raceField, *a_preset.raceForm);
+            const auto runtimeFormID = ResolveFormID(result, raceField, *a_preset.raceForm, a_context);
             if (runtimeFormID) {
                 result.race = RE::TESForm::LookupByID<RE::TESRace>(*runtimeFormID);
             }
@@ -451,22 +491,22 @@ namespace Config
             return result;
         }
         if (a_target->GetRace() != result.race) {
-            formsOK = false;
             AddIssue(result, raceField, raceValue, "target_race_mismatch", "preset race differs from the target race; race transformation is out of scope");
+            return result;
         }
 
         const auto presetSex = a_preset.sex == PresetSex::kFemale ? RE::SEX::kFemale : RE::SEX::kMale;
         if (a_target->GetSex() != presetSex) {
-            formsOK = false;
             AddIssue(result, a_preset.sourceFormat == PresetSourceFormat::kCharGenJson ? "Gender" : "Sex", a_preset.sex == PresetSex::kFemale ? "Female" : "Male", "target_sex_mismatch", "preset sex differs from the target; sex transformation is out of scope");
+            return result;
         }
 
         const auto issuesBeforeHeadParts = result.issues.size();
-        ResolveHeadParts(result, a_preset, presetSex);
+        ResolveHeadParts(result, a_preset, presetSex, a_context);
         formsOK = formsOK && result.issues.size() == issuesBeforeHeadParts;
         result.formReferencesComplete = formsOK;
 
-        ResolveBoneReferences(result, a_preset, presetSex);
+        ResolveBoneReferences(result, a_preset, presetSex, a_context);
         ResolveAvmReferences(result, a_preset);
         ResolveColorReferences(result, a_preset);
         return result;
