@@ -23,6 +23,13 @@ Built for Nexus pack authors and players alike:
 - Preflight audit flags required mod plugins (.esm/.esp/.esl), face sliders
   the base game doesn't have, custom loose face textures (.dds not in vanilla
   Starfield), missing body morphs, and generic pack folder names.
+- Built-in "Inspect & tweak preset" panel and 1-click fixes: inspect hair/eye/
+  skin/body details, headparts, and face layers with RGB color swatches; fix
+  UTF-8 BOMs, wrong .json/.npc extensions, missing/duplicate Dependencies,
+  duplicate HeadParts, unquantized tint intensities, and extra face sliders
+  (distinguishing lossless 0-value sliders from non-zero ones); tweak layer
+  colors/intensities, remove unwanted layers or mod headparts, and adjust body
+  weights/regions with per-preset Reset to Original.
 - One-click "Copy Nexus BBCode" generates paste-ready Requirements & Included
   NPCs markup for your Nexus mod page.
 - Built-in "Log Inspector" tab decodes OSF Identity.log to show active winner

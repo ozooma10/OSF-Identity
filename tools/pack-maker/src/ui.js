@@ -2,7 +2,7 @@
 (function (root) {
   "use strict";
 
-  const { validator, zip, esm, logInspector } = root.OSFPackMaker;
+  const { validator, editor, zip, esm, logInspector } = root.OSFPackMaker;
   const CATALOG = JSON.parse(document.getElementById("osf-catalog-data").textContent);
 
   const GROUP_LABEL = {
@@ -120,42 +120,8 @@
     return null;
   }
 
-  function escapeRegex(s) {
-    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-
   function suggestNpcForPreset(fileName, meta) {
-    if (!meta) return null;
-    const stem = String(fileName || "").replace(/\.(json|npc)$/i, "");
-
-    // If the filename itself is a known vanilla Starfield.esm local FormID (e.g. 00005983.json), match it directly.
-    const parsedHex = validator.parseLocalFormId(stem);
-    if (parsedHex !== null && parsedHex > 0) {
-      const fidHex = validator.formatLocalFormId(parsedHex);
-      const exactSf = catalogByTarget.get(`starfield.esm:${fidHex}`);
-      if (exactSf && (!meta.sex || exactSf.s === meta.sex)) {
-        return exactSf;
-      }
-    }
-
-    const hay = `${stem} ${meta.presetName || ""}`.toLowerCase().replace(/[_\-.]+/g, " ");
-    const candidates = getAllNpcs().filter(n => !meta.sex || n.s === meta.sex);
-    const priorityOrder = candidates.filter(n => n.g === "companion" || n.g === "constellation" || n.g === "crew");
-    for (const npc of priorityOrder) {
-      const full = npc.n.toLowerCase();
-      const first = full.split(" ")[0];
-      if (hay.includes(full) || (first.length >= 4 && first !== "supervisor" && new RegExp(`\\b${escapeRegex(first)}\\b`).test(hay))) {
-        return npc;
-      }
-    }
-    for (const npc of candidates) {
-      if (npc.g !== "named" && npc.g !== "mod") continue;
-      const full = npc.n.toLowerCase();
-      if (full.length >= 5 && hay.includes(full)) {
-        return npc;
-      }
-    }
-    return null;
+    return validator.suggestNpcForPreset(fileName, meta, getAllNpcs());
   }
 
   function applyPriorityPrefix(baseName, priority) {
@@ -218,6 +184,142 @@
     };
   }
 
+  function refreshSlotDerived(slot) {
+    slot.validation = validator.validatePresetFile(slot.fileName, slot.bytes, CATALOG);
+    slot.inspection = slot.validation.ok ? editor.inspectPreset(slot.fileName, slot.bytes, CATALOG) : null;
+    slot.fixableIssues = slot.validation.ok ? [] : editor.diagnoseFixableIssues(slot.fileName, slot.bytes, slot.validation, CATALOG);
+    if (slot.validation.ok && !slot.target) {
+      slot.suggestedNpc = suggestNpcForPreset(slot.fileName, slot.validation.meta);
+    } else if (!slot.validation.ok) {
+      slot.suggestedNpc = null;
+    }
+  }
+
+  function populateSwatchStrip(host, inspection) {
+    host.replaceChildren();
+    if (!inspection || !inspection.layers) return;
+    const tinted = inspection.layers.filter(l => l.color && l.colorMode !== "untinted");
+    for (const layer of tinted.slice(0, 6)) {
+      host.appendChild(el("span", {
+        className: "swatch-dot",
+        style: `background:${layer.hex};`,
+        title: `${layer.group}: ${layer.hex.toUpperCase()} (${Math.round(layer.intensity * 100)}%)`
+      }));
+    }
+  }
+
+  function syncSlotLiveHeader(slot) {
+    const editedPill = document.querySelector(`[data-slot-edited-pill="${slot.id}"]`);
+    if (editedPill) {
+      editedPill.classList.toggle("hidden", !slot.edited);
+      editedPill.title = slot.editLog.join("\n");
+    }
+    const resetBtn = document.querySelector(`[data-slot-reset-btn="${slot.id}"]`);
+    if (resetBtn) {
+      resetBtn.classList.toggle("hidden", !slot.edited);
+    }
+    const swatchStrip = document.querySelector(`[data-slot-swatch-strip="${slot.id}"]`);
+    if (swatchStrip && slot.inspection) {
+      populateSwatchStrip(swatchStrip, slot.inspection);
+    }
+  }
+
+  function commitSlotMutation(slot, result, options) {
+    const opts = options || {};
+    if (!result || !result.ok) {
+      if (result && result.error) setToast("err", result.error);
+      return false;
+    }
+    slot.fileName = result.fileName;
+    slot.bytes = result.bytes;
+    slot.edited = true;
+    if (result.summary && slot.editLog[slot.editLog.length - 1] !== result.summary) {
+      slot.editLog.push(result.summary);
+    }
+    refreshSlotDerived(slot);
+    state.lastBuilt = null;
+    updateSuggestedPackName();
+
+    if (!opts.silentToast && result.summary) {
+      setToast("ok", `${slot.fileName}: ${result.summary}.`);
+    }
+    if (opts.rerenderCards === false) {
+      syncSlotLiveHeader(slot);
+      renderSidebar();
+    } else {
+      render();
+    }
+    return true;
+  }
+
+  function resetSlotToOriginal(slot) {
+    slot.fileName = slot.originalFileName;
+    slot.bytes = slot.originalBytes;
+    slot.edited = false;
+    slot.editLog = [];
+    refreshSlotDerived(slot);
+    state.lastBuilt = null;
+    updateSuggestedPackName();
+    setToast("ok", `Restored original "${slot.fileName}".`);
+    render();
+  }
+
+  function applySlotQuickFix(slot, fixId) {
+    const res = editor.applyQuickFix(slot.fileName, slot.bytes, fixId, CATALOG);
+    commitSlotMutation(slot, res, { rerenderCards: true });
+  }
+
+  function applyBatchQuickFixes() {
+    let fixed = 0;
+    for (const slot of state.slots) {
+      if (slot.validation.ok || !slot.fixableIssues || slot.fixableIssues.length === 0) continue;
+      // Apply up to 3 chained safe fixes (e.g. BOM -> extension -> sync deps)
+      let changed = false;
+      for (let step = 0; step < 3 && !slot.validation.ok && slot.fixableIssues.length > 0; step++) {
+        const res = editor.applyQuickFix(slot.fileName, slot.bytes, slot.fixableIssues[0].id, CATALOG);
+        if (!res.ok) break;
+        slot.fileName = res.fileName;
+        slot.bytes = res.bytes;
+        slot.edited = true;
+        if (res.summary && slot.editLog[slot.editLog.length - 1] !== res.summary) {
+          slot.editLog.push(res.summary);
+        }
+        refreshSlotDerived(slot);
+        changed = true;
+      }
+      if (changed) fixed++;
+    }
+    if (fixed > 0) {
+      state.lastBuilt = null;
+      updateSuggestedPackName();
+      setToast("ok", `Applied 1-click fixes to ${fixed} preset${fixed === 1 ? "" : "s"}.`);
+      render();
+    }
+  }
+
+  function applyBatchZeroSliderStrip() {
+    let stripped = 0;
+    for (const slot of state.slots) {
+      const ex = slot.inspection && slot.inspection.extraSliders;
+      if (!ex || ex.zeroIds.length === 0 || ex.nonZero.length > 0) continue;
+      const res = editor.stripExtraFaceSliders(slot.fileName, slot.bytes, CATALOG, { onlyZero: true });
+      if (res.ok) {
+        slot.fileName = res.fileName;
+        slot.bytes = res.bytes;
+        slot.edited = true;
+        if (res.summary) slot.editLog.push(res.summary);
+        refreshSlotDerived(slot);
+        stripped++;
+      }
+    }
+    if (stripped > 0) {
+      state.lastBuilt = null;
+      updateSuggestedPackName();
+      setToast("ok", `Stripped unused (0-value) extra face sliders from ${stripped} preset${stripped === 1 ? "" : "s"}.`);
+      render();
+    }
+  }
+
   function addPresetSlot(fileName, bytes, sourceArchive, packInfo) {
     const validation = validator.validatePresetFile(fileName, bytes, CATALOG);
     let preTarget = null;
@@ -241,11 +343,19 @@
     const slot = {
       id: state.nextId++,
       fileName,
+      originalFileName: fileName,
       sourceArchive: sourceArchive || null,
       bytes,
+      originalBytes: bytes,
+      edited: false,
+      editLog: [],
       validation,
+      inspection: validation.ok ? editor.inspectPreset(fileName, bytes, CATALOG) : null,
+      fixableIssues: validation.ok ? [] : editor.diagnoseFixableIssues(fileName, bytes, validation, CATALOG),
       target: preTarget,
       pickerOpen: !preTarget,
+      inspectorOpen: false,
+      inspectorTab: "overview",
       query: "",
       tab: "all",
       showOppositeSex: false,
@@ -605,21 +715,61 @@
     const host = $("batch-bar-host");
     host.replaceChildren();
     const matchable = state.slots.filter(s => s.validation.ok && !s.target && s.suggestedNpc);
-    if (matchable.length < 2) return;
-    host.appendChild(
-      el("div", { className: "batch-bar" },
-        el("span", null,
-          el("strong", { text: `${matchable.length} presets` }),
-          " matched NPC names automatically."
-        ),
-        el("button", {
-          type: "button",
-          id: "auto-match-all-btn",
-          className: "btn btn-sm btn-primary",
-          onClick: autoMatchAllDetected
-        }, `Auto-match ${matchable.length} detected NPCs`)
-      )
-    );
+    if (matchable.length >= 2) {
+      host.appendChild(
+        el("div", { className: "batch-bar" },
+          el("span", null,
+            el("strong", { text: `${matchable.length} presets` }),
+            " matched NPC names automatically."
+          ),
+          el("button", {
+            type: "button",
+            id: "auto-match-all-btn",
+            className: "btn btn-sm btn-primary",
+            onClick: autoMatchAllDetected
+          }, `Auto-match ${matchable.length} detected NPCs`)
+        )
+      );
+    }
+
+    const fixableSlots = state.slots.filter(s => !s.validation.ok && s.fixableIssues && s.fixableIssues.length > 0);
+    if (fixableSlots.length >= 2) {
+      host.appendChild(
+        el("div", { className: "batch-bar" },
+          el("span", null,
+            el("strong", { text: `${fixableSlots.length} presets` }),
+            " have safe 1-click fixable blockers."
+          ),
+          el("button", {
+            type: "button",
+            id: "batch-fix-all-btn",
+            className: "btn btn-sm btn-primary",
+            onClick: applyBatchQuickFixes
+          }, `Fix all ${fixableSlots.length} issues`)
+        )
+      );
+    }
+
+    const zeroOnlySliderSlots = state.slots.filter(s => {
+      const ex = s.inspection && s.inspection.extraSliders;
+      return ex && ex.zeroIds.length > 0 && ex.nonZero.length === 0;
+    });
+    if (zeroOnlySliderSlots.length >= 2) {
+      host.appendChild(
+        el("div", { className: "batch-bar" },
+          el("span", null,
+            el("strong", { text: `${zeroOnlySliderSlots.length} presets` }),
+            " have unused (0-value) extra face sliders."
+          ),
+          el("button", {
+            type: "button",
+            id: "batch-strip-zero-sliders-btn",
+            className: "btn btn-sm",
+            onClick: applyBatchZeroSliderStrip
+          }, "Strip unused sliders (lossless)")
+        )
+      );
+    }
   }
 
   function filterNpcsForSlot(slot) {
@@ -837,6 +987,501 @@
     );
   }
 
+  function renderInspectorOverview(slot, ins) {
+    const s = ins.summary;
+    const facts = [
+      ["Skin Tone", String(s.skinTone)],
+      ["Hair Color", s.hairColor || "Default"],
+      ["Eye Color", s.eyeColor || "Default"],
+      ["Eyebrows", s.eyebrowColor || "Default"],
+      ["Jewelry", s.jewelryColor || "Default"],
+      ["Teeth", s.teeth || "Default"],
+      ["Face Sculpt", `${s.shapeBlendCount} blends · ${s.additionalSliderCount} sliders`]
+    ];
+    if (s.facialHairColor) {
+      facts.splice(4, 0, ["Facial Hair", s.facialHairColor]);
+    }
+
+    const weightKeys = [
+      ["thin", "Thin"],
+      ["muscular", "Muscular"],
+      ["heavy", "Heavy"]
+    ];
+    const weightGrid = el("div", { className: "slider-grid" },
+      ...weightKeys.map(([key, label]) => {
+        const valSpan = el("span", { className: "slider-val", text: ins.weight[key].toFixed(2) });
+        const range = el("input", {
+          type: "range",
+          className: "range-input",
+          min: "0",
+          max: "1",
+          step: "0.01",
+          value: String(ins.weight[key]),
+          "aria-label": `${label} body weight`,
+          "data-weight-key": key,
+          onInput: e => {
+            const v = Number(e.target.value);
+            valSpan.textContent = v.toFixed(2);
+            const res = editor.updateBodyWeights(slot.fileName, slot.bytes, CATALOG, { [key]: v });
+            commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+          }
+        });
+        return el("div", { className: "slider-row" },
+          el("span", { className: "slider-label", text: label }),
+          range,
+          valSpan
+        );
+      })
+    );
+
+    let regionsNode;
+    if (ins.bodyMorphs.length === 5) {
+      const currentRegions = ins.bodyMorphs.slice();
+      regionsNode = el("div", { className: "inspector-section" },
+        el("div", { className: "inspector-section-head" },
+          el("span", { text: "Body Morph Regions (5)" }),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            "data-body-regions-action": "clear",
+            onClick: () => {
+              const res = editor.updateBodyMorphRegions(slot.fileName, slot.bytes, CATALOG, []);
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, "Clear (reset to neutral)")
+        ),
+        el("div", { className: "slider-grid" },
+          ...currentRegions.map((val, idx) => {
+            const valSpan = el("span", { className: "slider-val", text: val.toFixed(2) });
+            const range = el("input", {
+              type: "range",
+              className: "range-input",
+              min: "0",
+              max: "1",
+              step: "0.01",
+              value: String(val),
+              "aria-label": `Body morph region ${idx + 1}`,
+              "data-body-region-idx": String(idx),
+              onInput: e => {
+                const v = Number(e.target.value);
+                currentRegions[idx] = v;
+                valSpan.textContent = v.toFixed(2);
+                const res = editor.updateBodyMorphRegions(slot.fileName, slot.bytes, CATALOG, currentRegions);
+                commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+              }
+            });
+            return el("div", { className: "slider-row" },
+              el("span", { className: "slider-label", text: `Region ${idx + 1}` }),
+              range,
+              valSpan
+            );
+          })
+        )
+      );
+    } else {
+      regionsNode = el("div", { className: "inspector-section" },
+        el("div", { className: "inspector-section-head" },
+          el("span", { text: "Body Morph Regions" }),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm",
+            "data-body-regions-action": "init",
+            onClick: () => {
+              const res = editor.updateBodyMorphRegions(slot.fileName, slot.bytes, CATALOG, [0, 0, 0, 0, 0]);
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, "Add 5 neutral regions")
+        ),
+        el("p", { className: "inspector-note", text: "Omitted in this preset — target NPC body region sliders will reset to neutral." })
+      );
+    }
+
+    return el("div", null,
+      el("div", { className: "fact-grid" },
+        ...facts.map(([label, val]) =>
+          el("div", { className: "fact-item" },
+            el("div", { className: "fact-label", text: label }),
+            el("div", { className: "fact-value", text: val })
+          )
+        )
+      ),
+      el("div", { className: "inspector-section" },
+        el("div", { className: "inspector-section-head" },
+          el("span", { text: "Body Weight Triangle" }),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            "data-weight-reset": "neutral",
+            onClick: () => {
+              const res = editor.updateBodyWeights(slot.fileName, slot.bytes, CATALOG, { thin: 0, muscular: 0, heavy: 0 });
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, "Reset neutral")
+        ),
+        weightGrid
+      ),
+      regionsNode
+    );
+  }
+
+  function renderInspectorLayers(slot, ins) {
+    if (!ins.layers || ins.layers.length === 0) {
+      return el("div", { className: "inspector-empty", text: "No face makeup, scar, freckle, or complexion layers in this preset." });
+    }
+
+    const rows = ins.layers.map(layer => {
+      const swatch = el("span", {
+        className: `color-swatch-box${layer.colorMode === "untinted" || !layer.color ? " untinted" : ""}`,
+        style: layer.color && layer.colorMode !== "untinted" ? `background:${layer.hex};` : null,
+        title: layer.color && layer.colorMode !== "untinted"
+          ? `${layer.hex.toUpperCase()} (roughness ${layer.color.a}/255)`
+          : (layer.colorMode === "named" ? `Named tint: ${layer.modulationValue}` : "Untinted layer")
+      });
+
+      const badges = [];
+      if (layer.textureStatus === "custom") {
+        badges.push(el("span", { className: "pill warn", text: "Custom texture", title: layer.texture }));
+      } else if (layer.textureStatus === "dlc" && layer.texturePlugin) {
+        badges.push(el("span", { className: "pill accent", text: layer.texturePlugin, title: layer.texture }));
+      }
+      if (layer.colorMode === "named") {
+        badges.push(el("span", { className: "pill", text: `Tint: ${layer.modulationValue}` }));
+      } else if (layer.colorMode === "custom") {
+        badges.push(el("span", { className: "pill accent", text: "Custom RGB" }));
+      }
+
+      const subText = layer.textureFile
+        ? `${layer.name} · ${layer.textureFile}`
+        : (layer.name || "Face layer");
+
+      const controls = [];
+
+      if (layer.color && layer.colorMode !== "untinted") {
+        const hexLabel = el("code", { style: "font-size:11.5px;color:var(--steel);", text: layer.hex.toUpperCase() });
+        const picker = el("input", {
+          type: "color",
+          className: "color-picker",
+          value: layer.hex,
+          "aria-label": `${layer.group} tint color`,
+          "data-layer-color": String(layer.index),
+          onInput: e => {
+            const hex = e.target.value;
+            swatch.style.background = hex;
+            hexLabel.textContent = hex.toUpperCase();
+            const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { hex });
+            commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+          }
+        });
+        const roughInput = el("input", {
+          type: "number",
+          className: "rough-input",
+          min: "0",
+          max: "255",
+          step: "1",
+          value: String(layer.color.a),
+          "aria-label": `${layer.group} roughness (0 to 255)`,
+          title: "Roughness byte (0–255). Values 13–242 override finish; 0 or 255 uses default finish.",
+          "data-layer-rough": String(layer.index),
+          onInput: e => {
+            if (e.target.value === "") return;
+            const n = Number(e.target.value);
+            if (!Number.isFinite(n)) return;
+            const clamped = Math.max(0, Math.min(255, Math.round(n)));
+            const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { a: clamped });
+            commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+          },
+          onChange: e => {
+            const clamped = Math.max(0, Math.min(255, Math.round(Number(e.target.value) || 0)));
+            e.target.value = String(clamped);
+            const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { a: clamped });
+            commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+          }
+        });
+        controls.push(
+          el("label", { className: "color-control" }, picker, hexLabel),
+          el("label", { className: "rough-control" }, "Rough", roughInput)
+        );
+        if (ins.format === "npc") {
+          controls.push(el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            "data-layer-clear-rgb": String(layer.index),
+            onClick: () => {
+              const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { clearCustomColor: true });
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, layer.modulationValue ? `Use ${layer.modulationValue}` : "Clear RGB"));
+        }
+      } else if (ins.format === "npc") {
+        controls.push(el("button", {
+          type: "button",
+          className: "btn btn-sm",
+          "data-layer-enable-rgb": String(layer.index),
+          onClick: () => {
+            const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { enableCustomColor: true });
+            commitSlotMutation(slot, res, { rerenderCards: true });
+          }
+        }, "Custom RGB…"));
+      } else {
+        controls.push(
+          el("span", { style: "font-size:11.6px;color:var(--muted);", text: "Color map (untinted)" }),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            "data-layer-enable-rgb": String(layer.index),
+            onClick: () => {
+              const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { hex: "#b4463c", a: 255 });
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, "Add tint")
+        );
+      }
+
+      const scale = layer.intensityScale;
+      const formatReadout = steps => `${Math.round((steps / scale) * 100)}% (${steps}/${scale})`;
+      const readout = el("span", { className: "intensity-readout", text: formatReadout(layer.packedIntensity) });
+      const intensitySlider = el("input", {
+        type: "range",
+        className: "range-input",
+        min: "0",
+        max: String(scale),
+        step: "1",
+        value: String(layer.packedIntensity),
+        "aria-label": `${layer.group} intensity`,
+        "data-layer-intensity": String(layer.index),
+        onInput: e => {
+          const steps = Number(e.target.value);
+          readout.textContent = formatReadout(steps);
+          const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { packedIntensity: steps });
+          commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+        }
+      });
+
+      controls.push(
+        el("div", { className: "intensity-control" },
+          el("span", { text: "Intensity" }),
+          intensitySlider,
+          readout
+        )
+      );
+
+      return el("div", {
+        className: `layer-row${layer.textureStatus === "custom" ? " is-custom" : ""}`,
+        "data-layer-index": String(layer.index)
+      },
+        el("div", { className: "layer-top" },
+          el("div", { className: "layer-ident" },
+            swatch,
+            el("div", { style: "min-width:0;" },
+              el("div", { className: "layer-title", text: layer.group }),
+              el("div", { className: "layer-sub", text: subText, title: layer.texture || layer.name })
+            )
+          ),
+          el("div", { className: "banner-actions" },
+            ...badges,
+            el("button", {
+              type: "button",
+              className: "btn btn-sm btn-ghost",
+              "data-layer-remove": String(layer.index),
+              "aria-label": `Remove ${layer.group} layer`,
+              onClick: () => {
+                const res = editor.removeFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index);
+                commitSlotMutation(slot, res, { rerenderCards: true });
+              }
+            }, "Remove")
+          )
+        ),
+        el("div", { className: "layer-controls" }, ...controls)
+      );
+    });
+
+    return el("div", null,
+      el("p", {
+        className: "inspector-note",
+        text: ins.requiresQuantizedIntensity
+          ? "Intensities stay locked to exact 1/128 steps required by CharGenMenu presets."
+          : "Tweak makeup/scar intensities, override tints with custom RGB, or remove unwanted layers."
+      }),
+      el("div", { className: "layer-list" }, ...rows)
+    );
+  }
+
+  function renderInspectorHeadParts(slot, ins) {
+    if (!ins.headParts || ins.headParts.length === 0) {
+      return el("div", { className: "inspector-empty", text: "No headparts listed in this preset." });
+    }
+    const sorted = ins.format === "json"
+      ? [...ins.headParts].sort((a, b) => Number(b.isThirdParty) - Number(a.isThirdParty) || a.index - b.index)
+      : ins.headParts;
+
+    const noteText = ins.format === "json"
+      ? "Third-party mod headparts are highlighted in amber. Removing one automatically syncs Dependencies (if it was the hairstyle, the NPC will have no hair unless another hair is present)."
+      : "Core structural slots (Face, Eyes, Teeth) are read-only; optional slots (Hair, Eyebrows, Jewelry, Eyelashes, Facial Hair, Misc) can be cleared safely.";
+
+    return el("div", null,
+      el("p", { className: "inspector-note", text: noteText }),
+      el("div", { className: "headpart-list" },
+        ...sorted.map(hp =>
+          el("div", {
+            className: `headpart-row${hp.isThirdParty ? " is-mod" : ""}`,
+            "data-headpart-raw": hp.raw
+          },
+            el("div", { className: "headpart-main" },
+              el("span", {
+                className: `pill${hp.isThirdParty ? " warn" : ""}`,
+                text: hp.isThirdParty ? hp.plugin : hp.slotLabel
+              }),
+              el("span", { className: "headpart-ref", text: hp.raw })
+            ),
+            hp.removable ? el("button", {
+              type: "button",
+              className: "btn btn-sm btn-ghost",
+              "data-headpart-remove": `${hp.bucket}:${hp.index}`,
+              onClick: () => {
+                const res = editor.removeHeadPart(slot.fileName, slot.bytes, CATALOG, { bucket: hp.bucket, index: hp.index });
+                commitSlotMutation(slot, res, { rerenderCards: true });
+              }
+            }, hp.bucket === "unique" ? "Clear" : "Remove") : null
+          )
+        )
+      )
+    );
+  }
+
+  function renderInspectorExtraSliders(slot, ins) {
+    const ex = ins.extraSliders;
+    if (!ex || ex.all.length === 0) {
+      return el("div", { className: "inspector-empty", text: "All face sliders are standard vanilla IDs." });
+    }
+
+    const actions = [];
+    if (ex.zeroIds.length > 0 && ex.nonZero.length > 0) {
+      actions.push(el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        onClick: () => {
+          const res = editor.stripExtraFaceSliders(slot.fileName, slot.bytes, CATALOG, { onlyZero: true });
+          commitSlotMutation(slot, res, { rerenderCards: true });
+        }
+      }, `Strip ${ex.zeroIds.length} unused (0) slider${ex.zeroIds.length === 1 ? "" : "s"}`));
+    }
+    actions.push(el("button", {
+      type: "button",
+      className: `btn btn-sm${ex.nonZero.length === 0 ? " btn-primary" : ""}`,
+      onClick: () => {
+        const res = editor.stripExtraFaceSliders(slot.fileName, slot.bytes, CATALOG, { onlyZero: false });
+        commitSlotMutation(slot, res, { rerenderCards: true });
+      }
+    }, ex.nonZero.length === 0
+      ? `Strip ${ex.zeroIds.length} unused slider${ex.zeroIds.length === 1 ? "" : "s"} (lossless)`
+      : `Strip all ${ex.all.length} extra slider${ex.all.length === 1 ? "" : "s"} (may alter face)`));
+
+    return el("div", null,
+      el("p", {
+        className: "inspector-note",
+        text: ex.nonZero.length === 0
+          ? "Every extra face slider here is 0 (unused). Stripping them is completely lossless and removes the slider mod requirement."
+          : `${ex.nonZero.length} extra slider${ex.nonZero.length === 1 ? " has" : "s have"} non-zero values (shown in amber). Stripping them lets players without the slider mod load this preset, with slight face-shape changes.`
+      }),
+      el("div", { className: "extra-slider-chips" },
+        ...ex.all.map(item =>
+          el("span", {
+            className: `pill${item.isZero ? "" : " warn"}`,
+            text: item.isZero ? `ID ${item.id}: 0.00 (unused)` : `ID ${item.id}: ${item.value.toFixed(2)}`
+          })
+        )
+      ),
+      el("div", { className: "banner-actions" }, ...actions)
+    );
+  }
+
+  function renderPresetInspector(slot) {
+    if (!slot.inspection) return null;
+
+    const swatchStrip = el("span", { className: "swatch-strip", "data-slot-swatch-strip": String(slot.id) });
+    populateSwatchStrip(swatchStrip, slot.inspection);
+
+    const bodyHost = el("div", { className: "inspector-body-host" });
+
+    function populateInspectorBody() {
+      bodyHost.replaceChildren();
+      const curIns = slot.inspection;
+      if (!slot.inspectorOpen || !curIns) return;
+
+      if (slot.inspectorTab === "sliders" && curIns.extraSliders.all.length === 0) {
+        slot.inspectorTab = "overview";
+      }
+
+      const tabs = [
+        { id: "overview", label: "Overview & Body" },
+        { id: "layers", label: `Face Layers (${curIns.layers.length})` },
+        { id: "headparts", label: `HeadParts (${curIns.headParts.length})` }
+      ];
+      if (curIns.extraSliders.all.length > 0) {
+        tabs.push({ id: "sliders", label: `Extra Sliders (${curIns.extraSliders.all.length})`, warn: true });
+      }
+
+      let pane;
+      if (slot.inspectorTab === "layers") pane = renderInspectorLayers(slot, curIns);
+      else if (slot.inspectorTab === "headparts") pane = renderInspectorHeadParts(slot, curIns);
+      else if (slot.inspectorTab === "sliders") pane = renderInspectorExtraSliders(slot, curIns);
+      else pane = renderInspectorOverview(slot, curIns);
+
+      bodyHost.appendChild(
+        el("div", { className: "inspector-body" },
+          el("div", { className: "inspector-tabs", role: "tablist" },
+            ...tabs.map(t =>
+              el("button", {
+                type: "button",
+                role: "tab",
+                "aria-selected": String(slot.inspectorTab === t.id),
+                className: `tab-btn${t.warn ? " inspector-tab-warn" : ""}${slot.inspectorTab === t.id ? " active" : ""}`,
+                "data-inspector-tab": t.id,
+                onClick: () => {
+                  slot.inspectorTab = t.id;
+                  populateInspectorBody();
+                }
+              }, t.label)
+            )
+          ),
+          pane
+        )
+      );
+    }
+
+    if (slot.inspectorOpen) {
+      populateInspectorBody();
+    }
+
+    const ins = slot.inspection;
+    const summaryStats = [
+      ins.summary.hairColor ? `Hair: ${ins.summary.hairColor}` : null,
+      ins.summary.eyeColor ? `Eyes: ${ins.summary.eyeColor}` : null,
+      `Skin ${ins.summary.skinTone}`
+    ].filter(Boolean).join(" · ");
+
+    return el("details", {
+      className: "preset-inspector",
+      open: slot.inspectorOpen,
+      onToggle: e => {
+        slot.inspectorOpen = e.target.open;
+        populateInspectorBody();
+      }
+    },
+      el("summary", null,
+        el("span", { className: "inspector-summary-left" },
+          el("span", { className: "inspector-caret", "aria-hidden": "true", text: "▶" }),
+          "Inspect & tweak preset"
+        ),
+        el("span", { className: "inspector-summary-right" },
+          swatchStrip,
+          el("span", { text: summaryStats })
+        )
+      ),
+      bodyHost
+    );
+  }
+
   function renderSlots() {
     renderBatchBar();
     const host = $("preset-cards");
@@ -873,30 +1518,62 @@
           el("div", { className: "card-title-row" },
             el("span", { className: "card-filename", text: slot.fileName }),
             el("span", { className: `pill ${v.ok ? "ok" : "err"}`, text: v.ok ? "✓ Valid" : "✕ Invalid" }),
+            el("span", {
+              className: `pill accent${slot.edited ? "" : " hidden"}`,
+              "data-slot-edited-pill": String(slot.id),
+              title: slot.editLog.join("\n"),
+              text: "Edited"
+            }),
             meta ? el("span", { className: "pill", text: meta.formatLabel }) : null,
             slot.sourceArchive ? el("span", { className: "pill", text: `from ${slot.sourceArchive}` }) : null
           ),
-          el("button", {
-            type: "button",
-            className: "btn btn-sm btn-ghost",
-            "aria-label": `Remove ${slot.fileName}`,
-            onClick: () => {
-              state.slots = state.slots.filter(s => s.id !== slot.id);
-              state.lastBuilt = null;
-              updateSuggestedPackName();
-              render();
-            }
-          }, "Remove")
+          el("div", { className: "card-header-actions" },
+            el("button", {
+              type: "button",
+              className: `btn btn-sm btn-ghost${slot.edited ? "" : " hidden"}`,
+              "data-slot-reset-btn": String(slot.id),
+              "aria-label": `Reset ${slot.fileName} to original`,
+              onClick: () => resetSlotToOriginal(slot)
+            }, "Reset"),
+            el("button", {
+              type: "button",
+              className: "btn btn-sm btn-ghost",
+              "aria-label": `Remove ${slot.fileName}`,
+              onClick: () => {
+                state.slots = state.slots.filter(s => s.id !== slot.id);
+                state.lastBuilt = null;
+                updateSuggestedPackName();
+                render();
+              }
+            }, "Remove")
+          )
         )
       );
 
       if (!v.ok) {
-        for (const issue of v.issues) {
+        for (let i = 0; i < v.issues.length; i++) {
+          const issue = v.issues[i];
+          const fixes = i === 0 ? (slot.fixableIssues || []) : [];
           card.appendChild(el("div", { className: "banner err" },
-            el("strong", { text: "Cannot pack this file: " }),
-            issue.message,
-            " ",
-            el("code", { text: `[${issue.code}]` })
+            el("div", { className: "banner-row" },
+              el("div", { className: "banner-text" },
+                el("strong", { text: "Cannot pack this file: " }),
+                issue.message,
+                " ",
+                el("code", { text: `[${issue.code}]` })
+              ),
+              fixes.length > 0 ? el("div", { className: "banner-actions" },
+                ...fixes.map(fix =>
+                  el("button", {
+                    type: "button",
+                    className: "btn btn-sm btn-primary",
+                    "data-fix-id": fix.id,
+                    title: fix.description,
+                    onClick: () => applySlotQuickFix(slot, fix.id)
+                  }, fix.label)
+                )
+              ) : null
+            )
           ));
         }
         host.appendChild(card);
@@ -934,11 +1611,52 @@
       }
 
       if (meta.extraFaceSliders && meta.extraFaceSliders.length > 0) {
+        const ex = slot.inspection && slot.inspection.extraSliders;
+        const zeroCount = ex ? ex.zeroIds.length : 0;
+        const nonZeroCount = ex ? ex.nonZero.length : meta.extraFaceSliders.length;
+        const detailText = zeroCount > 0 && nonZeroCount === 0
+          ? " — All are 0 (unused). Strip them losslessly so players don't need a face slider mod."
+          : (zeroCount > 0
+              ? ` — ${zeroCount} unused (0) and ${nonZeroCount} non-zero. Players need the face slider mod (such as Facial Preset Settings), or strip them to make this vanilla-compatible.`
+              : " — Not in the base game. Players need the face slider mod used to make this preset (such as Facial Preset Settings), or OSF Identity will skip it.");
+
+        const sliderBtns = [];
+        if (zeroCount > 0 && nonZeroCount > 0) {
+          sliderBtns.push(el("button", {
+            type: "button",
+            className: "btn btn-sm",
+            "data-strip-sliders": "zero",
+            onClick: () => {
+              const res = editor.stripExtraFaceSliders(slot.fileName, slot.bytes, CATALOG, { onlyZero: true });
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, `Strip ${zeroCount} zero`));
+        }
+        sliderBtns.push(el("button", {
+          type: "button",
+          className: `btn btn-sm${nonZeroCount === 0 ? " btn-primary" : ""}`,
+          "data-strip-sliders": "all",
+          title: nonZeroCount === 0
+            ? "Removes unused 0-value extra sliders without altering face shape."
+            : "Removes all extra face sliders so vanilla players can load this preset; face shape may shift slightly.",
+          onClick: () => {
+            const res = editor.stripExtraFaceSliders(slot.fileName, slot.bytes, CATALOG, { onlyZero: false });
+            commitSlotMutation(slot, res, { rerenderCards: true });
+          }
+        }, nonZeroCount === 0
+          ? `Strip ${zeroCount} unused (lossless)`
+          : `Strip all ${meta.extraFaceSliders.length} extra`));
+
         card.appendChild(
           el("div", { className: "banner warn" },
-            el("strong", { text: `Needs extra face sliders (${meta.extraFaceSliders.length}): ` }),
-            el("code", { text: meta.extraFaceSliders.join(", ") }),
-            " — Not in the base game. Players need the face slider mod used to make this preset (such as Facial Preset Settings), or OSF Identity will skip it."
+            el("div", { className: "banner-row" },
+              el("div", { className: "banner-text" },
+                el("strong", { text: `Needs extra face sliders (${meta.extraFaceSliders.length}): ` }),
+                el("code", { text: meta.extraFaceSliders.join(", ") }),
+                detailText
+              ),
+              el("div", { className: "banner-actions" }, ...sliderBtns)
+            )
           )
         );
       }
@@ -946,6 +1664,9 @@
       for (const w of meta.warnings || []) {
         card.appendChild(el("div", { className: "banner info", text: w }));
       }
+
+      const inspectorEl = renderPresetInspector(slot);
+      if (inspectorEl) card.appendChild(inspectorEl);
 
       if (!slot.target && slot.suggestedNpc) {
         const sNpc = slot.suggestedNpc;
@@ -1112,6 +1833,15 @@
       } else {
         auditHost.appendChild(
           el("div", { className: "banner ok", text: "✓ Vanilla-assets only — no third-party hair, eye, or face-texture mods required." })
+        );
+      }
+
+      if (audit.missingBodyCount > 0) {
+        auditHost.appendChild(
+          el("div", {
+            className: "banner info",
+            text: `${audit.missingBodyCount} preset${audit.missingBodyCount === 1 ? " omits" : "s omit"} body morph regions — target NPC body region sliders will reset to neutral.`
+          })
         );
       }
 

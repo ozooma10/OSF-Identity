@@ -25,6 +25,7 @@ def build_html(pack_maker_dir: Path, repo_root: Path, out_path: Path) -> Path:
     template = (src_dir / "template.html").read_text(encoding="utf-8")
     css = (src_dir / "app.css").read_text(encoding="utf-8").strip()
     validator_js = escape_inline_script((src_dir / "validator.js").read_text(encoding="utf-8").strip())
+    editor_js = escape_inline_script((src_dir / "editor.js").read_text(encoding="utf-8").strip())
     zip_js = escape_inline_script((src_dir / "zip.js").read_text(encoding="utf-8").strip())
     esm_js = escape_inline_script((src_dir / "esm.js").read_text(encoding="utf-8").strip())
     log_inspector_js = escape_inline_script((src_dir / "log_inspector.js").read_text(encoding="utf-8").strip())
@@ -37,6 +38,7 @@ def build_html(pack_maker_dir: Path, repo_root: Path, out_path: Path) -> Path:
         "__CATALOG_SUMMARY__": summary,
         "__CATALOG_JSON__": escape_inline_script(catalog_text),
         "__VALIDATOR_JS__": validator_js,
+        "__EDITOR_JS__": editor_js,
         "__ZIP_JS__": zip_js,
         "__ESM_JS__": esm_js,
         "__LOG_INSPECTOR_JS__": log_inspector_js,

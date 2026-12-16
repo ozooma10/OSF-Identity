@@ -403,6 +403,123 @@ async function run() {
     assert.match(logUi, /Release builds log the total active winner count/);
     console.log("PASS Log Inspector UI diagnostics");
 
+    // 6. 1-click fixes (BOM + wrong extension) + Reset to Original
+    const bomFile = path.join(tmpDir, "Lin.json");
+    const linObj = JSON.parse(sarahBytes.toString("utf8"));
+    linObj.HeadPartData[0] = {
+      ...linObj.HeadPartData[0],
+      Texture: "textures/actors/human/faces/chargen/postblenddetails/lipstick1/lin_custom_mask.dds"
+    };
+    fs.writeFileSync(bomFile, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(linObj))]));
+
+    const wrongExtFile = path.join(tmpDir, "Renamed_Andreja.json");
+    fs.writeFileSync(wrongExtFile, andrejaBytes);
+
+    await loadFreshPage();
+    await setInputFiles("#file-input", [bomFile, wrongExtFile]);
+    const fixBatchText = await cdp.eval("document.getElementById('batch-bar-host').innerText");
+    assert.match(fixBatchText, /Fix all 2 issues/);
+    // Fix BOM on first card individually, then Reset and use batch fix
+    await cdp.eval("document.querySelector('[data-fix-id=\"strip_bom\"]').click()");
+    const afterBom = await cdp.eval(`(() => ({
+      firstCard: document.querySelectorAll('.preset-card')[0].innerText,
+      editedHidden: document.querySelectorAll('[data-slot-edited-pill]')[0].classList.contains('hidden')
+    }))()`);
+    assert.equal(afterBom.editedHidden, false, "Fixed preset should display Edited pill");
+    assert.match(afterBom.firstCard, /Detected Supervisor Lin/, "Lin.json should auto-match Supervisor Lin");
+
+    // Reset restores original invalid BOM state
+    await cdp.eval("document.querySelectorAll('[data-slot-reset-btn]')[0].click()");
+    const afterResetBom = await cdp.eval("document.querySelectorAll('.preset-card')[0].innerText");
+    assert.match(afterResetBom, /utf8_bom/);
+
+    // Batch fix resolves both BOM and wrong extension
+    await cdp.eval("document.getElementById('batch-fix-all-btn').click()");
+    await cdp.eval("document.getElementById('auto-match-all-btn').click()");
+    const afterBatchFix = await cdp.eval(`(() => ({
+      dlDisabled: document.getElementById('download-btn').disabled,
+      cards: [...document.querySelectorAll('.preset-card')].map(c => c.innerText)
+    }))()`);
+    assert.equal(afterBatchFix.dlDisabled, false, "Batch 1-click fixes + auto-match should make pack export-ready");
+    assert.match(afterBatchFix.cards[0], /Target: Supervisor Lin/);
+    assert.match(afterBatchFix.cards[1], /Renamed_Andreja\.npc/);
+    assert.match(afterBatchFix.cards[1], /Target: Andreja/);
+    console.log("PASS 1-click fixes (BOM, wrong extension, batch fix), Reset, and Supervisor Lin auto-match");
+
+    // 7. Preset Inspector: live tweaks (body weights/regions, missingBodyCount audit, layers, mod headparts, extra sliders) + narrow viewport overflow
+    await cdp.eval("document.querySelector('.preset-card .preset-inspector > summary').click()");
+    await new Promise(r => setTimeout(r, 80));
+
+    // Overview & Body: verify live weight slider preserves DOM input node & clear body regions surfaces missingBodyCount audit
+    const overviewCheck = await cdp.eval(`(() => {
+      const thin = document.querySelector('[data-weight-key="thin"]');
+      thin.value = '0.45';
+      thin.dispatchEvent(new Event('input', { bubbles: true }));
+      const sameNode = document.querySelector('[data-weight-key="thin"]') === thin;
+      document.querySelector('[data-body-regions-action="clear"]').click();
+      return {
+        sameNode,
+        audit: document.getElementById('pack-audit').innerText
+      };
+    })()`);
+    assert.equal(overviewCheck.sameNode, true, "Weight slider input must update in place without tearing down inspector");
+    assert.match(overviewCheck.audit, /1 preset omit body morph regions|1 preset omits body morph regions|omit body morph regions/i);
+
+    // Switch to Face Layers tab: edit eyeliner color & intensity in place, then remove custom-textured layer 0
+    await cdp.eval("document.querySelector('[data-inspector-tab=\"layers\"]').click()");
+    const layerCheck = await cdp.eval(`(() => {
+      const cp = document.querySelector('[data-layer-color="8"]');
+      cp.value = '#204080';
+      cp.dispatchEvent(new Event('input', { bubbles: true }));
+      const slider = document.querySelector('[data-layer-intensity="8"]');
+      slider.value = '64';
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+      const sameSlider = document.querySelector('[data-layer-intensity="8"]') === slider;
+      document.querySelector('[data-layer-remove="0"]').click();
+      return {
+        sameSlider,
+        cardText: document.querySelector('.preset-card').innerText
+      };
+    })()`);
+    assert.equal(layerCheck.sameSlider, true, "Face layer intensity slider must update in place");
+    assert.doesNotMatch(layerCheck.cardText, /lin_custom_mask\.dds/, "Removing custom-textured layer must clear custom texture warning");
+
+    // Switch to HeadParts tab: remove both third-party mod headparts and verify dependency warning clears
+    await cdp.eval("document.querySelector('[data-inspector-tab=\"headparts\"]').click()");
+    await cdp.eval("document.querySelector('[data-headpart-remove]').click()");
+    await cdp.eval("document.querySelector('[data-headpart-remove]').click()");
+    const afterHpRemove = await cdp.eval("document.querySelector('.preset-card').innerText");
+    assert.doesNotMatch(afterHpRemove, /Starfield_Hair\+Beards_Z\.esm/, "Removing all mod headparts must prune dependency warning");
+
+    // Strip zero extra slider first, then strip all extra sliders
+    await cdp.eval("document.querySelector('[data-strip-sliders=\"zero\"]').click()");
+    const afterZeroStrip = await cdp.eval("document.querySelector('.preset-card').innerText");
+    assert.match(afterZeroStrip, /Needs extra face sliders \(11\)/);
+    await cdp.eval("document.querySelector('[data-strip-sliders=\"all\"]').click()");
+    const afterAllStrip = await cdp.eval("document.querySelector('.preset-card').innerText");
+    assert.doesNotMatch(afterAllStrip, /Needs extra face sliders/);
+
+    // Check narrow-viewport overflow with inspector open on Face Layers tab
+    await cdp.eval("document.querySelector('[data-inspector-tab=\"layers\"]').click()");
+    for (const width of [1440, 820, 375]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 500 });
+      const overflow = await cdp.eval("document.documentElement.scrollWidth > window.innerWidth");
+      assert.equal(overflow, false, `Horizontal overflow with Preset Inspector open at ${width}px`);
+    }
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
+    // Also test CK .npc Custom RGB toggle on card 2
+    await cdp.eval("document.querySelectorAll('.preset-card .preset-inspector > summary')[1].click()");
+    await new Promise(r => setTimeout(r, 80));
+    await cdp.eval("document.querySelectorAll('.preset-card')[1].querySelector('[data-inspector-tab=\"layers\"]').click()");
+    await cdp.eval("document.querySelectorAll('.preset-card')[1].querySelector('[data-layer-enable-rgb=\"0\"]').click()");
+    const npcCustomRgb = await cdp.eval("document.querySelectorAll('.preset-card')[1].innerText");
+    assert.match(npcCustomRgb, /Custom RGB/);
+    await cdp.eval("document.querySelectorAll('.preset-card')[1].querySelector('[data-layer-clear-rgb=\"0\"]').click()");
+    const npcNamedBack = await cdp.eval("document.querySelectorAll('.preset-card')[1].innerText");
+    assert.match(npcNamedBack, /Tint: Orange/);
+    console.log("PASS Preset Inspector live edits, custom texture/mod headpart/slider cleanup, and narrow-viewport layout");
+
     assert.deepEqual(pageErrors, [], `Uncaught page errors: ${pageErrors.join("; ")}`);
     console.log("PASS headless browser UI verification complete");
   } finally {

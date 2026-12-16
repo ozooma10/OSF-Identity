@@ -446,6 +446,381 @@ button, input, select, textarea { font-family: inherit; }
 
 .banner code { font-family: var(--mono); font-size: 11.8px; }
 
+.banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.banner-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+
+.card-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+/* Preset Inspector & Quick Editor */
+details.preset-inspector {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(11, 14, 18, 0.55);
+  overflow: hidden;
+}
+
+details.preset-inspector[open] {
+  border-color: var(--line-strong);
+}
+
+details.preset-inspector > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 8px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.6px;
+  color: var(--steel);
+  user-select: none;
+  transition: background-color 120ms ease;
+}
+
+details.preset-inspector > summary::-webkit-details-marker { display: none; }
+details.preset-inspector > summary:hover { background: rgba(149, 112, 209, 0.1); }
+
+.inspector-summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+}
+
+.inspector-caret {
+  display: inline-block;
+  font-size: 10px;
+  color: var(--accent);
+  transition: transform 140ms ease;
+}
+
+details.preset-inspector[open] .inspector-caret {
+  transform: rotate(90deg);
+}
+
+.inspector-summary-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.8px;
+  color: var(--sub);
+}
+
+.swatch-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.swatch-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex: 0 0 auto;
+}
+
+.inspector-body {
+  border-top: 1px solid var(--line);
+  padding: 11px 12px 12px;
+}
+
+.inspector-tabs {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.inspector-tab-warn {
+  border-color: var(--warn-line);
+  color: var(--warn);
+}
+
+.inspector-tab-warn.active {
+  background: var(--warn-bg);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.fact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 7px;
+  margin-bottom: 11px;
+}
+
+.fact-item {
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 9px;
+  min-width: 0;
+}
+
+.fact-label {
+  font: 10.5px/1.2 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.fact-value {
+  font-size: 12.8px;
+  color: var(--steel);
+  font-weight: 550;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.inspector-section {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(44, 42, 66, 0.7);
+}
+
+.inspector-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+  font-size: 12.4px;
+  font-weight: 600;
+  color: var(--steel);
+}
+
+.slider-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.slider-row {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.2px;
+}
+
+.slider-label {
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+
+.slider-val {
+  font: 11.6px/1.2 var(--mono);
+  color: var(--steel);
+  text-align: right;
+}
+
+input[type="range"].range-input {
+  width: 100%;
+  min-width: 60px;
+  accent-color: var(--accent-mid);
+  cursor: pointer;
+  margin: 0;
+}
+
+.layer-list, .headpart-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.layer-row {
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+
+.layer-row.is-custom {
+  border-color: var(--warn-line);
+}
+
+.layer-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.layer-ident {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.color-swatch-box {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  flex: 0 0 auto;
+}
+
+.color-swatch-box.untinted {
+  background: repeating-conic-gradient(#2c2a42 0% 25%, #161522 0% 50%) 50% / 10px 10px;
+}
+
+.layer-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--steel);
+  overflow-wrap: anywhere;
+}
+
+.layer-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.layer-controls {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(44, 42, 66, 0.65);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.color-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.8px;
+  color: var(--sub);
+}
+
+input[type="color"].color-picker {
+  width: 28px;
+  height: 24px;
+  padding: 1px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.rough-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.6px;
+  color: var(--sub);
+}
+
+.rough-input {
+  width: 58px;
+  padding: 3px 6px;
+  font: 11.6px/1.2 var(--mono);
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+}
+
+.intensity-control {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 170px;
+  min-width: 0;
+  font-size: 11.6px;
+  color: var(--sub);
+}
+
+.intensity-readout {
+  font: 11.4px/1.2 var(--mono);
+  color: var(--steel);
+  white-space: nowrap;
+}
+
+.headpart-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 10px;
+}
+
+.headpart-row.is-mod {
+  border-color: var(--warn-line);
+}
+
+.headpart-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.headpart-ref {
+  font: 12px/1.35 var(--mono);
+  color: var(--steel);
+  overflow-wrap: anywhere;
+}
+
+.extra-slider-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.inspector-note {
+  font-size: 12px;
+  color: var(--sub);
+  margin: 0 0 8px;
+}
+
+.inspector-empty {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 8px 0;
+}
+
 .suggestion-row {
   margin-top: 9px;
   display: flex;
@@ -755,6 +1130,7 @@ details.advanced summary {
   .manual-grid, .author-grid { grid-template-columns: 1fr; }
   .dropzone.compact { flex-direction: column; align-items: stretch; text-align: center; }
   .topbar-right { width: 100%; justify-content: space-between; }
+  .slider-row { grid-template-columns: 68px minmax(0, 1fr) 44px; }
 }</style>
 </head>
 <body>
@@ -1027,6 +1403,33 @@ details.advanced summary {
     return h.toString(16).padStart(8, "0");
   }
 
+  function ensureTextureLookup(catalog) {
+    if (!catalog || !Array.isArray(catalog.vanillaFaceTexHashes)) return false;
+    if (!catalog._vanillaTexSet) {
+      catalog._vanillaTexSet = new Set(catalog.vanillaFaceTexHashes);
+      catalog._dlcTexMap = new Map();
+      for (const [plugin, hashes] of Object.entries(catalog.dlcFaceTexHashes || {})) {
+        for (const hash of hashes) catalog._dlcTexMap.set(hash, plugin);
+      }
+    }
+    return true;
+  }
+
+  function classifySingleFaceTexture(texturePath, catalog) {
+    const norm = foldAscii(String(texturePath || "")).replace(/\\/g, "/");
+    if (!norm || !ensureTextureLookup(catalog)) {
+      return { status: "unknown", plugin: null };
+    }
+    const h = fnv1a32Hex(norm);
+    if (catalog._vanillaTexSet.has(h)) {
+      return { status: "vanilla", plugin: "Starfield.esm" };
+    }
+    if (catalog._dlcTexMap.has(h)) {
+      return { status: "dlc", plugin: catalog._dlcTexMap.get(h) };
+    }
+    return { status: "custom", plugin: null };
+  }
+
   function classifyFaceTextures(texturePaths, catalog) {
     const unique = [];
     const seen = new Set();
@@ -1036,15 +1439,8 @@ details.advanced summary {
       seen.add(norm);
       unique.push({ raw, norm });
     }
-    if (!catalog || !Array.isArray(catalog.vanillaFaceTexHashes)) {
+    if (!ensureTextureLookup(catalog)) {
       return { vanillaCount: 0, dlcPlugins: [], customTextures: [] };
-    }
-    if (!catalog._vanillaTexSet) {
-      catalog._vanillaTexSet = new Set(catalog.vanillaFaceTexHashes);
-      catalog._dlcTexMap = new Map();
-      for (const [plugin, hashes] of Object.entries(catalog.dlcFaceTexHashes || {})) {
-        for (const hash of hashes) catalog._dlcTexMap.set(hash, plugin);
-      }
     }
     let vanillaCount = 0;
     const dlcPlugins = new Set();
@@ -1915,10 +2311,83 @@ details.advanced summary {
     return lines.join("\n");
   }
 
+  const GENERIC_NPC_TITLES = new Set([
+    "supervisor", "captain", "commander", "admiral", "doctor", "dr", "chief",
+    "general", "director", "sergeant", "corporal", "lieutenant", "deputy",
+    "agent", "ambassador", "brother", "sister", "administrator", "cdr",
+    "exam", "proctor", "crew", "engineer", "purser", "diplomat", "functionary"
+  ]);
+
+  function escapeRegex(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function matchNpcByQueryText(rawText, candidates) {
+    const clean = String(rawText || "").trim();
+    if (!clean) return null;
+
+    // Exact EditorID match
+    const folded = foldAscii(clean);
+    const edidMatch = candidates.find(n => n.e && foldAscii(n.e) === folded);
+    if (edidMatch) return edidMatch;
+
+    // Display-name matching (Companions/Constellation/Crew first, then Named/Modded)
+    const hay = clean.toLowerCase().replace(/[_\-.]+/g, " ").trim();
+    const compactHay = hay.replace(/[^a-z0-9]+/g, "");
+    const priorityOrder = candidates.filter(n => n.g === "companion" || n.g === "constellation" || n.g === "crew");
+
+    for (const npc of priorityOrder) {
+      const full = npc.n.toLowerCase();
+      const compactFull = full.replace(/[^a-z0-9]+/g, "");
+      if (hay.includes(full) || (compactFull.length >= 5 && compactHay.includes(compactFull))) {
+        return npc;
+      }
+      const tokens = full.split(/\s+/).map(t => t.replace(/[^a-z0-9']+$/g, "").replace(/^[^a-z0-9']+/g, "")).filter(Boolean);
+      const given = tokens.find(t => !GENERIC_NPC_TITLES.has(t)) || tokens[0];
+      if (given && given.length >= 3 && new RegExp(`\\b${escapeRegex(given)}\\b`).test(hay)) {
+        return npc;
+      }
+    }
+
+    for (const npc of candidates) {
+      if (npc.g !== "named" && npc.g !== "mod") continue;
+      const full = npc.n.toLowerCase();
+      const compactFull = full.replace(/[^a-z0-9]+/g, "");
+      if ((full.length >= 5 && hay.includes(full)) || (compactFull.length >= 6 && compactHay.includes(compactFull))) {
+        return npc;
+      }
+    }
+    return null;
+  }
+
+  function suggestNpcForPreset(fileName, meta, npcs) {
+    if (!meta || !Array.isArray(npcs) || npcs.length === 0) return null;
+    const stem = String(fileName || "").replace(/\.(json|npc)$/i, "").trim();
+    const candidates = npcs.filter(n => !meta.sex || n.s === meta.sex);
+
+    // 1. Exact local FormID filename match (e.g. 00005983.json or DLC 00004220.json)
+    const parsedHex = parseLocalFormId(stem);
+    if (parsedHex !== null && parsedHex > 0) {
+      const fidHex = formatLocalFormId(parsedHex);
+      const exactSf = candidates.find(n => foldAscii(n.p) === "starfield.esm" && String(n.id).toUpperCase() === fidHex);
+      if (exactSf) return exactSf;
+      const anyPluginMatches = candidates.filter(n => String(n.id).toUpperCase() === fidHex);
+      if (anyPluginMatches.length === 1) return anyPluginMatches[0];
+    }
+
+    // 2. Filename takes precedence over internal template metadata (e.g. Andreja_Reimagined.npc exported from Sarah's template)
+    const byFile = matchNpcByQueryText(stem, candidates);
+    if (byFile) return byFile;
+
+    // 3. Fallback to internal preset Name / CK NPCFormEditorID
+    return matchNpcByQueryText(meta.presetName, candidates);
+  }
+
   const api = {
     MAX_PRESET_BYTES,
     foldAscii,
     fnv1a32Hex,
+    classifySingleFaceTexture,
     classifyFaceTextures,
     findExtraFaceSliders,
     isPluginName,
@@ -1929,6 +2398,7 @@ details.advanced summary {
     validatePackName,
     checkPackNameHygiene,
     checkTargetCompatibility,
+    suggestNpcForPreset,
     collectPackAudit,
     buildPackReadme,
     buildNexusBbcode
@@ -1938,6 +2408,806 @@ details.advanced summary {
     module.exports = api;
   } else {
     root.OSFPackMaker = Object.assign(root.OSFPackMaker || {}, { validator: api });
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this);</script>
+  <script>/* OSF Identity Pack Maker — Preset Inspector, 1-Click Repairs & Safe Quick Edits
+ * Every mutation preserves strict parity with src/Config/Preset.cpp and re-validates
+ * through validator.validatePresetFile before returning new UTF-8 bytes (no BOM).
+ */
+(function (root) {
+  "use strict";
+
+  const validator = (typeof module !== "undefined" && module.exports)
+    ? require("./validator.js")
+    : root.OSFPackMaker.validator;
+
+  const NEGLIGIBLE_SLIDER_EPS = 1e-4;
+  const CK_TINT_SCALE = 64.0;
+  const CHARGEN_TINT_SCALE = 128.0;
+
+  // Verified against CommonLibSF RE::BGSHeadPart::HeadPartType (0..13)
+  const CK_UNIQUE_HEADPART_SLOTS = [
+    { label: "Misc", core: false },
+    { label: "Face", core: true },
+    { label: "Right Eye", core: true },
+    { label: "Hair", core: false },
+    { label: "Facial Hair", core: false },
+    { label: "Scar", core: false },
+    { label: "Eyebrows", core: false },
+    { label: "Jewelry", core: false },
+    { label: "Meatcaps", core: true },
+    { label: "Teeth", core: true },
+    { label: "Head Rear", core: true },
+    { label: "Extra Hair", core: false },
+    { label: "Left Eye", core: true },
+    { label: "Eyelashes", core: false }
+  ];
+
+  function toUint8Array(bytes) {
+    return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  }
+
+  function hasUtf8Bom(bytes) {
+    const arr = toUint8Array(bytes);
+    return arr.byteLength >= 3 && arr[0] === 0xef && arr[1] === 0xbb && arr[2] === 0xbf;
+  }
+
+  function decodeJsonLoose(bytes) {
+    const arr = toUint8Array(bytes);
+    const slice = hasUtf8Bom(arr) ? arr.subarray(3) : arr;
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(slice);
+    return JSON.parse(text);
+  }
+
+  function encodeJsonBytes(doc) {
+    return new TextEncoder().encode(JSON.stringify(doc, null, 4) + "\n");
+  }
+
+  function clampNumber(val, min, max) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return min;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function clampByte(val) {
+    return Math.round(clampNumber(val, 0, 255));
+  }
+
+  function quantizeIntensity(val, scale) {
+    const steps = Math.round(clampNumber(val, 0, 1) * scale);
+    return steps / scale;
+  }
+
+  function rgbToHex(r, g, b) {
+    const hex = c => clampByte(c).toString(16).padStart(2, "0");
+    return `#${hex(r)}${hex(g)}${hex(b)}`;
+  }
+
+  function hexToRgb(hex) {
+    const m = String(hex || "").trim().match(/^#?([0-9a-f]{6})$/i);
+    if (!m) return null;
+    const num = parseInt(m[1], 16);
+    return {
+      r: (num >> 16) & 0xff,
+      g: (num >> 8) & 0xff,
+      b: num & 0xff
+    };
+  }
+
+  function parseFormRefParts(raw) {
+    if (typeof raw !== "string") return null;
+    const sep = raw.indexOf("|");
+    if (sep <= 0 || sep === raw.length - 1 || raw.indexOf("|", sep + 1) !== -1) return null;
+    const plugin = raw.slice(0, sep);
+    const localFormId = validator.parseLocalFormId(raw.slice(sep + 1));
+    if (!validator.isPluginName(plugin) || localFormId === null) return null;
+    return { plugin, localFormId };
+  }
+
+  function syncCharGenDependencies(doc, options) {
+    const opts = options || {};
+    const pruneUnused = Boolean(opts.pruneUnused);
+    const referenced = new Map(); // folded -> canonical plugin name
+
+    const addRef = raw => {
+      const ref = parseFormRefParts(raw);
+      if (!ref) return;
+      const key = validator.foldAscii(ref.plugin);
+      if (!referenced.has(key)) referenced.set(key, ref.plugin);
+    };
+
+    addRef(doc.Race);
+    if (Array.isArray(doc.HeadParts)) {
+      for (const hp of doc.HeadParts) addRef(hp);
+    }
+
+    const out = [];
+    const seen = new Set();
+
+    if (Array.isArray(doc.Dependencies)) {
+      for (const p of doc.Dependencies) {
+        if (!validator.isPluginName(p)) continue;
+        const key = validator.foldAscii(p);
+        if (seen.has(key)) continue;
+        if (pruneUnused && !referenced.has(key)) continue;
+        seen.add(key);
+        out.push(p);
+      }
+    }
+
+    for (const [key, plugin] of referenced.entries()) {
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(plugin);
+      }
+    }
+
+    doc.Dependencies = out;
+  }
+
+  function getExtraSlidersDetail(doc, format, sex, isHumanRace, catalog) {
+    if (!isHumanRace) {
+      return { all: [], zeroIds: [], nonZero: [] };
+    }
+    const known = catalog && catalog.vanillaFaceSliders && catalog.vanillaFaceSliders[sex];
+    if (!Array.isArray(known)) {
+      return { all: [], zeroIds: [], nonZero: [] };
+    }
+    const vanilla = new Set(known);
+    const byId = new Map(); // id -> max-abs value entry
+
+    if (format === "json") {
+      for (const [idKey, val] of Object.entries(doc.AdditionalSliders || {})) {
+        const id = Number(idKey);
+        if (!Number.isInteger(id) || id === 0 || vanilla.has(id)) continue;
+        byId.set(id, Number(val));
+      }
+    } else if (format === "npc") {
+      for (const region of doc.FacialBoneRegionDataA || []) {
+        for (const slider of region.SlidersA || []) {
+          const id = slider.ID >>> 0;
+          if (id === 0 || vanilla.has(id)) continue;
+          const prev = byId.get(id);
+          const v = Number(slider.Value);
+          if (prev === undefined || Math.abs(v) > Math.abs(prev)) {
+            byId.set(id, v);
+          }
+        }
+      }
+    }
+
+    const all = [...byId.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([id, value]) => ({
+        id,
+        value,
+        isZero: Math.abs(value) < NEGLIGIBLE_SLIDER_EPS
+      }));
+
+    return {
+      all,
+      zeroIds: all.filter(x => x.isZero).map(x => x.id),
+      nonZero: all.filter(x => !x.isZero).map(({ id, value }) => ({ id, value }))
+    };
+  }
+
+  function inspectPreset(fileName, bytes, catalog) {
+    const validation = validator.validatePresetFile(fileName, bytes, catalog);
+    if (!validation.ok || !validation.meta) return null;
+
+    const meta = validation.meta;
+    let doc;
+    try {
+      doc = decodeJsonLoose(bytes);
+    } catch (_e) {
+      return null;
+    }
+
+    if (meta.format === "json") {
+      const headParts = (doc.HeadParts || []).map((raw, index) => {
+        const ref = parseFormRefParts(raw);
+        const plugin = ref ? ref.plugin : "";
+        const localFormId = ref ? validator.formatLocalFormId(ref.localFormId) : "";
+        const isThirdParty = plugin ? validator.foldAscii(plugin) !== "starfield.esm" : false;
+        return {
+          index,
+          bucket: "chargen",
+          slotLabel: isThirdParty ? "Mod HeadPart" : "Vanilla HeadPart",
+          raw,
+          plugin,
+          localFormId,
+          isThirdParty,
+          removable: isThirdParty
+        };
+      });
+
+      const layers = (doc.HeadPartData || []).map((item, index) => {
+        const texClass = validator.classifySingleFaceTexture(item.Texture, catalog);
+        const c = item.Color || { r: 0, g: 0, b: 0, a: 0 };
+        const isUntinted = c.r === 0 && c.g === 0 && c.b === 0 && c.a === 0;
+        const packed = Math.round(clampNumber(item.Intensity, 0, 1) * CHARGEN_TINT_SCALE);
+        return {
+          index,
+          group: item.Group,
+          name: item.Name,
+          type: item.Type,
+          texture: item.Texture,
+          textureFile: String(item.Texture || "").replace(/\\/g, "/").split("/").pop() || item.Texture,
+          textureStatus: texClass.status,
+          texturePlugin: texClass.plugin,
+          intensity: item.Intensity,
+          packedIntensity: packed,
+          intensityScale: CHARGEN_TINT_SCALE,
+          colorMode: isUntinted ? "untinted" : "rgba",
+          color: { r: c.r, g: c.g, b: c.b, a: c.a },
+          hex: rgbToHex(c.r, c.g, c.b),
+          modulationValue: ""
+        };
+      });
+
+      const bodyMorphs = Array.isArray(doc.BodyMorphRegionValues) && doc.BodyMorphRegionValues.length === 5
+        ? doc.BodyMorphRegionValues.map(v => Number(v))
+        : [];
+
+      const extraSliders = getExtraSlidersDetail(doc, "json", meta.sex, meta.isHumanRace, catalog);
+
+      return {
+        format: "json",
+        isCharGenMenuNpc: false,
+        requiresQuantizedIntensity: true,
+        summary: {
+          name: doc.Name || "",
+          sex: meta.sex,
+          sexLabel: meta.sexLabel,
+          race: meta.raceRef,
+          isHumanRace: meta.isHumanRace,
+          skinTone: doc.SkinTone,
+          eyeColor: doc.EyeColor || "",
+          hairColor: doc.HairColor || "",
+          eyebrowColor: doc.EyebrowColor || "",
+          facialHairColor: doc.FacialHairColor || "",
+          jewelryColor: doc.JewelryColor || "",
+          teeth: doc.Teeth || "",
+          shapeBlendCount: Object.keys(doc.ShapeBlendData || {}).length,
+          boneRegionCount: Object.keys(doc.Morphs || {}).length,
+          additionalSliderCount: Object.keys(doc.AdditionalSliders || {}).length
+        },
+        weight: {
+          thin: Number(doc.Weight.Thin),
+          muscular: Number(doc.Weight.Muscular),
+          heavy: Number(doc.Weight.Heavy)
+        },
+        bodyMorphs,
+        headParts,
+        layers,
+        extraSliders
+      };
+    }
+
+    // CK / CharGenMenu .npc format
+    const isCharGenMenuNpc = doc.NPCFormEditorID.length === 0;
+    const scale = isCharGenMenuNpc ? CHARGEN_TINT_SCALE : CK_TINT_SCALE;
+
+    const headParts = [];
+    for (let i = 0; i < (doc.UniqueHeadPartsA || []).length; i++) {
+      const raw = doc.UniqueHeadPartsA[i];
+      if (!raw) continue;
+      const info = CK_UNIQUE_HEADPART_SLOTS[i] || { label: `Slot ${i}`, core: true };
+      headParts.push({
+        index: i,
+        bucket: "unique",
+        slotLabel: info.label,
+        raw,
+        plugin: "",
+        localFormId: "",
+        isThirdParty: false,
+        removable: !info.core
+      });
+    }
+    for (let i = 0; i < (doc.MiscHeadPartsA || []).length; i++) {
+      const raw = doc.MiscHeadPartsA[i];
+      if (!raw) continue;
+      headParts.push({
+        index: i,
+        bucket: "misc",
+        slotLabel: "Misc",
+        raw,
+        plugin: "",
+        localFormId: "",
+        isThirdParty: false,
+        removable: true
+      });
+    }
+
+    const layers = ((doc.PostBlendFaceCustomization && doc.PostBlendFaceCustomization.LayersA) || []).map((layer, index) => {
+      const modVal = (layer.ModulationValue && layer.ModulationValue.Value) || "";
+      const cc = layer.ModulationValue && layer.ModulationValue.CustomColorValue;
+      const hasCustom = cc !== undefined && cc !== null;
+      const color = hasCustom ? { r: cc.Red, g: cc.Green, b: cc.Blue, a: cc.Rough } : null;
+      const packed = Math.round(clampNumber(layer.Intensity, 0, 1) * scale);
+      return {
+        index,
+        group: layer.Name,
+        name: (layer.Value && layer.Value.Value) || "",
+        type: null,
+        texture: "",
+        textureFile: "",
+        textureStatus: "npc",
+        texturePlugin: null,
+        intensity: layer.Intensity,
+        packedIntensity: packed,
+        intensityScale: scale,
+        colorMode: hasCustom ? "custom" : (modVal ? "named" : "untinted"),
+        color,
+        hex: color ? rgbToHex(color.r, color.g, color.b) : null,
+        modulationValue: modVal
+      };
+    });
+
+    const bodyMorphs = Array.isArray(doc.BodyMorphRegionValuesA) && doc.BodyMorphRegionValuesA.length === 5
+      ? doc.BodyMorphRegionValuesA.map(v => Number(v))
+      : [];
+
+    const extraSliders = getExtraSlidersDetail(doc, "npc", meta.sex, meta.isHumanRace, catalog);
+    const directSliderCount = (doc.FacialBoneRegionDataA || []).reduce(
+      (sum, r) => sum + (r.SlidersA || []).filter(s => (s.ID >>> 0) !== 0).length,
+      0
+    );
+
+    return {
+      format: "npc",
+      isCharGenMenuNpc,
+      requiresQuantizedIntensity: isCharGenMenuNpc,
+      summary: {
+        name: doc.NPCFormEditorID || "",
+        sex: meta.sex,
+        sexLabel: meta.sexLabel,
+        race: meta.raceRef,
+        isHumanRace: meta.isHumanRace,
+        skinTone: doc.SkinTone & 0xff,
+        eyeColor: doc.EyeColor || "",
+        hairColor: doc.HairColor || "",
+        eyebrowColor: doc.BrowHairColor || "",
+        facialHairColor: doc.FacialHairColor || "",
+        jewelryColor: doc.JewelryColor || "",
+        teeth: doc.TeethCustomization || "",
+        shapeBlendCount: (doc.FacialMorphSliderDataA || []).length,
+        boneRegionCount: (doc.FacialBoneRegionDataA || []).length,
+        additionalSliderCount: directSliderCount
+      },
+      weight: {
+        thin: Number(doc.MorphWeights.x),
+        muscular: Number(doc.MorphWeights.y),
+        heavy: Number(doc.MorphWeights.z)
+      },
+      bodyMorphs,
+      headParts,
+      layers,
+      extraSliders
+    };
+  }
+
+  function diagnoseFixableIssues(fileName, bytes, validation, _catalog) {
+    if (!validation || validation.ok || !Array.isArray(validation.issues) || validation.issues.length === 0) {
+      return [];
+    }
+    const code = validation.issues[0].code;
+    const arr = toUint8Array(bytes);
+    const fixes = [];
+
+    if (code === "utf8_bom" && hasUtf8Bom(arr)) {
+      fixes.push({
+        id: "strip_bom",
+        label: "Strip UTF-8 BOM",
+        description: "Removes the leading EF BB BF byte-order mark without changing any preset data."
+      });
+      return fixes;
+    }
+
+    let doc;
+    try {
+      doc = decodeJsonLoose(arr);
+    } catch (_e) {
+      return fixes;
+    }
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) return fixes;
+
+    const lower = String(fileName || "").toLowerCase();
+    if (code === "wrong_extension") {
+      if (lower.endsWith(".json") && Object.prototype.hasOwnProperty.call(doc, "RaceFormID") && !Object.prototype.hasOwnProperty.call(doc, "Version")) {
+        fixes.push({
+          id: "fix_extension",
+          label: "Fix extension to .npc",
+          description: "Keeps the preset contents unchanged and renames it to .npc to match its Creation Kit schema."
+        });
+      } else if (lower.endsWith(".npc") && Object.prototype.hasOwnProperty.call(doc, "Version") && !Object.prototype.hasOwnProperty.call(doc, "RaceFormID")) {
+        fixes.push({
+          id: "fix_extension",
+          label: "Fix extension to .json",
+          description: "Keeps the preset contents unchanged and renames it to .json to match its CharGenMenu schema."
+        });
+      }
+    } else if ((code === "missing_dependency" || code === "duplicate_dependency") && lower.endsWith(".json")) {
+      if (parseFormRefParts(doc.Race) && Array.isArray(doc.HeadParts)) {
+        fixes.push({
+          id: "sync_dependencies",
+          label: code === "duplicate_dependency" ? "Deduplicate Dependencies" : "Sync Dependencies",
+          description: "Updates Dependencies so every plugin referenced by Race and HeadParts is listed once."
+        });
+      }
+    } else if (code === "duplicate_headpart" && lower.endsWith(".json") && Array.isArray(doc.HeadParts)) {
+      fixes.push({
+        id: "dedupe_headparts",
+        label: "Remove duplicate HeadParts",
+        description: "Removes duplicate plugin|FormID entries from HeadParts while keeping the first occurrence."
+      });
+    } else if (code === "invalid_char_gen_tint_intensity") {
+      fixes.push({
+        id: "quantize_intensities",
+        label: "Snap intensities to 1/128 steps",
+        description: "Rounds face-layer intensities to the nearest valid 1/128 CharGenMenu step."
+      });
+    }
+
+    return fixes;
+  }
+
+  function applyQuickFix(fileName, bytes, fixId, catalog) {
+    const arr = toUint8Array(bytes);
+
+    if (fixId === "strip_bom") {
+      if (!hasUtf8Bom(arr)) {
+        return { ok: false, error: "File does not start with a UTF-8 BOM." };
+      }
+      const nextBytes = arr.slice(3);
+      const validation = validator.validatePresetFile(fileName, nextBytes, catalog);
+      return {
+        ok: true,
+        fileName,
+        bytes: nextBytes,
+        validation,
+        summary: "Stripped UTF-8 BOM"
+      };
+    }
+
+    if (fixId === "fix_extension") {
+      const lower = String(fileName || "").toLowerCase();
+      let nextName = fileName;
+      if (lower.endsWith(".json")) nextName = fileName.replace(/\.json$/i, ".npc");
+      else if (lower.endsWith(".npc")) nextName = fileName.replace(/\.npc$/i, ".json");
+      else return { ok: false, error: "Unsupported file extension." };
+      const nextBytes = hasUtf8Bom(arr) ? arr.slice(3) : arr.slice();
+      const validation = validator.validatePresetFile(nextName, nextBytes, catalog);
+      return {
+        ok: true,
+        fileName: nextName,
+        bytes: nextBytes,
+        validation,
+        summary: `Renamed to ${nextName}`
+      };
+    }
+
+    let doc;
+    try {
+      doc = decodeJsonLoose(arr);
+    } catch (e) {
+      return { ok: false, error: `Could not parse JSON: ${e.message}` };
+    }
+
+    let summary = "";
+    if (fixId === "sync_dependencies") {
+      syncCharGenDependencies(doc, { pruneUnused: false });
+      summary = "Synced Dependencies list";
+    } else if (fixId === "dedupe_headparts") {
+      const seen = new Set();
+      const next = [];
+      let removed = 0;
+      for (const item of doc.HeadParts || []) {
+        const ref = parseFormRefParts(item);
+        const key = ref ? `${validator.foldAscii(ref.plugin)}:${ref.localFormId}` : String(item);
+        if (seen.has(key)) {
+          removed++;
+          continue;
+        }
+        seen.add(key);
+        next.push(item);
+      }
+      doc.HeadParts = next;
+      summary = `Removed ${removed} duplicate HeadPart${removed === 1 ? "" : "s"}`;
+    } else if (fixId === "quantize_intensities") {
+      let fixed = 0;
+      if (Array.isArray(doc.HeadPartData)) {
+        for (const item of doc.HeadPartData) {
+          if (item && typeof item.Intensity === "number" && Number.isFinite(item.Intensity)) {
+            const snapped = quantizeIntensity(item.Intensity, CHARGEN_TINT_SCALE);
+            if (Math.abs(snapped - item.Intensity) > 1e-9) fixed++;
+            item.Intensity = snapped;
+          }
+        }
+      } else if (doc.PostBlendFaceCustomization && Array.isArray(doc.PostBlendFaceCustomization.LayersA)) {
+        for (const layer of doc.PostBlendFaceCustomization.LayersA) {
+          if (layer && typeof layer.Intensity === "number" && Number.isFinite(layer.Intensity)) {
+            const snapped = quantizeIntensity(layer.Intensity, CHARGEN_TINT_SCALE);
+            if (Math.abs(snapped - layer.Intensity) > 1e-9) fixed++;
+            layer.Intensity = snapped;
+          }
+        }
+      }
+      summary = `Quantized ${fixed || "all"} layer intensit${fixed === 1 ? "y" : "ies"} to 1/128 steps`;
+    } else {
+      return { ok: false, error: `Unknown fix action: ${fixId}` };
+    }
+
+    const nextBytes = encodeJsonBytes(doc);
+    const validation = validator.validatePresetFile(fileName, nextBytes, catalog);
+    return { ok: true, fileName, bytes: nextBytes, validation, summary };
+  }
+
+  function mutateValidPreset(fileName, bytes, catalog, mutator) {
+    const initial = validator.validatePresetFile(fileName, bytes, catalog);
+    if (!initial.ok || !initial.meta) {
+      return { ok: false, error: "Preset must be valid before editing." };
+    }
+    let doc;
+    try {
+      doc = decodeJsonLoose(bytes);
+    } catch (e) {
+      return { ok: false, error: `Could not decode preset: ${e.message}` };
+    }
+
+    const summary = mutator(doc, initial.meta);
+    if (summary === null || summary === false) {
+      return { ok: false, error: "No changes were applied." };
+    }
+
+    const nextBytes = encodeJsonBytes(doc);
+    const validation = validator.validatePresetFile(fileName, nextBytes, catalog);
+    if (!validation.ok) {
+      const msg = (validation.issues && validation.issues[0] && validation.issues[0].message) || "Edited preset failed validation.";
+      return { ok: false, error: msg, validation };
+    }
+    return {
+      ok: true,
+      fileName,
+      bytes: nextBytes,
+      validation,
+      summary: typeof summary === "string" ? summary : "Updated preset"
+    };
+  }
+
+  function stripExtraFaceSliders(fileName, bytes, catalog, options) {
+    const opts = options || {};
+    const onlyZero = Boolean(opts.onlyZero);
+
+    return mutateValidPreset(fileName, bytes, catalog, (doc, meta) => {
+      const detail = getExtraSlidersDetail(doc, meta.format, meta.sex, meta.isHumanRace, catalog);
+      const targets = new Set(onlyZero ? detail.zeroIds : detail.all.map(x => x.id));
+      if (targets.size === 0) return null;
+
+      let removed = 0;
+      if (meta.format === "json") {
+        const nextSliders = {};
+        for (const [k, v] of Object.entries(doc.AdditionalSliders || {})) {
+          const id = Number(k);
+          if (targets.has(id)) {
+            removed++;
+            continue;
+          }
+          nextSliders[k] = v;
+        }
+        doc.AdditionalSliders = nextSliders;
+      } else {
+        const nextRegions = [];
+        for (const region of doc.FacialBoneRegionDataA || []) {
+          const hadSliders = (region.SlidersA || []).length > 0;
+          const filtered = (region.SlidersA || []).filter(s => {
+            const id = s.ID >>> 0;
+            if (targets.has(id)) {
+              removed++;
+              return false;
+            }
+            return true;
+          });
+          if (!hadSliders || filtered.length > 0) {
+            nextRegions.push({ ...region, SlidersA: filtered });
+          }
+        }
+        doc.FacialBoneRegionDataA = nextRegions;
+      }
+
+      if (removed === 0) return null;
+      return onlyZero
+        ? `Stripped ${removed} unused (0-value) extra face slider${removed === 1 ? "" : "s"}`
+        : `Stripped ${removed} extra face slider${removed === 1 ? "" : "s"}`;
+    });
+  }
+
+  function removeFaceLayer(fileName, bytes, catalog, layerIndex) {
+    return mutateValidPreset(fileName, bytes, catalog, (doc, meta) => {
+      if (meta.format === "json") {
+        if (!Array.isArray(doc.HeadPartData) || layerIndex < 0 || layerIndex >= doc.HeadPartData.length) return null;
+        const removed = doc.HeadPartData.splice(layerIndex, 1)[0];
+        return `Removed face layer ${removed.Group} (${removed.Name})`;
+      }
+      const list = doc.PostBlendFaceCustomization && doc.PostBlendFaceCustomization.LayersA;
+      if (!Array.isArray(list) || layerIndex < 0 || layerIndex >= list.length) return null;
+      const removed = list.splice(layerIndex, 1)[0];
+      return `Removed face layer ${removed.Name}`;
+    });
+  }
+
+  function updateFaceLayer(fileName, bytes, catalog, layerIndex, patch) {
+    const changes = patch || {};
+    return mutateValidPreset(fileName, bytes, catalog, (doc, meta) => {
+      if (meta.format === "json") {
+        if (!Array.isArray(doc.HeadPartData) || layerIndex < 0 || layerIndex >= doc.HeadPartData.length) return null;
+        const layer = doc.HeadPartData[layerIndex];
+        if (changes.packedIntensity !== undefined) {
+          layer.Intensity = clampNumber(Math.round(changes.packedIntensity), 0, CHARGEN_TINT_SCALE) / CHARGEN_TINT_SCALE;
+        } else if (changes.intensity !== undefined) {
+          layer.Intensity = quantizeIntensity(changes.intensity, CHARGEN_TINT_SCALE);
+        }
+        if (changes.hex !== undefined) {
+          const rgb = hexToRgb(changes.hex);
+          if (rgb) {
+            layer.Color.r = rgb.r;
+            layer.Color.g = rgb.g;
+            layer.Color.b = rgb.b;
+            if (layer.Color.a === 0 && changes.a === undefined) {
+              layer.Color.a = 255;
+            }
+          }
+        }
+        if (changes.r !== undefined) layer.Color.r = clampByte(changes.r);
+        if (changes.g !== undefined) layer.Color.g = clampByte(changes.g);
+        if (changes.b !== undefined) layer.Color.b = clampByte(changes.b);
+        if (changes.a !== undefined) layer.Color.a = clampByte(changes.a);
+        return `Updated layer ${layer.Group}`;
+      }
+
+      const list = doc.PostBlendFaceCustomization && doc.PostBlendFaceCustomization.LayersA;
+      if (!Array.isArray(list) || layerIndex < 0 || layerIndex >= list.length) return null;
+      const layer = list[layerIndex];
+      const isCharGenNpc = doc.NPCFormEditorID.length === 0;
+      const scale = isCharGenNpc ? CHARGEN_TINT_SCALE : CK_TINT_SCALE;
+
+      if (changes.packedIntensity !== undefined) {
+        layer.Intensity = clampNumber(Math.round(changes.packedIntensity), 0, scale) / scale;
+      } else if (changes.intensity !== undefined) {
+        layer.Intensity = isCharGenNpc
+          ? quantizeIntensity(changes.intensity, CHARGEN_TINT_SCALE)
+          : clampNumber(changes.intensity, 0, 1);
+      }
+
+      if (changes.clearCustomColor) {
+        delete layer.ModulationValue.CustomColorValue;
+        return `Cleared custom RGB tint on ${layer.Name}`;
+      }
+
+      if (changes.hex !== undefined || changes.r !== undefined || changes.g !== undefined || changes.b !== undefined || changes.a !== undefined || changes.enableCustomColor) {
+        const cur = layer.ModulationValue.CustomColorValue || { Red: 180, Green: 60, Blue: 60, Rough: 255 };
+        const next = {
+          Blue: clampByte(cur.Blue),
+          Green: clampByte(cur.Green),
+          Red: clampByte(cur.Red),
+          Rough: clampByte(cur.Rough)
+        };
+        if (changes.hex !== undefined) {
+          const rgb = hexToRgb(changes.hex);
+          if (rgb) {
+            next.Red = rgb.r;
+            next.Green = rgb.g;
+            next.Blue = rgb.b;
+          }
+        }
+        if (changes.r !== undefined) next.Red = clampByte(changes.r);
+        if (changes.g !== undefined) next.Green = clampByte(changes.g);
+        if (changes.b !== undefined) next.Blue = clampByte(changes.b);
+        if (changes.a !== undefined) next.Rough = clampByte(changes.a);
+        layer.ModulationValue.CustomColorValue = next;
+      }
+
+      return `Updated layer ${layer.Name}`;
+    });
+  }
+
+  function removeHeadPart(fileName, bytes, catalog, target) {
+    const opts = target || {};
+    return mutateValidPreset(fileName, bytes, catalog, (doc, meta) => {
+      if (meta.format === "json") {
+        const idx = opts.index;
+        if (!Array.isArray(doc.HeadParts) || idx < 0 || idx >= doc.HeadParts.length) return null;
+        const raw = doc.HeadParts[idx];
+        const ref = parseFormRefParts(raw);
+        if (!ref || validator.foldAscii(ref.plugin) === "starfield.esm") {
+          return null; // Only allow removing third-party mod headparts in .json
+        }
+        doc.HeadParts.splice(idx, 1);
+        syncCharGenDependencies(doc, { pruneUnused: true });
+        return `Removed mod headpart ${raw} and synced Dependencies`;
+      }
+
+      if (opts.bucket === "unique") {
+        const idx = opts.index;
+        const info = CK_UNIQUE_HEADPART_SLOTS[idx];
+        if (!info || info.core || !Array.isArray(doc.UniqueHeadPartsA) || idx < 0 || idx >= doc.UniqueHeadPartsA.length) {
+          return null;
+        }
+        const prev = doc.UniqueHeadPartsA[idx];
+        if (!prev) return null;
+        // Preserve positional 14-slot contract required by Resolver.cpp
+        doc.UniqueHeadPartsA[idx] = "";
+        return `Cleared ${info.label} (${prev})`;
+      }
+
+      if (opts.bucket === "misc") {
+        const idx = opts.index;
+        if (!Array.isArray(doc.MiscHeadPartsA) || idx < 0 || idx >= doc.MiscHeadPartsA.length) return null;
+        const prev = doc.MiscHeadPartsA.splice(idx, 1)[0];
+        return `Removed misc headpart ${prev}`;
+      }
+
+      return null;
+    });
+  }
+
+  function updateBodyWeights(fileName, bytes, catalog, patch) {
+    const w = patch || {};
+    return mutateValidPreset(fileName, bytes, catalog, (doc, meta) => {
+      if (meta.format === "json") {
+        if (w.thin !== undefined) doc.Weight.Thin = clampNumber(w.thin, 0, 1);
+        if (w.muscular !== undefined) doc.Weight.Muscular = clampNumber(w.muscular, 0, 1);
+        if (w.heavy !== undefined) doc.Weight.Heavy = clampNumber(w.heavy, 0, 1);
+      } else {
+        if (w.thin !== undefined) doc.MorphWeights.x = clampNumber(w.thin, 0, 1);
+        if (w.muscular !== undefined) doc.MorphWeights.y = clampNumber(w.muscular, 0, 1);
+        if (w.heavy !== undefined) doc.MorphWeights.z = clampNumber(w.heavy, 0, 1);
+      }
+      return "Updated body weights";
+    });
+  }
+
+  function updateBodyMorphRegions(fileName, bytes, catalog, nextValues) {
+    return mutateValidPreset(fileName, bytes, catalog, (doc, meta) => {
+      let arr;
+      if (nextValues === null || (Array.isArray(nextValues) && nextValues.length === 0)) {
+        arr = [];
+      } else if (Array.isArray(nextValues) && nextValues.length === 5) {
+        arr = nextValues.map(v => clampNumber(v, 0, 1));
+      } else {
+        return null;
+      }
+
+      if (meta.format === "json") {
+        doc.BodyMorphRegionValues = arr;
+      } else {
+        doc.BodyMorphRegionValuesA = arr;
+      }
+      return arr.length === 0 ? "Cleared body morph regions (neutral)" : "Updated body morph regions";
+    });
+  }
+
+  const api = {
+    NEGLIGIBLE_SLIDER_EPS,
+    CK_UNIQUE_HEADPART_SLOTS,
+    hasUtf8Bom,
+    rgbToHex,
+    hexToRgb,
+    inspectPreset,
+    diagnoseFixableIssues,
+    applyQuickFix,
+    stripExtraFaceSliders,
+    removeFaceLayer,
+    updateFaceLayer,
+    removeHeadPart,
+    updateBodyWeights,
+    updateBodyMorphRegions
+  };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  } else {
+    root.OSFPackMaker = Object.assign(root.OSFPackMaker || {}, { editor: api });
   }
 })(typeof globalThis !== "undefined" ? globalThis : this);</script>
   <script>/* OSF Identity Pack Maker — Zero-dependency PKZIP 2.0 Writer & Reader
@@ -2805,7 +4075,7 @@ details.advanced summary {
 (function (root) {
   "use strict";
 
-  const { validator, zip, esm, logInspector } = root.OSFPackMaker;
+  const { validator, editor, zip, esm, logInspector } = root.OSFPackMaker;
   const CATALOG = JSON.parse(document.getElementById("osf-catalog-data").textContent);
 
   const GROUP_LABEL = {
@@ -2923,42 +4193,8 @@ details.advanced summary {
     return null;
   }
 
-  function escapeRegex(s) {
-    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-
   function suggestNpcForPreset(fileName, meta) {
-    if (!meta) return null;
-    const stem = String(fileName || "").replace(/\.(json|npc)$/i, "");
-
-    // If the filename itself is a known vanilla Starfield.esm local FormID (e.g. 00005983.json), match it directly.
-    const parsedHex = validator.parseLocalFormId(stem);
-    if (parsedHex !== null && parsedHex > 0) {
-      const fidHex = validator.formatLocalFormId(parsedHex);
-      const exactSf = catalogByTarget.get(`starfield.esm:${fidHex}`);
-      if (exactSf && (!meta.sex || exactSf.s === meta.sex)) {
-        return exactSf;
-      }
-    }
-
-    const hay = `${stem} ${meta.presetName || ""}`.toLowerCase().replace(/[_\-.]+/g, " ");
-    const candidates = getAllNpcs().filter(n => !meta.sex || n.s === meta.sex);
-    const priorityOrder = candidates.filter(n => n.g === "companion" || n.g === "constellation" || n.g === "crew");
-    for (const npc of priorityOrder) {
-      const full = npc.n.toLowerCase();
-      const first = full.split(" ")[0];
-      if (hay.includes(full) || (first.length >= 4 && first !== "supervisor" && new RegExp(`\\b${escapeRegex(first)}\\b`).test(hay))) {
-        return npc;
-      }
-    }
-    for (const npc of candidates) {
-      if (npc.g !== "named" && npc.g !== "mod") continue;
-      const full = npc.n.toLowerCase();
-      if (full.length >= 5 && hay.includes(full)) {
-        return npc;
-      }
-    }
-    return null;
+    return validator.suggestNpcForPreset(fileName, meta, getAllNpcs());
   }
 
   function applyPriorityPrefix(baseName, priority) {
@@ -3021,6 +4257,142 @@ details.advanced summary {
     };
   }
 
+  function refreshSlotDerived(slot) {
+    slot.validation = validator.validatePresetFile(slot.fileName, slot.bytes, CATALOG);
+    slot.inspection = slot.validation.ok ? editor.inspectPreset(slot.fileName, slot.bytes, CATALOG) : null;
+    slot.fixableIssues = slot.validation.ok ? [] : editor.diagnoseFixableIssues(slot.fileName, slot.bytes, slot.validation, CATALOG);
+    if (slot.validation.ok && !slot.target) {
+      slot.suggestedNpc = suggestNpcForPreset(slot.fileName, slot.validation.meta);
+    } else if (!slot.validation.ok) {
+      slot.suggestedNpc = null;
+    }
+  }
+
+  function populateSwatchStrip(host, inspection) {
+    host.replaceChildren();
+    if (!inspection || !inspection.layers) return;
+    const tinted = inspection.layers.filter(l => l.color && l.colorMode !== "untinted");
+    for (const layer of tinted.slice(0, 6)) {
+      host.appendChild(el("span", {
+        className: "swatch-dot",
+        style: `background:${layer.hex};`,
+        title: `${layer.group}: ${layer.hex.toUpperCase()} (${Math.round(layer.intensity * 100)}%)`
+      }));
+    }
+  }
+
+  function syncSlotLiveHeader(slot) {
+    const editedPill = document.querySelector(`[data-slot-edited-pill="${slot.id}"]`);
+    if (editedPill) {
+      editedPill.classList.toggle("hidden", !slot.edited);
+      editedPill.title = slot.editLog.join("\n");
+    }
+    const resetBtn = document.querySelector(`[data-slot-reset-btn="${slot.id}"]`);
+    if (resetBtn) {
+      resetBtn.classList.toggle("hidden", !slot.edited);
+    }
+    const swatchStrip = document.querySelector(`[data-slot-swatch-strip="${slot.id}"]`);
+    if (swatchStrip && slot.inspection) {
+      populateSwatchStrip(swatchStrip, slot.inspection);
+    }
+  }
+
+  function commitSlotMutation(slot, result, options) {
+    const opts = options || {};
+    if (!result || !result.ok) {
+      if (result && result.error) setToast("err", result.error);
+      return false;
+    }
+    slot.fileName = result.fileName;
+    slot.bytes = result.bytes;
+    slot.edited = true;
+    if (result.summary && slot.editLog[slot.editLog.length - 1] !== result.summary) {
+      slot.editLog.push(result.summary);
+    }
+    refreshSlotDerived(slot);
+    state.lastBuilt = null;
+    updateSuggestedPackName();
+
+    if (!opts.silentToast && result.summary) {
+      setToast("ok", `${slot.fileName}: ${result.summary}.`);
+    }
+    if (opts.rerenderCards === false) {
+      syncSlotLiveHeader(slot);
+      renderSidebar();
+    } else {
+      render();
+    }
+    return true;
+  }
+
+  function resetSlotToOriginal(slot) {
+    slot.fileName = slot.originalFileName;
+    slot.bytes = slot.originalBytes;
+    slot.edited = false;
+    slot.editLog = [];
+    refreshSlotDerived(slot);
+    state.lastBuilt = null;
+    updateSuggestedPackName();
+    setToast("ok", `Restored original "${slot.fileName}".`);
+    render();
+  }
+
+  function applySlotQuickFix(slot, fixId) {
+    const res = editor.applyQuickFix(slot.fileName, slot.bytes, fixId, CATALOG);
+    commitSlotMutation(slot, res, { rerenderCards: true });
+  }
+
+  function applyBatchQuickFixes() {
+    let fixed = 0;
+    for (const slot of state.slots) {
+      if (slot.validation.ok || !slot.fixableIssues || slot.fixableIssues.length === 0) continue;
+      // Apply up to 3 chained safe fixes (e.g. BOM -> extension -> sync deps)
+      let changed = false;
+      for (let step = 0; step < 3 && !slot.validation.ok && slot.fixableIssues.length > 0; step++) {
+        const res = editor.applyQuickFix(slot.fileName, slot.bytes, slot.fixableIssues[0].id, CATALOG);
+        if (!res.ok) break;
+        slot.fileName = res.fileName;
+        slot.bytes = res.bytes;
+        slot.edited = true;
+        if (res.summary && slot.editLog[slot.editLog.length - 1] !== res.summary) {
+          slot.editLog.push(res.summary);
+        }
+        refreshSlotDerived(slot);
+        changed = true;
+      }
+      if (changed) fixed++;
+    }
+    if (fixed > 0) {
+      state.lastBuilt = null;
+      updateSuggestedPackName();
+      setToast("ok", `Applied 1-click fixes to ${fixed} preset${fixed === 1 ? "" : "s"}.`);
+      render();
+    }
+  }
+
+  function applyBatchZeroSliderStrip() {
+    let stripped = 0;
+    for (const slot of state.slots) {
+      const ex = slot.inspection && slot.inspection.extraSliders;
+      if (!ex || ex.zeroIds.length === 0 || ex.nonZero.length > 0) continue;
+      const res = editor.stripExtraFaceSliders(slot.fileName, slot.bytes, CATALOG, { onlyZero: true });
+      if (res.ok) {
+        slot.fileName = res.fileName;
+        slot.bytes = res.bytes;
+        slot.edited = true;
+        if (res.summary) slot.editLog.push(res.summary);
+        refreshSlotDerived(slot);
+        stripped++;
+      }
+    }
+    if (stripped > 0) {
+      state.lastBuilt = null;
+      updateSuggestedPackName();
+      setToast("ok", `Stripped unused (0-value) extra face sliders from ${stripped} preset${stripped === 1 ? "" : "s"}.`);
+      render();
+    }
+  }
+
   function addPresetSlot(fileName, bytes, sourceArchive, packInfo) {
     const validation = validator.validatePresetFile(fileName, bytes, CATALOG);
     let preTarget = null;
@@ -3044,11 +4416,19 @@ details.advanced summary {
     const slot = {
       id: state.nextId++,
       fileName,
+      originalFileName: fileName,
       sourceArchive: sourceArchive || null,
       bytes,
+      originalBytes: bytes,
+      edited: false,
+      editLog: [],
       validation,
+      inspection: validation.ok ? editor.inspectPreset(fileName, bytes, CATALOG) : null,
+      fixableIssues: validation.ok ? [] : editor.diagnoseFixableIssues(fileName, bytes, validation, CATALOG),
       target: preTarget,
       pickerOpen: !preTarget,
+      inspectorOpen: false,
+      inspectorTab: "overview",
       query: "",
       tab: "all",
       showOppositeSex: false,
@@ -3408,21 +4788,61 @@ details.advanced summary {
     const host = $("batch-bar-host");
     host.replaceChildren();
     const matchable = state.slots.filter(s => s.validation.ok && !s.target && s.suggestedNpc);
-    if (matchable.length < 2) return;
-    host.appendChild(
-      el("div", { className: "batch-bar" },
-        el("span", null,
-          el("strong", { text: `${matchable.length} presets` }),
-          " matched NPC names automatically."
-        ),
-        el("button", {
-          type: "button",
-          id: "auto-match-all-btn",
-          className: "btn btn-sm btn-primary",
-          onClick: autoMatchAllDetected
-        }, `Auto-match ${matchable.length} detected NPCs`)
-      )
-    );
+    if (matchable.length >= 2) {
+      host.appendChild(
+        el("div", { className: "batch-bar" },
+          el("span", null,
+            el("strong", { text: `${matchable.length} presets` }),
+            " matched NPC names automatically."
+          ),
+          el("button", {
+            type: "button",
+            id: "auto-match-all-btn",
+            className: "btn btn-sm btn-primary",
+            onClick: autoMatchAllDetected
+          }, `Auto-match ${matchable.length} detected NPCs`)
+        )
+      );
+    }
+
+    const fixableSlots = state.slots.filter(s => !s.validation.ok && s.fixableIssues && s.fixableIssues.length > 0);
+    if (fixableSlots.length >= 2) {
+      host.appendChild(
+        el("div", { className: "batch-bar" },
+          el("span", null,
+            el("strong", { text: `${fixableSlots.length} presets` }),
+            " have safe 1-click fixable blockers."
+          ),
+          el("button", {
+            type: "button",
+            id: "batch-fix-all-btn",
+            className: "btn btn-sm btn-primary",
+            onClick: applyBatchQuickFixes
+          }, `Fix all ${fixableSlots.length} issues`)
+        )
+      );
+    }
+
+    const zeroOnlySliderSlots = state.slots.filter(s => {
+      const ex = s.inspection && s.inspection.extraSliders;
+      return ex && ex.zeroIds.length > 0 && ex.nonZero.length === 0;
+    });
+    if (zeroOnlySliderSlots.length >= 2) {
+      host.appendChild(
+        el("div", { className: "batch-bar" },
+          el("span", null,
+            el("strong", { text: `${zeroOnlySliderSlots.length} presets` }),
+            " have unused (0-value) extra face sliders."
+          ),
+          el("button", {
+            type: "button",
+            id: "batch-strip-zero-sliders-btn",
+            className: "btn btn-sm",
+            onClick: applyBatchZeroSliderStrip
+          }, "Strip unused sliders (lossless)")
+        )
+      );
+    }
   }
 
   function filterNpcsForSlot(slot) {
@@ -3640,6 +5060,501 @@ details.advanced summary {
     );
   }
 
+  function renderInspectorOverview(slot, ins) {
+    const s = ins.summary;
+    const facts = [
+      ["Skin Tone", String(s.skinTone)],
+      ["Hair Color", s.hairColor || "Default"],
+      ["Eye Color", s.eyeColor || "Default"],
+      ["Eyebrows", s.eyebrowColor || "Default"],
+      ["Jewelry", s.jewelryColor || "Default"],
+      ["Teeth", s.teeth || "Default"],
+      ["Face Sculpt", `${s.shapeBlendCount} blends · ${s.additionalSliderCount} sliders`]
+    ];
+    if (s.facialHairColor) {
+      facts.splice(4, 0, ["Facial Hair", s.facialHairColor]);
+    }
+
+    const weightKeys = [
+      ["thin", "Thin"],
+      ["muscular", "Muscular"],
+      ["heavy", "Heavy"]
+    ];
+    const weightGrid = el("div", { className: "slider-grid" },
+      ...weightKeys.map(([key, label]) => {
+        const valSpan = el("span", { className: "slider-val", text: ins.weight[key].toFixed(2) });
+        const range = el("input", {
+          type: "range",
+          className: "range-input",
+          min: "0",
+          max: "1",
+          step: "0.01",
+          value: String(ins.weight[key]),
+          "aria-label": `${label} body weight`,
+          "data-weight-key": key,
+          onInput: e => {
+            const v = Number(e.target.value);
+            valSpan.textContent = v.toFixed(2);
+            const res = editor.updateBodyWeights(slot.fileName, slot.bytes, CATALOG, { [key]: v });
+            commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+          }
+        });
+        return el("div", { className: "slider-row" },
+          el("span", { className: "slider-label", text: label }),
+          range,
+          valSpan
+        );
+      })
+    );
+
+    let regionsNode;
+    if (ins.bodyMorphs.length === 5) {
+      const currentRegions = ins.bodyMorphs.slice();
+      regionsNode = el("div", { className: "inspector-section" },
+        el("div", { className: "inspector-section-head" },
+          el("span", { text: "Body Morph Regions (5)" }),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            "data-body-regions-action": "clear",
+            onClick: () => {
+              const res = editor.updateBodyMorphRegions(slot.fileName, slot.bytes, CATALOG, []);
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, "Clear (reset to neutral)")
+        ),
+        el("div", { className: "slider-grid" },
+          ...currentRegions.map((val, idx) => {
+            const valSpan = el("span", { className: "slider-val", text: val.toFixed(2) });
+            const range = el("input", {
+              type: "range",
+              className: "range-input",
+              min: "0",
+              max: "1",
+              step: "0.01",
+              value: String(val),
+              "aria-label": `Body morph region ${idx + 1}`,
+              "data-body-region-idx": String(idx),
+              onInput: e => {
+                const v = Number(e.target.value);
+                currentRegions[idx] = v;
+                valSpan.textContent = v.toFixed(2);
+                const res = editor.updateBodyMorphRegions(slot.fileName, slot.bytes, CATALOG, currentRegions);
+                commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+              }
+            });
+            return el("div", { className: "slider-row" },
+              el("span", { className: "slider-label", text: `Region ${idx + 1}` }),
+              range,
+              valSpan
+            );
+          })
+        )
+      );
+    } else {
+      regionsNode = el("div", { className: "inspector-section" },
+        el("div", { className: "inspector-section-head" },
+          el("span", { text: "Body Morph Regions" }),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm",
+            "data-body-regions-action": "init",
+            onClick: () => {
+              const res = editor.updateBodyMorphRegions(slot.fileName, slot.bytes, CATALOG, [0, 0, 0, 0, 0]);
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, "Add 5 neutral regions")
+        ),
+        el("p", { className: "inspector-note", text: "Omitted in this preset — target NPC body region sliders will reset to neutral." })
+      );
+    }
+
+    return el("div", null,
+      el("div", { className: "fact-grid" },
+        ...facts.map(([label, val]) =>
+          el("div", { className: "fact-item" },
+            el("div", { className: "fact-label", text: label }),
+            el("div", { className: "fact-value", text: val })
+          )
+        )
+      ),
+      el("div", { className: "inspector-section" },
+        el("div", { className: "inspector-section-head" },
+          el("span", { text: "Body Weight Triangle" }),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            "data-weight-reset": "neutral",
+            onClick: () => {
+              const res = editor.updateBodyWeights(slot.fileName, slot.bytes, CATALOG, { thin: 0, muscular: 0, heavy: 0 });
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, "Reset neutral")
+        ),
+        weightGrid
+      ),
+      regionsNode
+    );
+  }
+
+  function renderInspectorLayers(slot, ins) {
+    if (!ins.layers || ins.layers.length === 0) {
+      return el("div", { className: "inspector-empty", text: "No face makeup, scar, freckle, or complexion layers in this preset." });
+    }
+
+    const rows = ins.layers.map(layer => {
+      const swatch = el("span", {
+        className: `color-swatch-box${layer.colorMode === "untinted" || !layer.color ? " untinted" : ""}`,
+        style: layer.color && layer.colorMode !== "untinted" ? `background:${layer.hex};` : null,
+        title: layer.color && layer.colorMode !== "untinted"
+          ? `${layer.hex.toUpperCase()} (roughness ${layer.color.a}/255)`
+          : (layer.colorMode === "named" ? `Named tint: ${layer.modulationValue}` : "Untinted layer")
+      });
+
+      const badges = [];
+      if (layer.textureStatus === "custom") {
+        badges.push(el("span", { className: "pill warn", text: "Custom texture", title: layer.texture }));
+      } else if (layer.textureStatus === "dlc" && layer.texturePlugin) {
+        badges.push(el("span", { className: "pill accent", text: layer.texturePlugin, title: layer.texture }));
+      }
+      if (layer.colorMode === "named") {
+        badges.push(el("span", { className: "pill", text: `Tint: ${layer.modulationValue}` }));
+      } else if (layer.colorMode === "custom") {
+        badges.push(el("span", { className: "pill accent", text: "Custom RGB" }));
+      }
+
+      const subText = layer.textureFile
+        ? `${layer.name} · ${layer.textureFile}`
+        : (layer.name || "Face layer");
+
+      const controls = [];
+
+      if (layer.color && layer.colorMode !== "untinted") {
+        const hexLabel = el("code", { style: "font-size:11.5px;color:var(--steel);", text: layer.hex.toUpperCase() });
+        const picker = el("input", {
+          type: "color",
+          className: "color-picker",
+          value: layer.hex,
+          "aria-label": `${layer.group} tint color`,
+          "data-layer-color": String(layer.index),
+          onInput: e => {
+            const hex = e.target.value;
+            swatch.style.background = hex;
+            hexLabel.textContent = hex.toUpperCase();
+            const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { hex });
+            commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+          }
+        });
+        const roughInput = el("input", {
+          type: "number",
+          className: "rough-input",
+          min: "0",
+          max: "255",
+          step: "1",
+          value: String(layer.color.a),
+          "aria-label": `${layer.group} roughness (0 to 255)`,
+          title: "Roughness byte (0–255). Values 13–242 override finish; 0 or 255 uses default finish.",
+          "data-layer-rough": String(layer.index),
+          onInput: e => {
+            if (e.target.value === "") return;
+            const n = Number(e.target.value);
+            if (!Number.isFinite(n)) return;
+            const clamped = Math.max(0, Math.min(255, Math.round(n)));
+            const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { a: clamped });
+            commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+          },
+          onChange: e => {
+            const clamped = Math.max(0, Math.min(255, Math.round(Number(e.target.value) || 0)));
+            e.target.value = String(clamped);
+            const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { a: clamped });
+            commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+          }
+        });
+        controls.push(
+          el("label", { className: "color-control" }, picker, hexLabel),
+          el("label", { className: "rough-control" }, "Rough", roughInput)
+        );
+        if (ins.format === "npc") {
+          controls.push(el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            "data-layer-clear-rgb": String(layer.index),
+            onClick: () => {
+              const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { clearCustomColor: true });
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, layer.modulationValue ? `Use ${layer.modulationValue}` : "Clear RGB"));
+        }
+      } else if (ins.format === "npc") {
+        controls.push(el("button", {
+          type: "button",
+          className: "btn btn-sm",
+          "data-layer-enable-rgb": String(layer.index),
+          onClick: () => {
+            const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { enableCustomColor: true });
+            commitSlotMutation(slot, res, { rerenderCards: true });
+          }
+        }, "Custom RGB…"));
+      } else {
+        controls.push(
+          el("span", { style: "font-size:11.6px;color:var(--muted);", text: "Color map (untinted)" }),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            "data-layer-enable-rgb": String(layer.index),
+            onClick: () => {
+              const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { hex: "#b4463c", a: 255 });
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, "Add tint")
+        );
+      }
+
+      const scale = layer.intensityScale;
+      const formatReadout = steps => `${Math.round((steps / scale) * 100)}% (${steps}/${scale})`;
+      const readout = el("span", { className: "intensity-readout", text: formatReadout(layer.packedIntensity) });
+      const intensitySlider = el("input", {
+        type: "range",
+        className: "range-input",
+        min: "0",
+        max: String(scale),
+        step: "1",
+        value: String(layer.packedIntensity),
+        "aria-label": `${layer.group} intensity`,
+        "data-layer-intensity": String(layer.index),
+        onInput: e => {
+          const steps = Number(e.target.value);
+          readout.textContent = formatReadout(steps);
+          const res = editor.updateFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index, { packedIntensity: steps });
+          commitSlotMutation(slot, res, { rerenderCards: false, silentToast: true });
+        }
+      });
+
+      controls.push(
+        el("div", { className: "intensity-control" },
+          el("span", { text: "Intensity" }),
+          intensitySlider,
+          readout
+        )
+      );
+
+      return el("div", {
+        className: `layer-row${layer.textureStatus === "custom" ? " is-custom" : ""}`,
+        "data-layer-index": String(layer.index)
+      },
+        el("div", { className: "layer-top" },
+          el("div", { className: "layer-ident" },
+            swatch,
+            el("div", { style: "min-width:0;" },
+              el("div", { className: "layer-title", text: layer.group }),
+              el("div", { className: "layer-sub", text: subText, title: layer.texture || layer.name })
+            )
+          ),
+          el("div", { className: "banner-actions" },
+            ...badges,
+            el("button", {
+              type: "button",
+              className: "btn btn-sm btn-ghost",
+              "data-layer-remove": String(layer.index),
+              "aria-label": `Remove ${layer.group} layer`,
+              onClick: () => {
+                const res = editor.removeFaceLayer(slot.fileName, slot.bytes, CATALOG, layer.index);
+                commitSlotMutation(slot, res, { rerenderCards: true });
+              }
+            }, "Remove")
+          )
+        ),
+        el("div", { className: "layer-controls" }, ...controls)
+      );
+    });
+
+    return el("div", null,
+      el("p", {
+        className: "inspector-note",
+        text: ins.requiresQuantizedIntensity
+          ? "Intensities stay locked to exact 1/128 steps required by CharGenMenu presets."
+          : "Tweak makeup/scar intensities, override tints with custom RGB, or remove unwanted layers."
+      }),
+      el("div", { className: "layer-list" }, ...rows)
+    );
+  }
+
+  function renderInspectorHeadParts(slot, ins) {
+    if (!ins.headParts || ins.headParts.length === 0) {
+      return el("div", { className: "inspector-empty", text: "No headparts listed in this preset." });
+    }
+    const sorted = ins.format === "json"
+      ? [...ins.headParts].sort((a, b) => Number(b.isThirdParty) - Number(a.isThirdParty) || a.index - b.index)
+      : ins.headParts;
+
+    const noteText = ins.format === "json"
+      ? "Third-party mod headparts are highlighted in amber. Removing one automatically syncs Dependencies (if it was the hairstyle, the NPC will have no hair unless another hair is present)."
+      : "Core structural slots (Face, Eyes, Teeth) are read-only; optional slots (Hair, Eyebrows, Jewelry, Eyelashes, Facial Hair, Misc) can be cleared safely.";
+
+    return el("div", null,
+      el("p", { className: "inspector-note", text: noteText }),
+      el("div", { className: "headpart-list" },
+        ...sorted.map(hp =>
+          el("div", {
+            className: `headpart-row${hp.isThirdParty ? " is-mod" : ""}`,
+            "data-headpart-raw": hp.raw
+          },
+            el("div", { className: "headpart-main" },
+              el("span", {
+                className: `pill${hp.isThirdParty ? " warn" : ""}`,
+                text: hp.isThirdParty ? hp.plugin : hp.slotLabel
+              }),
+              el("span", { className: "headpart-ref", text: hp.raw })
+            ),
+            hp.removable ? el("button", {
+              type: "button",
+              className: "btn btn-sm btn-ghost",
+              "data-headpart-remove": `${hp.bucket}:${hp.index}`,
+              onClick: () => {
+                const res = editor.removeHeadPart(slot.fileName, slot.bytes, CATALOG, { bucket: hp.bucket, index: hp.index });
+                commitSlotMutation(slot, res, { rerenderCards: true });
+              }
+            }, hp.bucket === "unique" ? "Clear" : "Remove") : null
+          )
+        )
+      )
+    );
+  }
+
+  function renderInspectorExtraSliders(slot, ins) {
+    const ex = ins.extraSliders;
+    if (!ex || ex.all.length === 0) {
+      return el("div", { className: "inspector-empty", text: "All face sliders are standard vanilla IDs." });
+    }
+
+    const actions = [];
+    if (ex.zeroIds.length > 0 && ex.nonZero.length > 0) {
+      actions.push(el("button", {
+        type: "button",
+        className: "btn btn-sm",
+        onClick: () => {
+          const res = editor.stripExtraFaceSliders(slot.fileName, slot.bytes, CATALOG, { onlyZero: true });
+          commitSlotMutation(slot, res, { rerenderCards: true });
+        }
+      }, `Strip ${ex.zeroIds.length} unused (0) slider${ex.zeroIds.length === 1 ? "" : "s"}`));
+    }
+    actions.push(el("button", {
+      type: "button",
+      className: `btn btn-sm${ex.nonZero.length === 0 ? " btn-primary" : ""}`,
+      onClick: () => {
+        const res = editor.stripExtraFaceSliders(slot.fileName, slot.bytes, CATALOG, { onlyZero: false });
+        commitSlotMutation(slot, res, { rerenderCards: true });
+      }
+    }, ex.nonZero.length === 0
+      ? `Strip ${ex.zeroIds.length} unused slider${ex.zeroIds.length === 1 ? "" : "s"} (lossless)`
+      : `Strip all ${ex.all.length} extra slider${ex.all.length === 1 ? "" : "s"} (may alter face)`));
+
+    return el("div", null,
+      el("p", {
+        className: "inspector-note",
+        text: ex.nonZero.length === 0
+          ? "Every extra face slider here is 0 (unused). Stripping them is completely lossless and removes the slider mod requirement."
+          : `${ex.nonZero.length} extra slider${ex.nonZero.length === 1 ? " has" : "s have"} non-zero values (shown in amber). Stripping them lets players without the slider mod load this preset, with slight face-shape changes.`
+      }),
+      el("div", { className: "extra-slider-chips" },
+        ...ex.all.map(item =>
+          el("span", {
+            className: `pill${item.isZero ? "" : " warn"}`,
+            text: item.isZero ? `ID ${item.id}: 0.00 (unused)` : `ID ${item.id}: ${item.value.toFixed(2)}`
+          })
+        )
+      ),
+      el("div", { className: "banner-actions" }, ...actions)
+    );
+  }
+
+  function renderPresetInspector(slot) {
+    if (!slot.inspection) return null;
+
+    const swatchStrip = el("span", { className: "swatch-strip", "data-slot-swatch-strip": String(slot.id) });
+    populateSwatchStrip(swatchStrip, slot.inspection);
+
+    const bodyHost = el("div", { className: "inspector-body-host" });
+
+    function populateInspectorBody() {
+      bodyHost.replaceChildren();
+      const curIns = slot.inspection;
+      if (!slot.inspectorOpen || !curIns) return;
+
+      if (slot.inspectorTab === "sliders" && curIns.extraSliders.all.length === 0) {
+        slot.inspectorTab = "overview";
+      }
+
+      const tabs = [
+        { id: "overview", label: "Overview & Body" },
+        { id: "layers", label: `Face Layers (${curIns.layers.length})` },
+        { id: "headparts", label: `HeadParts (${curIns.headParts.length})` }
+      ];
+      if (curIns.extraSliders.all.length > 0) {
+        tabs.push({ id: "sliders", label: `Extra Sliders (${curIns.extraSliders.all.length})`, warn: true });
+      }
+
+      let pane;
+      if (slot.inspectorTab === "layers") pane = renderInspectorLayers(slot, curIns);
+      else if (slot.inspectorTab === "headparts") pane = renderInspectorHeadParts(slot, curIns);
+      else if (slot.inspectorTab === "sliders") pane = renderInspectorExtraSliders(slot, curIns);
+      else pane = renderInspectorOverview(slot, curIns);
+
+      bodyHost.appendChild(
+        el("div", { className: "inspector-body" },
+          el("div", { className: "inspector-tabs", role: "tablist" },
+            ...tabs.map(t =>
+              el("button", {
+                type: "button",
+                role: "tab",
+                "aria-selected": String(slot.inspectorTab === t.id),
+                className: `tab-btn${t.warn ? " inspector-tab-warn" : ""}${slot.inspectorTab === t.id ? " active" : ""}`,
+                "data-inspector-tab": t.id,
+                onClick: () => {
+                  slot.inspectorTab = t.id;
+                  populateInspectorBody();
+                }
+              }, t.label)
+            )
+          ),
+          pane
+        )
+      );
+    }
+
+    if (slot.inspectorOpen) {
+      populateInspectorBody();
+    }
+
+    const ins = slot.inspection;
+    const summaryStats = [
+      ins.summary.hairColor ? `Hair: ${ins.summary.hairColor}` : null,
+      ins.summary.eyeColor ? `Eyes: ${ins.summary.eyeColor}` : null,
+      `Skin ${ins.summary.skinTone}`
+    ].filter(Boolean).join(" · ");
+
+    return el("details", {
+      className: "preset-inspector",
+      open: slot.inspectorOpen,
+      onToggle: e => {
+        slot.inspectorOpen = e.target.open;
+        populateInspectorBody();
+      }
+    },
+      el("summary", null,
+        el("span", { className: "inspector-summary-left" },
+          el("span", { className: "inspector-caret", "aria-hidden": "true", text: "▶" }),
+          "Inspect & tweak preset"
+        ),
+        el("span", { className: "inspector-summary-right" },
+          swatchStrip,
+          el("span", { text: summaryStats })
+        )
+      ),
+      bodyHost
+    );
+  }
+
   function renderSlots() {
     renderBatchBar();
     const host = $("preset-cards");
@@ -3676,30 +5591,62 @@ details.advanced summary {
           el("div", { className: "card-title-row" },
             el("span", { className: "card-filename", text: slot.fileName }),
             el("span", { className: `pill ${v.ok ? "ok" : "err"}`, text: v.ok ? "✓ Valid" : "✕ Invalid" }),
+            el("span", {
+              className: `pill accent${slot.edited ? "" : " hidden"}`,
+              "data-slot-edited-pill": String(slot.id),
+              title: slot.editLog.join("\n"),
+              text: "Edited"
+            }),
             meta ? el("span", { className: "pill", text: meta.formatLabel }) : null,
             slot.sourceArchive ? el("span", { className: "pill", text: `from ${slot.sourceArchive}` }) : null
           ),
-          el("button", {
-            type: "button",
-            className: "btn btn-sm btn-ghost",
-            "aria-label": `Remove ${slot.fileName}`,
-            onClick: () => {
-              state.slots = state.slots.filter(s => s.id !== slot.id);
-              state.lastBuilt = null;
-              updateSuggestedPackName();
-              render();
-            }
-          }, "Remove")
+          el("div", { className: "card-header-actions" },
+            el("button", {
+              type: "button",
+              className: `btn btn-sm btn-ghost${slot.edited ? "" : " hidden"}`,
+              "data-slot-reset-btn": String(slot.id),
+              "aria-label": `Reset ${slot.fileName} to original`,
+              onClick: () => resetSlotToOriginal(slot)
+            }, "Reset"),
+            el("button", {
+              type: "button",
+              className: "btn btn-sm btn-ghost",
+              "aria-label": `Remove ${slot.fileName}`,
+              onClick: () => {
+                state.slots = state.slots.filter(s => s.id !== slot.id);
+                state.lastBuilt = null;
+                updateSuggestedPackName();
+                render();
+              }
+            }, "Remove")
+          )
         )
       );
 
       if (!v.ok) {
-        for (const issue of v.issues) {
+        for (let i = 0; i < v.issues.length; i++) {
+          const issue = v.issues[i];
+          const fixes = i === 0 ? (slot.fixableIssues || []) : [];
           card.appendChild(el("div", { className: "banner err" },
-            el("strong", { text: "Cannot pack this file: " }),
-            issue.message,
-            " ",
-            el("code", { text: `[${issue.code}]` })
+            el("div", { className: "banner-row" },
+              el("div", { className: "banner-text" },
+                el("strong", { text: "Cannot pack this file: " }),
+                issue.message,
+                " ",
+                el("code", { text: `[${issue.code}]` })
+              ),
+              fixes.length > 0 ? el("div", { className: "banner-actions" },
+                ...fixes.map(fix =>
+                  el("button", {
+                    type: "button",
+                    className: "btn btn-sm btn-primary",
+                    "data-fix-id": fix.id,
+                    title: fix.description,
+                    onClick: () => applySlotQuickFix(slot, fix.id)
+                  }, fix.label)
+                )
+              ) : null
+            )
           ));
         }
         host.appendChild(card);
@@ -3737,11 +5684,52 @@ details.advanced summary {
       }
 
       if (meta.extraFaceSliders && meta.extraFaceSliders.length > 0) {
+        const ex = slot.inspection && slot.inspection.extraSliders;
+        const zeroCount = ex ? ex.zeroIds.length : 0;
+        const nonZeroCount = ex ? ex.nonZero.length : meta.extraFaceSliders.length;
+        const detailText = zeroCount > 0 && nonZeroCount === 0
+          ? " — All are 0 (unused). Strip them losslessly so players don't need a face slider mod."
+          : (zeroCount > 0
+              ? ` — ${zeroCount} unused (0) and ${nonZeroCount} non-zero. Players need the face slider mod (such as Facial Preset Settings), or strip them to make this vanilla-compatible.`
+              : " — Not in the base game. Players need the face slider mod used to make this preset (such as Facial Preset Settings), or OSF Identity will skip it.");
+
+        const sliderBtns = [];
+        if (zeroCount > 0 && nonZeroCount > 0) {
+          sliderBtns.push(el("button", {
+            type: "button",
+            className: "btn btn-sm",
+            "data-strip-sliders": "zero",
+            onClick: () => {
+              const res = editor.stripExtraFaceSliders(slot.fileName, slot.bytes, CATALOG, { onlyZero: true });
+              commitSlotMutation(slot, res, { rerenderCards: true });
+            }
+          }, `Strip ${zeroCount} zero`));
+        }
+        sliderBtns.push(el("button", {
+          type: "button",
+          className: `btn btn-sm${nonZeroCount === 0 ? " btn-primary" : ""}`,
+          "data-strip-sliders": "all",
+          title: nonZeroCount === 0
+            ? "Removes unused 0-value extra sliders without altering face shape."
+            : "Removes all extra face sliders so vanilla players can load this preset; face shape may shift slightly.",
+          onClick: () => {
+            const res = editor.stripExtraFaceSliders(slot.fileName, slot.bytes, CATALOG, { onlyZero: false });
+            commitSlotMutation(slot, res, { rerenderCards: true });
+          }
+        }, nonZeroCount === 0
+          ? `Strip ${zeroCount} unused (lossless)`
+          : `Strip all ${meta.extraFaceSliders.length} extra`));
+
         card.appendChild(
           el("div", { className: "banner warn" },
-            el("strong", { text: `Needs extra face sliders (${meta.extraFaceSliders.length}): ` }),
-            el("code", { text: meta.extraFaceSliders.join(", ") }),
-            " — Not in the base game. Players need the face slider mod used to make this preset (such as Facial Preset Settings), or OSF Identity will skip it."
+            el("div", { className: "banner-row" },
+              el("div", { className: "banner-text" },
+                el("strong", { text: `Needs extra face sliders (${meta.extraFaceSliders.length}): ` }),
+                el("code", { text: meta.extraFaceSliders.join(", ") }),
+                detailText
+              ),
+              el("div", { className: "banner-actions" }, ...sliderBtns)
+            )
           )
         );
       }
@@ -3749,6 +5737,9 @@ details.advanced summary {
       for (const w of meta.warnings || []) {
         card.appendChild(el("div", { className: "banner info", text: w }));
       }
+
+      const inspectorEl = renderPresetInspector(slot);
+      if (inspectorEl) card.appendChild(inspectorEl);
 
       if (!slot.target && slot.suggestedNpc) {
         const sNpc = slot.suggestedNpc;
@@ -3915,6 +5906,15 @@ details.advanced summary {
       } else {
         auditHost.appendChild(
           el("div", { className: "banner ok", text: "✓ Vanilla-assets only — no third-party hair, eye, or face-texture mods required." })
+        );
+      }
+
+      if (audit.missingBodyCount > 0) {
+        auditHost.appendChild(
+          el("div", {
+            className: "banner info",
+            text: `${audit.missingBodyCount} preset${audit.missingBodyCount === 1 ? " omits" : "s omit"} body morph regions — target NPC body region sliders will reset to neutral.`
+          })
         );
       }
 
