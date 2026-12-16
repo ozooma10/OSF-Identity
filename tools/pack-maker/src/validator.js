@@ -66,6 +66,33 @@
     return h.toString(16).padStart(8, "0");
   }
 
+  function ensureTextureLookup(catalog) {
+    if (!catalog || !Array.isArray(catalog.vanillaFaceTexHashes)) return false;
+    if (!catalog._vanillaTexSet) {
+      catalog._vanillaTexSet = new Set(catalog.vanillaFaceTexHashes);
+      catalog._dlcTexMap = new Map();
+      for (const [plugin, hashes] of Object.entries(catalog.dlcFaceTexHashes || {})) {
+        for (const hash of hashes) catalog._dlcTexMap.set(hash, plugin);
+      }
+    }
+    return true;
+  }
+
+  function classifySingleFaceTexture(texturePath, catalog) {
+    const norm = foldAscii(String(texturePath || "")).replace(/\\/g, "/");
+    if (!norm || !ensureTextureLookup(catalog)) {
+      return { status: "unknown", plugin: null };
+    }
+    const h = fnv1a32Hex(norm);
+    if (catalog._vanillaTexSet.has(h)) {
+      return { status: "vanilla", plugin: "Starfield.esm" };
+    }
+    if (catalog._dlcTexMap.has(h)) {
+      return { status: "dlc", plugin: catalog._dlcTexMap.get(h) };
+    }
+    return { status: "custom", plugin: null };
+  }
+
   function classifyFaceTextures(texturePaths, catalog) {
     const unique = [];
     const seen = new Set();
@@ -75,15 +102,8 @@
       seen.add(norm);
       unique.push({ raw, norm });
     }
-    if (!catalog || !Array.isArray(catalog.vanillaFaceTexHashes)) {
+    if (!ensureTextureLookup(catalog)) {
       return { vanillaCount: 0, dlcPlugins: [], customTextures: [] };
-    }
-    if (!catalog._vanillaTexSet) {
-      catalog._vanillaTexSet = new Set(catalog.vanillaFaceTexHashes);
-      catalog._dlcTexMap = new Map();
-      for (const [plugin, hashes] of Object.entries(catalog.dlcFaceTexHashes || {})) {
-        for (const hash of hashes) catalog._dlcTexMap.set(hash, plugin);
-      }
     }
     let vanillaCount = 0;
     const dlcPlugins = new Set();
@@ -954,10 +974,83 @@
     return lines.join("\n");
   }
 
+  const GENERIC_NPC_TITLES = new Set([
+    "supervisor", "captain", "commander", "admiral", "doctor", "dr", "chief",
+    "general", "director", "sergeant", "corporal", "lieutenant", "deputy",
+    "agent", "ambassador", "brother", "sister", "administrator", "cdr",
+    "exam", "proctor", "crew", "engineer", "purser", "diplomat", "functionary"
+  ]);
+
+  function escapeRegex(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function matchNpcByQueryText(rawText, candidates) {
+    const clean = String(rawText || "").trim();
+    if (!clean) return null;
+
+    // Exact EditorID match
+    const folded = foldAscii(clean);
+    const edidMatch = candidates.find(n => n.e && foldAscii(n.e) === folded);
+    if (edidMatch) return edidMatch;
+
+    // Display-name matching (Companions/Constellation/Crew first, then Named/Modded)
+    const hay = clean.toLowerCase().replace(/[_\-.]+/g, " ").trim();
+    const compactHay = hay.replace(/[^a-z0-9]+/g, "");
+    const priorityOrder = candidates.filter(n => n.g === "companion" || n.g === "constellation" || n.g === "crew");
+
+    for (const npc of priorityOrder) {
+      const full = npc.n.toLowerCase();
+      const compactFull = full.replace(/[^a-z0-9]+/g, "");
+      if (hay.includes(full) || (compactFull.length >= 5 && compactHay.includes(compactFull))) {
+        return npc;
+      }
+      const tokens = full.split(/\s+/).map(t => t.replace(/[^a-z0-9']+$/g, "").replace(/^[^a-z0-9']+/g, "")).filter(Boolean);
+      const given = tokens.find(t => !GENERIC_NPC_TITLES.has(t)) || tokens[0];
+      if (given && given.length >= 3 && new RegExp(`\\b${escapeRegex(given)}\\b`).test(hay)) {
+        return npc;
+      }
+    }
+
+    for (const npc of candidates) {
+      if (npc.g !== "named" && npc.g !== "mod") continue;
+      const full = npc.n.toLowerCase();
+      const compactFull = full.replace(/[^a-z0-9]+/g, "");
+      if ((full.length >= 5 && hay.includes(full)) || (compactFull.length >= 6 && compactHay.includes(compactFull))) {
+        return npc;
+      }
+    }
+    return null;
+  }
+
+  function suggestNpcForPreset(fileName, meta, npcs) {
+    if (!meta || !Array.isArray(npcs) || npcs.length === 0) return null;
+    const stem = String(fileName || "").replace(/\.(json|npc)$/i, "").trim();
+    const candidates = npcs.filter(n => !meta.sex || n.s === meta.sex);
+
+    // 1. Exact local FormID filename match (e.g. 00005983.json or DLC 00004220.json)
+    const parsedHex = parseLocalFormId(stem);
+    if (parsedHex !== null && parsedHex > 0) {
+      const fidHex = formatLocalFormId(parsedHex);
+      const exactSf = candidates.find(n => foldAscii(n.p) === "starfield.esm" && String(n.id).toUpperCase() === fidHex);
+      if (exactSf) return exactSf;
+      const anyPluginMatches = candidates.filter(n => String(n.id).toUpperCase() === fidHex);
+      if (anyPluginMatches.length === 1) return anyPluginMatches[0];
+    }
+
+    // 2. Filename takes precedence over internal template metadata (e.g. Andreja_Reimagined.npc exported from Sarah's template)
+    const byFile = matchNpcByQueryText(stem, candidates);
+    if (byFile) return byFile;
+
+    // 3. Fallback to internal preset Name / CK NPCFormEditorID
+    return matchNpcByQueryText(meta.presetName, candidates);
+  }
+
   const api = {
     MAX_PRESET_BYTES,
     foldAscii,
     fnv1a32Hex,
+    classifySingleFaceTexture,
     classifyFaceTextures,
     findExtraFaceSliders,
     isPluginName,
@@ -968,6 +1061,7 @@
     validatePackName,
     checkPackNameHygiene,
     checkTargetCompatibility,
+    suggestNpcForPreset,
     collectPackAudit,
     buildPackReadme,
     buildNexusBbcode

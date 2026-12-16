@@ -87,6 +87,71 @@ class PackMakerTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
+    def test_editor_mutations_pass_cpp_parser(self) -> None:
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        if not PRESET_TEST_EXE.exists():
+            self.skipTest(f"Missing debug preset test executable: {PRESET_TEST_EXE}")
+
+        ck_sarah = REPO_ROOT / "fixtures" / "osf-identity" / "Presets" / "CK" / "Sarah.npc"
+        cg_sarah = REPO_ROOT / "fixtures" / "osf-identity" / "Presets" / "CharGenMenu" / "Sarah.npc"
+        with tempfile.TemporaryDirectory(prefix="osf-pack-editor-cpp-") as tmp:
+            tmp_path = Path(tmp)
+            node_script = f"""
+const fs = require("node:fs");
+const path = require("node:path");
+const catalog = JSON.parse(fs.readFileSync({json.dumps(str(PACK_MAKER_DIR / "catalog.json"))}, "utf8"));
+const editor = require({json.dumps(str(PACK_MAKER_DIR / "src" / "editor.js"))});
+const outDir = {json.dumps(str(tmp_path))};
+
+// 1. CharGen .json: strip BOM, strip extra sliders, edit layer color/roughness/intensity, remove layer, remove mod headparts, clear body regions
+let jBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), fs.readFileSync({json.dumps(str(SARAH_JSON))})]);
+jBytes = editor.applyQuickFix("00005983.json", jBytes, "strip_bom", catalog).bytes;
+jBytes = editor.stripExtraFaceSliders("00005983.json", jBytes, catalog, {{ onlyZero: false }}).bytes;
+jBytes = editor.updateFaceLayer("00005983.json", jBytes, catalog, 8, {{ hex: "#204080", a: 120, packedIntensity: 64 }}).bytes;
+jBytes = editor.removeFaceLayer("00005983.json", jBytes, catalog, 0).bytes;
+jBytes = editor.removeHeadPart("00005983.json", jBytes, catalog, {{ bucket: "chargen", index: 0 }}).bytes;
+jBytes = editor.removeHeadPart("00005983.json", jBytes, catalog, {{ bucket: "chargen", index: 0 }}).bytes;
+jBytes = editor.updateBodyWeights("00005983.json", jBytes, catalog, {{ thin: 0.3, muscular: 0.2, heavy: 0.1 }}).bytes;
+jBytes = editor.updateBodyMorphRegions("00005983.json", jBytes, catalog, []).bytes;
+fs.writeFileSync(path.join(outDir, "edited_chargen.json"), jBytes);
+
+// 2. CK .npc: add CustomColorValue, edit intensity, clear Jewelry headpart slot, clear body regions
+let ckBytes = fs.readFileSync({json.dumps(str(ck_sarah))});
+ckBytes = editor.updateFaceLayer("Sarah.npc", ckBytes, catalog, 0, {{ hex: "#112233", a: 200, packedIntensity: 32 }}).bytes;
+ckBytes = editor.removeHeadPart("Sarah.npc", ckBytes, catalog, {{ bucket: "unique", index: 7 }}).bytes;
+ckBytes = editor.updateBodyWeights("Sarah.npc", ckBytes, catalog, {{ thin: 0.5, muscular: 0.1, heavy: 0.0 }}).bytes;
+ckBytes = editor.updateBodyMorphRegions("Sarah.npc", ckBytes, catalog, []).bytes;
+fs.writeFileSync(path.join(outDir, "edited_ck.npc"), ckBytes);
+
+// 3. CharGenMenu .npc: quantize bad tint intensity + tweak layer + re-init body morph regions
+const cgObj = JSON.parse(fs.readFileSync({json.dumps(str(cg_sarah))}, "utf8"));
+cgObj.PostBlendFaceCustomization.LayersA[0].Intensity = 0.29;
+let cgBytes = Buffer.from(JSON.stringify(cgObj));
+cgBytes = editor.applyQuickFix("Sarah.npc", cgBytes, "quantize_intensities", catalog).bytes;
+cgBytes = editor.updateFaceLayer("Sarah.npc", cgBytes, catalog, 1, {{ packedIntensity: 96 }}).bytes;
+cgBytes = editor.updateBodyMorphRegions("Sarah.npc", cgBytes, catalog, [0.1, 0.2, 0.3, 0.4, 0.5]).bytes;
+fs.writeFileSync(path.join(outDir, "edited_cg.npc"), cgBytes);
+"""
+            gen = subprocess.run(
+                ["node", "-e", node_script],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(gen.returncode, 0, gen.stdout + gen.stderr)
+
+            for fname in ("edited_chargen.json", "edited_ck.npc", "edited_cg.npc"):
+                cpp_proc = subprocess.run(
+                    [str(PRESET_TEST_EXE), str(tmp_path / fname)],
+                    cwd=str(REPO_ROOT),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(cpp_proc.returncode, 0, f"C++ parser rejected {fname}:\n{cpp_proc.stdout}\n{cpp_proc.stderr}")
+
     def test_headless_browser_ui_suite(self) -> None:
         if not shutil.which("node"):
             self.skipTest("node is not installed")

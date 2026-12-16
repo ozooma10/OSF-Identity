@@ -11,6 +11,7 @@ const packMakerDir = path.join(repoRoot, "tools", "pack-maker");
 const srcDir = path.join(packMakerDir, "src");
 const catalog = JSON.parse(fs.readFileSync(path.join(packMakerDir, "catalog.json"), "utf8"));
 const validator = require(path.join(srcDir, "validator.js"));
+const editor = require(path.join(srcDir, "editor.js"));
 const zip = require(path.join(srcDir, "zip.js"));
 const esm = require(path.join(srcDir, "esm.js"));
 const logInspector = require(path.join(srcDir, "log_inspector.js"));
@@ -327,6 +328,150 @@ async function run() {
   assert.deepEqual(sliderReport.issues.map(i => i.value), ["92, 128", "92"], "one issue per preset");
   assert.match(sliderReport.issues[0].hint, /face slider mod/);
   console.log("PASS OSF Identity.log inspector parser (apostrophes, multi-line JSON, OverlayRuntime warnings)");
+
+  // 9. Improved NPC auto-match (titles like Supervisor Lin, short names like Sam, DLC hex IDs, EditorID, filename precedence)
+  assert.equal(validator.suggestNpcForPreset("Lin.json", { sex: "F", presetName: "Octavia" }, catalog.npcs).n, "Supervisor Lin");
+  assert.equal(validator.suggestNpcForPreset("Sam.json", { sex: "M", presetName: "" }, catalog.npcs).n, "Sam Coe");
+  assert.equal(validator.suggestNpcForPreset("SamCoe_Look.json", { sex: "M", presetName: "" }, catalog.npcs).n, "Sam Coe");
+  assert.equal(validator.suggestNpcForPreset("00004220.json", { sex: "F", presetName: "" }, catalog.npcs).n, "Sahima Ka'dic");
+  assert.equal(validator.suggestNpcForPreset("MyExport.npc", { sex: "F", presetName: "UC_NA_AmoliBava" }, catalog.npcs).n, "Amoli Bava");
+  assert.equal(validator.suggestNpcForPreset("Andreja_Reimagined.npc", { sex: "F", presetName: "Companion_SarahMorgan" }, catalog.npcs).n, "Andreja");
+  console.log("PASS NPC auto-suggest (Supervisor Lin, Sam, DLC FormID, EditorID, filename precedence)");
+
+  // 10. Preset Inspector (CharGen .json + CK .npc + CharGen .npc)
+  const sarahIns = editor.inspectPreset("00005983.json", sarahJsonBytes, catalog);
+  assert.ok(sarahIns);
+  assert.equal(sarahIns.summary.hairColor, "Blonde");
+  assert.equal(sarahIns.summary.eyeColor, "Green");
+  assert.equal(sarahIns.summary.skinTone, 2);
+  assert.equal(sarahIns.bodyMorphs.length, 5);
+  assert.equal(sarahIns.headParts.filter(h => h.isThirdParty).length, 2);
+  assert.equal(sarahIns.headParts.filter(h => !h.isThirdParty && h.removable).length, 0);
+  assert.equal(sarahIns.layers[0].colorMode, "untinted"); // Dermaesthetic
+  assert.equal(sarahIns.layers[8].group, "Eyeliner1");
+  assert.equal(sarahIns.layers[8].hex, "#0b0b0b");
+  assert.equal(sarahIns.layers[8].packedIntensity, 128);
+  assert.deepEqual(sarahIns.extraSliders.zeroIds, [108], "float-noise 1.49e-9 extra slider should classify as unused/zero");
+  assert.equal(sarahIns.extraSliders.nonZero.length, 11);
+
+  const ckSarahBytes = fs.readFileSync(ckSarahPath);
+  const ckIns = editor.inspectPreset("Sarah.npc", ckSarahBytes, catalog);
+  assert.ok(ckIns);
+  assert.equal(ckIns.isCharGenMenuNpc, false);
+  assert.equal(ckIns.layers[0].intensityScale, 64);
+  assert.equal(ckIns.layers[0].colorMode, "named");
+  assert.equal(ckIns.headParts.find(h => h.slotLabel === "Face").removable, false);
+  assert.equal(ckIns.headParts.find(h => h.slotLabel === "Jewelry").removable, true);
+
+  const cgSarahBytes = fs.readFileSync(cgSarahPath);
+  const cgIns = editor.inspectPreset("Sarah.npc", cgSarahBytes, catalog);
+  assert.ok(cgIns);
+  assert.equal(cgIns.isCharGenMenuNpc, true);
+  assert.equal(cgIns.layers[0].intensityScale, 128);
+  console.log("PASS Preset Inspector for CharGen .json, CK .npc, and CharGen .npc");
+
+  // 11. 1-click safe fixes (BOM, wrong extension, sync/dedupe deps, dedupe headparts, tint quantization)
+  const bomBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), sarahJsonBytes]);
+  const bomVal = validator.validatePresetFile("bom.json", bomBytes, catalog);
+  assert.equal(editor.diagnoseFixableIssues("bom.json", bomBytes, bomVal, catalog)[0].id, "strip_bom");
+  const bomFixed = editor.applyQuickFix("bom.json", bomBytes, "strip_bom", catalog);
+  assert.equal(bomFixed.ok, true);
+  assert.equal(bomFixed.validation.ok, true);
+
+  const wrongExtVal = validator.validatePresetFile("renamed.json", ckSarahBytes, catalog);
+  assert.equal(editor.diagnoseFixableIssues("renamed.json", ckSarahBytes, wrongExtVal, catalog)[0].id, "fix_extension");
+  const extFixed = editor.applyQuickFix("renamed.json", ckSarahBytes, "fix_extension", catalog);
+  assert.equal(extFixed.fileName, "renamed.npc");
+  assert.equal(extFixed.validation.ok, true);
+
+  const wrongNpcVal = validator.validatePresetFile("renamed.npc", sarahJsonBytes, catalog);
+  const extFixed2 = editor.applyQuickFix("renamed.npc", sarahJsonBytes, "fix_extension", catalog);
+  assert.equal(extFixed2.fileName, "renamed.json");
+  assert.equal(extFixed2.validation.ok, true);
+
+  const missingDepBytes = Buffer.from(JSON.stringify({ ...sarahObj, Dependencies: ["Starfield_Hair+Beards_Z.esm", "Starfield_Hair+Beards_Z.esm"] }));
+  const missingDepVal = validator.validatePresetFile("dep.json", missingDepBytes, catalog);
+  assert.equal(editor.diagnoseFixableIssues("dep.json", missingDepBytes, missingDepVal, catalog)[0].id, "sync_dependencies");
+  const depFixed = editor.applyQuickFix("dep.json", missingDepBytes, "sync_dependencies", catalog);
+  assert.equal(depFixed.validation.ok, true);
+
+  const dupHpBytes = Buffer.from(JSON.stringify({ ...sarahObj, HeadParts: ["Starfield.esm|00012203", ...sarahObj.HeadParts] }));
+  const dupHpVal = validator.validatePresetFile("dup.json", dupHpBytes, catalog);
+  assert.equal(editor.diagnoseFixableIssues("dup.json", dupHpBytes, dupHpVal, catalog)[0].id, "dedupe_headparts");
+  const dupFixed = editor.applyQuickFix("dup.json", dupHpBytes, "dedupe_headparts", catalog);
+  assert.equal(dupFixed.validation.ok, true);
+
+  const badTintBytes = Buffer.from(JSON.stringify({ ...sarahObj, HeadPartData: [{ ...sarahObj.HeadPartData[0], Intensity: 0.29 }, ...sarahObj.HeadPartData.slice(1)] }));
+  const badTintVal = validator.validatePresetFile("tint.json", badTintBytes, catalog);
+  assert.equal(editor.diagnoseFixableIssues("tint.json", badTintBytes, badTintVal, catalog)[0].id, "quantize_intensities");
+  const tintFixed = editor.applyQuickFix("tint.json", badTintBytes, "quantize_intensities", catalog);
+  assert.equal(tintFixed.validation.ok, true);
+  console.log("PASS 1-click safe fixes (BOM, wrong extension, dependencies, duplicate headparts, tint quantization)");
+
+  // 12. Extra slider stripping + safe preset edits (.json and .npc)
+  const strippedZero = editor.stripExtraFaceSliders("00005983.json", sarahJsonBytes, catalog, { onlyZero: true });
+  assert.equal(strippedZero.ok, true);
+  assert.equal(strippedZero.validation.meta.extraFaceSliders.length, 11);
+  assert.ok(!strippedZero.validation.meta.extraFaceSliders.includes(108));
+
+  const strippedAll = editor.stripExtraFaceSliders("00005983.json", sarahJsonBytes, catalog, { onlyZero: false });
+  assert.equal(strippedAll.ok, true);
+  assert.deepEqual(strippedAll.validation.meta.extraFaceSliders, []);
+
+  const ckWithExtra = JSON.parse(ckSarahBytes.toString("utf8"));
+  ckWithExtra.FacialBoneRegionDataA[0].SlidersA.push({ GroupName: "", ID: 95, Value: 0.0 }, { GroupName: "", ID: -1, Value: 0.25 });
+  const ckWithExtraBytes = Buffer.from(JSON.stringify(ckWithExtra));
+  const ckStrippedZero = editor.stripExtraFaceSliders("Ck.npc", ckWithExtraBytes, catalog, { onlyZero: true });
+  assert.deepEqual(ckStrippedZero.validation.meta.extraFaceSliders, [4294967295]);
+  const ckStrippedAll = editor.stripExtraFaceSliders("Ck.npc", ckStrippedZero.bytes, catalog, { onlyZero: false });
+  assert.deepEqual(ckStrippedAll.validation.meta.extraFaceSliders, []);
+
+  // Face layer edits + removal
+  const editedLayer = editor.updateFaceLayer("00005983.json", sarahJsonBytes, catalog, 8, { hex: "#204080", a: 120, packedIntensity: 64 });
+  assert.equal(editedLayer.ok, true);
+  const editedIns = editor.inspectPreset("00005983.json", editedLayer.bytes, catalog);
+  assert.equal(editedIns.layers[8].hex, "#204080");
+  assert.equal(editedIns.layers[8].color.a, 120);
+  assert.equal(editedIns.layers[8].intensity, 0.5);
+
+  const customTexBytes = Buffer.from(JSON.stringify(customTexObj));
+  const removedCustomLayer = editor.removeFaceLayer("Custom.json", customTexBytes, catalog, 0);
+  assert.equal(removedCustomLayer.ok, true);
+  assert.deepEqual(removedCustomLayer.validation.meta.customTextures, []);
+
+  // Modded HeadParts removal auto-prunes Dependencies; vanilla HeadPart removal refused
+  assert.equal(editor.removeHeadPart("00005983.json", sarahJsonBytes, catalog, { bucket: "chargen", index: 2 }).ok, false);
+  const rmHp1 = editor.removeHeadPart("00005983.json", sarahJsonBytes, catalog, { bucket: "chargen", index: 0 });
+  assert.equal(rmHp1.ok, true);
+  assert.deepEqual(rmHp1.validation.meta.thirdPartyDeps, ["Starfield_Hair+Beards_Z.esm"]);
+  const rmHp2 = editor.removeHeadPart("00005983.json", rmHp1.bytes, catalog, { bucket: "chargen", index: 0 });
+  assert.equal(rmHp2.ok, true);
+  assert.deepEqual(rmHp2.validation.meta.thirdPartyDeps, []);
+
+  // CK .npc layer CustomColorValue, headpart slot clearing (keeps 14 slots!), body weights & regions
+  const ckRgb = editor.updateFaceLayer("Sarah.npc", ckSarahBytes, catalog, 0, { hex: "#112233", a: 200, packedIntensity: 32 });
+  assert.equal(ckRgb.ok, true);
+  assert.equal(editor.inspectPreset("Sarah.npc", ckRgb.bytes, catalog).layers[0].colorMode, "custom");
+  const ckRgbCleared = editor.updateFaceLayer("Sarah.npc", ckRgb.bytes, catalog, 0, { clearCustomColor: true });
+  assert.equal(ckRgbCleared.ok, true);
+  assert.equal(editor.inspectPreset("Sarah.npc", ckRgbCleared.bytes, catalog).layers[0].colorMode, "named");
+
+  assert.equal(editor.removeHeadPart("Sarah.npc", ckSarahBytes, catalog, { bucket: "unique", index: 1 }).ok, false);
+  const ckJewelryCleared = editor.removeHeadPart("Sarah.npc", ckSarahBytes, catalog, { bucket: "unique", index: 7 });
+  assert.equal(ckJewelryCleared.ok, true);
+  const ckJewelryDoc = JSON.parse(Buffer.from(ckJewelryCleared.bytes).toString("utf8"));
+  assert.equal(ckJewelryDoc.UniqueHeadPartsA.length, 14);
+  assert.equal(ckJewelryDoc.UniqueHeadPartsA[7], "");
+
+  const bodyW = editor.updateBodyWeights("00005983.json", sarahJsonBytes, catalog, { thin: 0.4, muscular: 0.25, heavy: 0.1 });
+  assert.equal(bodyW.ok, true);
+  const bodyRCleared = editor.updateBodyMorphRegions("00005983.json", bodyW.bytes, catalog, []);
+  assert.equal(bodyRCleared.ok, true);
+  assert.equal(bodyRCleared.validation.meta.hasBodyMorphs, false);
+  const bodyRInit = editor.updateBodyMorphRegions("00005983.json", bodyRCleared.bytes, catalog, [0.1, 0.2, 0.3, 0.4, 0.5]);
+  assert.equal(bodyRInit.ok, true);
+  assert.equal(bodyRInit.validation.meta.hasBodyMorphs, true);
+  console.log("PASS extra slider strip and safe preset edits (.json and .npc)");
 }
 
 run().catch(err => {
