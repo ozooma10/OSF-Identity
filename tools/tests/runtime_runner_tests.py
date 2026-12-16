@@ -316,13 +316,22 @@ class RunnerTests(unittest.TestCase):
         actor = next(iter(self.snapshots["active-0029A8EB"]["actors"].values()))
         for layer in actor["appearance"]["layers"]:
             if layer["category"] in ("ComplexionMask2", "Lipstick1"):
-                layer.update(color=[0, 255, 255, 128], intensity=128)
+                layer.update(color=[255, 250, 240, 0], intensity=128)
 
     def test_tint_control(self):
         self.setup_tint()
         report = self.run_mock("normal", 0, "-StarWarsPortraits", "-DavitsSkinControl", "Tint")
         self.assertEqual(report["davitsSkinControl"], "Tint")
         self.assertGreater(report["tintPixels"]["control-repeat"]["cyan"], 0)
+
+    def test_tint_control_rejects_reversed_color(self):
+        self.setup_tint()
+        actor = next(iter(self.snapshots["active-0029A8EB"]["actors"].values()))
+        for layer in actor["appearance"]["layers"]:
+            if layer["category"] in ("ComplexionMask2", "Lipstick1"):
+                layer["color"].reverse()
+        report = self.run_mock("normal", 1, "-StarWarsPortraits", "-DavitsSkinControl", "Tint")
+        self.assertIn("Observed cyan stubble and lip layer values", report["message"])
 
     def test_tint_values_without_visible_pixels_fail(self):
         self.setup_tint()

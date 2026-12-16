@@ -97,7 +97,8 @@ function Copy-IdentityPortraits([string]$Root) {
             foreach ($layer in $preset.PostBlendFaceCustomization.LayersA) {
                 if ($layer.Name -notin 'ComplexionMask2','Lipstick1') { continue }
                 $layer.Intensity = 1.0
-                $layer.ModulationValue = @{ Value=''; CustomColorValue=@{Red=0;Green=255;Blue=255;Rough=128} }
+                # Distinct channels so byte reversal turns cyan into warm white and fails both checks.
+                $layer.ModulationValue = @{ Value=''; CustomColorValue=@{Red=0;Green=240;Blue=250;Rough=255} }
             }
         }
         Write-JsonFile $path $preset
@@ -213,7 +214,7 @@ function Invoke-PortraitSession([string]$Phase) {
             } else {
                 $cyan = @($row.observed.appearance.layers | Where-Object {
                     $_.category -in 'ComplexionMask2','Lipstick1' -and $_.intensity -eq 128 -and
-                    ($_.color -join ',') -eq '0,255,255,128'
+                    ($_.color -join ',') -eq '255,250,240,0'
                 })
                 Assert-Test ($cyan.Count -eq 2) 'Observed cyan stubble and lip layer values'
             }

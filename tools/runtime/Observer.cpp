@@ -180,6 +180,7 @@ namespace IdentityObserver
         for (const auto& avm : npc.tintAVMData) {
             const auto& entry = avm.unk10;
             const auto& color = entry.color;
+            // Raw memory bytes [rough/a, b, g, r] of AVMData::Entry::color (CommonLibSF types it as RE::Color).
             result.layers.push_back({ Text(avm.category), Text(entry.name), Text(entry.texturePath),
                 static_cast<ID>(avm.type), entry.intensity, { color.red, color.green, color.blue, color.alpha } });
         }
