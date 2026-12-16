@@ -684,6 +684,101 @@ async function run() {
     assert.equal(await cdp.eval("document.querySelectorAll('.preset-card').length"), 0);
     console.log("PASS per-dependency NPC attribution, click-to-filter, editable Nexus URLs, and multi-NPC roster toolbar");
 
+    // 10. Multi-Pack Mix & Conflict Resolver + Duplicate preset to multiple targets
+    const packAZip = path.join(tmpDir, "A_Companions.zip");
+    fs.writeFileSync(packAZip, await zipMod.createZip([
+      { name: "SFSE/Plugins/OSFIdentity/Packs/A_Companions/Starfield.esm/00005983.json", data: sarahBytes },
+      { name: "SFSE/Plugins/OSFIdentity/Packs/A_Companions/Starfield.esm/000059A7.npc", data: andrejaBytes }
+    ]));
+    const packZZip = path.join(tmpDir, "Z_Better_Sarah.zip");
+    fs.writeFileSync(packZZip, await zipMod.createZip([
+      { name: "SFSE/Plugins/OSFIdentity/Packs/Z_Better_Sarah/Starfield.esm/00005983.npc", data: andrejaBytes },
+      { name: "SFSE/Plugins/OSFIdentity/Packs/Z_Better_Sarah/Starfield.esm/00005638.json", data: sarahBytes }
+    ]));
+
+    await loadFreshPage();
+    await setInputFiles("#file-input", [packAZip, packZZip]);
+    const conflictView = await cdp.eval(`(() => ({
+      panelText: document.getElementById('conflict-resolver-host').innerText,
+      dlDisabled: document.getElementById('download-btn').disabled,
+      optionCount: document.querySelectorAll('.conflict-option-card').length
+    }))()`);
+    assert.equal(conflictView.dlDisabled, true, "Unresolved multi-pack conflict must block export");
+    assert.equal(conflictView.optionCount, 2);
+    assert.match(conflictView.panelText, /Multi-Pack Conflict Resolver/);
+    assert.match(conflictView.panelText, /In-game winner: A_Companions/);
+    assert.match(conflictView.panelText, /Wins in-game/);
+    assert.match(conflictView.panelText, /Shadowed/);
+
+    // Narrow-viewport overflow check with Conflict Resolver visible
+    for (const width of [1440, 820, 375]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 500 });
+      const overflow = await cdp.eval("document.documentElement.scrollWidth > window.innerWidth");
+      assert.equal(overflow, false, `Horizontal overflow with Conflict Resolver open at ${width}px`);
+    }
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
+    // Pick the shadowed look (Z_Better_Sarah), apply 00_ override name, then trim to minimal override patch
+    await cdp.eval(`(() => {
+      const btn = [...document.querySelectorAll('[data-conflict-keep]')].find(b => b.textContent.includes('Z_Better_Sarah'));
+      btn.click();
+    })()`);
+    const afterPickShadowed = await cdp.eval(`(() => ({
+      dlDisabled: document.getElementById('download-btn').disabled,
+      mixBar: document.getElementById('mix-summary-bar')?.innerText || '',
+      cardCount: document.querySelectorAll('.preset-card').length
+    }))()`);
+    assert.equal(afterPickShadowed.dlDisabled, false);
+    assert.equal(afterPickShadowed.cardCount, 3);
+    assert.match(afterPickShadowed.mixBar, /Mixing 3 NPCs from 2 packs/);
+
+    await cdp.eval("document.getElementById('mix-set-override-name-btn').click()");
+    assert.equal(await cdp.eval("document.getElementById('pack-name').value"), "00_Custom_Mix");
+
+    await cdp.eval("document.getElementById('mix-keep-overrides-btn').click()");
+    const afterMinimalPatch = await cdp.eval(`(() => ({
+      cardCount: document.querySelectorAll('.preset-card').length,
+      cardText: document.querySelector('.preset-card').innerText,
+      dlDisabled: document.getElementById('download-btn').disabled
+    }))()`);
+    assert.equal(afterMinimalPatch.cardCount, 1, "Minimal patch must keep only the 1 overridden NPC");
+    assert.match(afterMinimalPatch.cardText, /Z_Better_Sarah/);
+    assert.equal(afterMinimalPatch.dlDisabled, false);
+
+    // Reload both packs, test 1-click "Keep alphabetical winners", and test Duplicate preset to another NPC
+    await loadFreshPage();
+    await setInputFiles("#file-input", [packAZip, packZZip]);
+    await cdp.eval("document.getElementById('resolve-alpha-winners-btn').click()");
+    const afterAlphaResolve = await cdp.eval(`(() => ({
+      cardCount: document.querySelectorAll('.preset-card').length,
+      dlDisabled: document.getElementById('download-btn').disabled,
+      sarahCard: document.querySelector('.preset-card').innerText
+    }))()`);
+    assert.equal(afterAlphaResolve.cardCount, 3);
+    assert.equal(afterAlphaResolve.dlDisabled, false);
+    assert.match(afterAlphaResolve.sarahCard, /A_Companions/);
+
+    // Duplicate first preset card onto Noel
+    await cdp.eval("document.querySelector('[data-slot-duplicate]').click()");
+    const afterDup = await cdp.eval(`(() => ({
+      cardCount: document.querySelectorAll('.preset-card').length,
+      dlDisabled: document.getElementById('download-btn').disabled
+    }))()`);
+    assert.equal(afterDup.cardCount, 4);
+    assert.equal(afterDup.dlDisabled, true, "Newly duplicated preset needs a target NPC before export");
+
+    await cdp.eval(`(() => {
+      const noelChip = [...document.querySelectorAll('.quick-chips .chip')].find(c => c.textContent === 'Noel');
+      noelChip.click();
+    })()`);
+    const afterDupAssign = await cdp.eval(`(() => ({
+      dlDisabled: document.getElementById('download-btn').disabled,
+      cardsText: [...document.querySelectorAll('.preset-card')].map(c => c.innerText).join('\\n')
+    }))()`);
+    assert.equal(afterDupAssign.dlDisabled, false, "Assigning duplicate preset to Noel must make 4-NPC pack ready");
+    assert.match(afterDupAssign.cardsText, /Target: Noel/);
+    console.log("PASS Multi-Pack Mix & Conflict Resolver, minimal 00_ override patch, and Duplicate preset to multiple NPCs");
+
     assert.deepEqual(pageErrors, [], `Uncaught page errors: ${pageErrors.join("; ")}`);
     console.log("PASS headless browser UI verification complete");
   } finally {

@@ -16,7 +16,11 @@ or open the GitHub Pages link in Edge, Chrome, or Firefox.
 Built for Nexus pack authors and players alike:
 - Drop one or many CharGenMenu .json, CK .npc, or Nexus preset .zip files.
 - Drop an existing OSF Identity pack .zip (or click "Open Pack Folder...") to
-  reopen and edit an existing pack with all NPCs already assigned.
+  reopen and edit an existing pack with all NPCs already assigned. Drop 2+ packs
+  together to launch the Multi-Pack Conflict Resolver, see which pack wins
+  alphabetically in Starfield, pick your favorite look per NPC, and export a
+  merged 00_ personal override or minimal conflict patch.
+- Duplicate any valid preset onto multiple NPCs with one click.
 - Auto-match batch drops with one click, or pick from 760 verified NPCs across
   Starfield, Shattered Space, Trackers Alliance, official updates, and Terran
   Armada (plus scan any modded .esm/.esp/.esl locally).

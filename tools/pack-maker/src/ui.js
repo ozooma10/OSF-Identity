@@ -2,7 +2,7 @@
 (function (root) {
   "use strict";
 
-  const { validator, editor, fomod, zip, esm, logInspector } = root.OSFPackMaker;
+  const { validator, editor, fomod, mixer, zip, esm, logInspector } = root.OSFPackMaker;
   const CATALOG = JSON.parse(document.getElementById("osf-catalog-data").textContent);
 
   const GROUP_LABEL = {
@@ -357,6 +357,8 @@
       fileName,
       originalFileName: fileName,
       sourceArchive: sourceArchive || null,
+      sourcePackName: (packInfo && packInfo.packName) ? packInfo.packName : "",
+      pickedOverPack: "",
       bytes,
       originalBytes: bytes,
       edited: false,
@@ -403,6 +405,7 @@
     let addedPresets = 0;
     let reloadedPackCount = 0;
     let reloadedPackName = "";
+    const reloadedPackNames = new Set();
     let reloadedFomod = false;
     let scannedPlugins = 0;
     let lastScannedName = "";
@@ -475,6 +478,7 @@
               if (m.packInfo) {
                 reloadedPackCount++;
                 reloadedPackName = m.packInfo.packName;
+                reloadedPackNames.add(m.packInfo.packName);
               }
             }
           }
@@ -492,6 +496,7 @@
         if (relPackInfo) {
           reloadedPackCount++;
           reloadedPackName = relPackInfo.packName;
+          reloadedPackNames.add(relPackInfo.packName);
         }
       } catch (e) {
         errors.push(`Could not read "${f.name}": ${e.message}`);
@@ -506,6 +511,9 @@
       setToast("err", errors[0]);
     } else if (warnings.length > 0) {
       setToast("warn", warnings[0]);
+    } else if (reloadedPackNames.size >= 2) {
+      const names = [...reloadedPackNames].sort(mixer.comparePackIdOrdinal);
+      setToast("ok", `Loaded ${names.length} packs (${names.join(", ")}) with ${reloadedPackCount} pre-assigned presets — resolve any overlapping NPCs below.`);
     } else if (reloadedPackCount > 0) {
       setToast("ok", `Reopened existing ${reloadedFomod ? "FOMOD " : ""}pack "${reloadedPackName}" (${reloadedPackCount} pre-assigned preset${reloadedPackCount === 1 ? "" : "s"}). Edit and re-download anytime.`);
     } else if (addedPresets > 0 && scannedPlugins > 0) {
@@ -1613,6 +1621,250 @@
     render();
   }
 
+  function duplicateSlot(slot) {
+    if (!slot || !slot.validation || !slot.validation.ok) return;
+    const clonedBytes = slot.bytes instanceof Uint8Array ? slot.bytes.slice() : new Uint8Array(slot.bytes);
+    const clone = {
+      id: state.nextId++,
+      fileName: slot.fileName,
+      originalFileName: slot.fileName,
+      sourceArchive: slot.sourceArchive,
+      sourcePackName: "",
+      pickedOverPack: "",
+      bytes: clonedBytes,
+      originalBytes: clonedBytes,
+      edited: false,
+      editLog: [],
+      validation: validator.validatePresetFile(slot.fileName, clonedBytes, CATALOG),
+      inspection: null,
+      fixableIssues: [],
+      target: null,
+      pickerOpen: true,
+      expandedInCompact: true,
+      inspectorOpen: false,
+      inspectorTab: "overview",
+      query: "",
+      tab: "all",
+      showOppositeSex: false,
+      manualPlugin: (slot.target && slot.target.plugin) || slot.manualPlugin || "Starfield.esm",
+      manualFormId: "",
+      advancedOpen: false,
+      suggestedNpc: null
+    };
+    clone.inspection = clone.validation.ok ? editor.inspectPreset(clone.fileName, clone.bytes, CATALOG) : null;
+    const idx = state.slots.findIndex(s => s.id === slot.id);
+    if (idx >= 0) state.slots.splice(idx + 1, 0, clone);
+    else state.slots.push(clone);
+    state.lastBuilt = null;
+    updateSuggestedPackName();
+    setToast("ok", `Duplicated "${slot.fileName}" — pick another target NPC.`);
+    render();
+  }
+
+  function applyMixOverridePackName(sourcePacks) {
+    state.priority = "high";
+    state.packName = mixer.suggestOverridePackName(state.packName, sourcePacks, state.author);
+    state.packNameDirty = true;
+    const input = $("pack-name");
+    if (input) input.value = state.packName;
+    state.lastBuilt = null;
+    setToast("ok", `Set pack folder to "${state.packName}" (00_ personal override priority).`);
+    render();
+  }
+
+  function resolveConflictByKeeping(conflict, keepSlotId) {
+    const keptCand = conflict.candidates.find(c => c.slotId === keepSlotId);
+    if (!keptCand) return;
+    const removeIds = new Set(conflict.candidates.filter(c => c.slotId !== keepSlotId).map(c => c.slotId));
+    if (keptCand.shadowedByPack) {
+      keptCand.slot.pickedOverPack = keptCand.shadowedByPack;
+    }
+    state.slots = state.slots.filter(s => !removeIds.has(s.id));
+    state.lastBuilt = null;
+    updateSuggestedPackName();
+    setToast("ok", `Kept "${keptCand.packId || keptCand.slot.fileName}" for ${conflict.npcName}.`);
+    render();
+  }
+
+  function resolveAllAlphabeticalWinners() {
+    const mix = mixer.analyzeMultiPackState(state.slots);
+    if (mix.conflicts.length === 0) return;
+    const removeIds = new Set();
+    for (const conf of mix.conflicts) {
+      for (const c of conf.candidates) {
+        if (c.slotId !== conf.winnerSlotId) removeIds.add(c.slotId);
+      }
+    }
+    state.slots = state.slots.filter(s => !removeIds.has(s.id));
+    state.lastBuilt = null;
+    updateSuggestedPackName();
+    setToast("ok", `Resolved ${mix.conflicts.length} conflict${mix.conflicts.length === 1 ? "" : "s"} using OSF Identity's alphabetical precedence.`);
+    render();
+  }
+
+  function keepOnlyOverriddenSlots(sourcePacks) {
+    const overrides = state.slots.filter(s => Boolean(s.pickedOverPack));
+    if (overrides.length === 0) return;
+    state.slots = overrides;
+    if (!/^00_/i.test(state.packName)) {
+      state.priority = "high";
+      state.packName = mixer.suggestOverridePackName(state.packName, sourcePacks, state.author);
+      state.packNameDirty = true;
+    }
+    state.lastBuilt = null;
+    updateSuggestedPackName();
+    setToast("ok", `Trimmed to ${overrides.length} overridden NPC${overrides.length === 1 ? "" : "s"} for a minimal 00_ override patch.`);
+    render();
+  }
+
+  function renderConflictResolver() {
+    const host = $("conflict-resolver-host");
+    if (!host) return;
+    host.replaceChildren();
+
+    const mix = mixer.analyzeMultiPackState(state.slots);
+    const overriddenSlots = state.slots.filter(s => Boolean(s.pickedOverPack));
+
+    if (mix.conflicts.length > 0) {
+      const hasAnyPackOrder = mix.conflicts.some(c => c.hasPackPrecedence);
+      const needsOverridePrefix = mix.isMultiPack && !/^00_/i.test(state.packName);
+
+      const topActions = [];
+      if (hasAnyPackOrder) {
+        topActions.push(el("button", {
+          type: "button",
+          id: "resolve-alpha-winners-btn",
+          className: "btn btn-sm",
+          onClick: resolveAllAlphabeticalWinners
+        }, "Keep alphabetical winners"));
+      }
+      if (needsOverridePrefix) {
+        topActions.push(el("button", {
+          type: "button",
+          id: "mix-set-override-name-btn",
+          className: "btn btn-sm",
+          onClick: () => applyMixOverridePackName(mix.sourcePacks)
+        }, "Use 00_ override name"));
+      }
+
+      const subText = mix.isMultiPack
+        ? `${mix.conflicts.length} overlapping NPC${mix.conflicts.length === 1 ? "" : "s"} across ${mix.sourcePacks.length} packs (${mix.sourcePacks.join(", ")}). Pick your preferred look per NPC.`
+        : `${mix.conflicts.length} NPC${mix.conflicts.length === 1 ? " is" : "s are"} targeted by multiple presets. Choose which look to keep.`;
+
+      const conflictNodes = mix.conflicts.map(conf => {
+        const optionNodes = conf.candidates.map((cand, idx) => {
+          const ins = cand.slot.inspection;
+          const meta = cand.slot.validation.meta;
+          const swatchStrip = el("span", { className: "swatch-strip" });
+          if (ins) populateSwatchStrip(swatchStrip, ins);
+
+          const quickTraits = ins
+            ? [
+                ins.summary.hairColor ? `Hair: ${ins.summary.hairColor}` : null,
+                ins.summary.eyeColor ? `Eyes: ${ins.summary.eyeColor}` : null,
+                `Skin ${ins.summary.skinTone}`
+              ].filter(Boolean).join(" · ")
+            : (meta ? meta.formatLabel : "Invalid preset");
+
+          const depNote = meta
+            ? (meta.thirdPartyDeps && meta.thirdPartyDeps.length > 0
+                ? `Mods: ${meta.thirdPartyDeps.join(", ")}`
+                : (meta.extraFaceSliders && meta.extraFaceSliders.length > 0
+                    ? `Extra sliders (${meta.extraFaceSliders.length})`
+                    : (meta.format === "json" ? "Vanilla assets" : meta.formatLabel)))
+            : "";
+
+          const badge = cand.isAlphabeticalWinner
+            ? el("span", { className: "pill ok", text: "✓ Wins in-game" })
+            : (cand.shadowedByPack
+                ? el("span", { className: "pill warn", text: "Shadowed" })
+                : el("span", { className: "pill", text: `Option ${idx + 1}` }));
+
+          return el("div", {
+            className: `conflict-option-card${cand.isAlphabeticalWinner ? " is-winner" : ""}`,
+            "data-conflict-option-slot": String(cand.slotId)
+          },
+            el("div", null,
+              el("div", { className: "conflict-option-top" },
+                el("span", { className: "conflict-option-pack", text: cand.packId || cand.slot.fileName }),
+                badge
+              ),
+              el("div", { className: "conflict-option-meta", style: "margin-top:6px;" },
+                el("div", { className: "conflict-option-swatches" },
+                  swatchStrip.childNodes.length > 0 ? swatchStrip : null,
+                  el("span", { text: quickTraits })
+                ),
+                depNote ? el("span", { style: "color:var(--muted);", text: depNote }) : null
+              )
+            ),
+            el("button", {
+              type: "button",
+              className: `btn btn-sm${cand.isAlphabeticalWinner ? "" : " btn-primary"}`,
+              "data-conflict-keep": String(cand.slotId),
+              onClick: () => resolveConflictByKeeping(conf, cand.slotId)
+            }, `Keep ${cand.packId || cand.slot.fileName}`)
+          );
+        });
+
+        return el("div", { className: "conflict-npc", "data-conflict-target": conf.targetKey },
+          el("div", { className: "conflict-npc-head" },
+            el("span", { className: "conflict-npc-name", text: conf.npcName }),
+            el("span", {
+              className: "conflict-npc-id",
+              text: conf.winnerPackId
+                ? `${conf.plugin}:${conf.localFormId} · In-game winner: ${conf.winnerPackId}`
+                : `${conf.plugin}:${conf.localFormId}`
+            })
+          ),
+          el("div", { className: "conflict-options" }, ...optionNodes)
+        );
+      });
+
+      host.appendChild(
+        el("div", { className: "conflict-panel", role: "region", "aria-label": "Conflict Resolver" },
+          el("div", { className: "conflict-panel-head" },
+            el("div", null,
+              el("div", { className: "conflict-panel-title", text: mix.isMultiPack ? "Multi-Pack Conflict Resolver" : "Resolve Overlapping NPC Targets" }),
+              el("div", { className: "conflict-panel-sub", text: subText })
+            ),
+            topActions.length > 0 ? el("div", { className: "banner-actions" }, ...topActions) : null
+          ),
+          ...conflictNodes
+        )
+      );
+      return;
+    }
+
+    if (mix.isMultiPack || overriddenSlots.length > 0) {
+      const actions = [];
+      if (!/^00_/i.test(state.packName)) {
+        actions.push(el("button", {
+          type: "button",
+          id: "mix-set-override-name-btn",
+          className: "btn btn-sm btn-primary",
+          onClick: () => applyMixOverridePackName(mix.sourcePacks)
+        }, "Use 00_ override name"));
+      }
+      if (overriddenSlots.length > 0 && overriddenSlots.length < state.slots.length) {
+        actions.push(el("button", {
+          type: "button",
+          id: "mix-keep-overrides-btn",
+          className: "btn btn-sm",
+          onClick: () => keepOnlyOverriddenSlots(mix.sourcePacks)
+        }, `Keep only ${overriddenSlots.length} override${overriddenSlots.length === 1 ? "" : "s"} (minimal patch)`));
+      }
+      const msg = mix.isMultiPack
+        ? `Mixing ${state.slots.length} NPCs from ${mix.sourcePacks.length} packs (${mix.sourcePacks.join(", ")}) — zero conflicts.`
+        : `Resolved ${overriddenSlots.length} shadowed override${overriddenSlots.length === 1 ? "" : "s"} — ready to export as a 00_ override pack.`;
+      host.appendChild(
+        el("div", { id: "mix-summary-bar", className: "mix-summary-bar" },
+          el("span", { text: msg }),
+          actions.length > 0 ? el("div", { className: "banner-actions" }, ...actions) : null
+        )
+      );
+    }
+  }
+
   function renderRosterToolbar() {
     const host = $("roster-toolbar-host");
     const showToolbar = state.slots.length >= 2 || Boolean(state.rosterDepFilter) || state.rosterFilter !== "all" || Boolean(state.rosterSearch.trim());
@@ -1795,12 +2047,19 @@
           statusPill,
           el("span", { className: "compact-row-target", text: targetLabel }),
           slot.target || !v.ok ? el("span", { className: "compact-row-file", text: slot.fileName }) : null,
+          slot.sourcePackName ? el("span", { className: "pill", text: `Pack: ${slot.sourcePackName}` }) : null,
           meta ? el("span", { className: "pill accent", text: meta.sexLabel }) : null,
           slot.edited ? el("span", { className: "pill accent", "data-slot-edited-pill": String(slot.id), text: "Edited" }) : null,
           ...warnTags
         ),
         el("div", { className: "compact-row-actions" },
           fixBtn,
+          v.ok ? el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            "data-slot-duplicate": String(slot.id),
+            onClick: () => duplicateSlot(slot)
+          }, "Duplicate") : null,
           el("button", {
             type: "button",
             className: "btn btn-sm",
@@ -1866,7 +2125,8 @@
               text: "Edited"
             }),
             meta ? el("span", { className: "pill", text: meta.formatLabel }) : null,
-            slot.sourceArchive ? el("span", { className: "pill", text: `from ${slot.sourceArchive}` }) : null
+            slot.sourcePackName ? el("span", { className: "pill", text: `Pack: ${slot.sourcePackName}` }) : null,
+            slot.sourceArchive && !slot.sourcePackName ? el("span", { className: "pill", text: `from ${slot.sourceArchive}` }) : null
           ),
           el("div", { className: "card-header-actions" },
             state.compactView ? el("button", {
@@ -1878,6 +2138,13 @@
                 renderCardsList();
               }
             }, "Collapse") : null,
+            v.ok ? el("button", {
+              type: "button",
+              className: "btn btn-sm btn-ghost",
+              "data-slot-duplicate": String(slot.id),
+              "aria-label": `Duplicate ${slot.fileName} for another NPC`,
+              onClick: () => duplicateSlot(slot)
+            }, "Duplicate") : null,
             el("button", {
               type: "button",
               className: `btn btn-sm btn-ghost${slot.edited ? "" : " hidden"}`,
@@ -2098,6 +2365,7 @@
 
   function renderSlots() {
     renderBatchBar();
+    renderConflictResolver();
     renderRosterToolbar();
     renderCardsList();
   }
@@ -2450,6 +2718,21 @@
           )
         );
       }
+      sec.appendChild(
+        el("div", { className: "banner info" },
+          el("div", { className: "banner-row" },
+            el("span", {
+              className: "banner-text",
+              text: "Want to mix looks from conflicting packs? Drop both pack ZIPs (or open your Packs/ folder) in Pack Builder to pick your favorite NPCs and export a 00_ personal override."
+            }),
+            el("button", {
+              type: "button",
+              className: "btn btn-sm",
+              onClick: () => switchView("builder")
+            }, "Open Pack Builder")
+          )
+        )
+      );
       host.appendChild(sec);
     }
 
