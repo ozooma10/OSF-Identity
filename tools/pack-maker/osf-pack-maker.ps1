@@ -74,6 +74,7 @@ $resolvedCatalogPath = if ($CatalogPath) { [IO.Path]::GetFullPath($CatalogPath) 
 
 function Get-StarfieldDocumentsDir {
     $docs = [Environment]::GetFolderPath('MyDocuments')
+    if (-not $docs) { return '' }
     return Join-Path $docs 'My Games\Starfield'
 }
 
@@ -223,9 +224,12 @@ function Parse-LocalFormId {
 
 function Invoke-FindPresets {
     $roots = [Collections.Generic.List[object]]::new()
-    $docsPresetDir = Join-Path (Get-StarfieldDocumentsDir) 'Data\SFSE\Plugins\CharGenMenu\Presets'
-    if (Test-Path -LiteralPath $docsPresetDir -PathType Container) {
-        $roots.Add([PSCustomObject]@{ Source = 'Documents (My Games)'; Path = $docsPresetDir })
+    $docsDir = Get-StarfieldDocumentsDir
+    if ($docsDir) {
+        $docsPresetDir = Join-Path $docsDir 'Data\SFSE\Plugins\CharGenMenu\Presets'
+        if (Test-Path -LiteralPath $docsPresetDir -PathType Container) {
+            $roots.Add([PSCustomObject]@{ Source = 'Documents (My Games)'; Path = $docsPresetDir })
+        }
     }
     $gameData = Get-DefaultGameDataPath
     if ($gameData) {
@@ -277,12 +281,15 @@ function Invoke-FindPresets {
 }
 
 function Invoke-CheckLog {
+    $docsDir = Get-StarfieldDocumentsDir
     $targetLog = if ($LogPath) {
         [IO.Path]::GetFullPath($LogPath)
+    } elseif ($docsDir) {
+        Join-Path $docsDir 'SFSE\Logs\OSF Identity.log'
     } else {
-        Join-Path (Get-StarfieldDocumentsDir) 'SFSE\Logs\OSF Identity.log'
+        ''
     }
-    if (-not (Test-Path -LiteralPath $targetLog -PathType Leaf)) {
+    if (-not $targetLog -or -not (Test-Path -LiteralPath $targetLog -PathType Leaf)) {
         throw "OSF Identity.log not found at: $targetLog"
     }
 
@@ -873,10 +880,13 @@ function Compare-PackIdOrdinal {
 function Get-LiveEnvironmentSnapshot {
     $dataDir = Get-DefaultGameDataPath
     $pluginsPath = Get-DefaultPluginsTxtPath
+    $docsDir = Get-StarfieldDocumentsDir
     $logFile = if ($LogPath) {
         [IO.Path]::GetFullPath($LogPath)
+    } elseif ($docsDir) {
+        Join-Path $docsDir 'SFSE\Logs\OSF Identity.log'
     } else {
-        Join-Path (Get-StarfieldDocumentsDir) 'SFSE\Logs\OSF Identity.log'
+        ''
     }
     $usvfs = Test-RunningUnderUsvfs
 
@@ -1010,7 +1020,7 @@ function Get-LiveEnvironmentSnapshot {
     if ($dataDir) {
         $presetSources += [PSCustomObject]@{ Id = 'data'; Label = 'Active Data (MO2)'; Dir = (Join-Path $dataDir 'SFSE\Plugins\CharGenMenu\Presets') }
     }
-    $docsPresetDir = Join-Path (Get-StarfieldDocumentsDir) 'Data\SFSE\Plugins\CharGenMenu\Presets'
+    $docsPresetDir = if ($docsDir) { Join-Path $docsDir 'Data\SFSE\Plugins\CharGenMenu\Presets' } else { '' }
     if ($docsPresetDir -and (-not $dataDir -or ([IO.Path]::GetFullPath($docsPresetDir) -ine [IO.Path]::GetFullPath((Join-Path $dataDir 'SFSE\Plugins\CharGenMenu\Presets'))))) {
         $presetSources += [PSCustomObject]@{ Id = 'docs'; Label = 'Documents (My Games)'; Dir = $docsPresetDir }
     }

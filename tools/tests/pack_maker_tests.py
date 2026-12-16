@@ -258,6 +258,8 @@ process.stdout.write(JSON.stringify(files));
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_windows_local_pc_helper(self) -> None:
+        if sys.platform != "win32":
+            self.skipTest("osf-pack-maker.ps1 targets Windows")
         ps_script = PACK_MAKER_DIR / "osf-pack-maker.ps1"
         shells = [s for s in ("pwsh", "powershell.exe") if shutil.which(s)]
         if not shells:
@@ -487,6 +489,8 @@ process.stdout.write(JSON.stringify(files));
                 self.assertNotEqual(proc_drop.returncode, 0, f".cmd drop should preserve failure exit code: {proc_drop.stdout}\n{proc_drop.stderr}")
 
     def test_mo2_live_bridge_server(self) -> None:
+        if sys.platform != "win32":
+            self.skipTest("osf-pack-maker.ps1 targets Windows")
         ps_script = PACK_MAKER_DIR / "osf-pack-maker.ps1"
         shells = [s for s in ("pwsh", "powershell.exe") if shutil.which(s)]
         if not shells:
