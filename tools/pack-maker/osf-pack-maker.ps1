@@ -295,9 +295,15 @@ function Invoke-CheckLog {
             continue
         }
         if ($line -match "\[PackScanner\] preset rejected:\s*preset='(.+?)'\s+unresolved dependency field='([^']*)'\s+value='([^']*)'\s+code='([^']+)'\s+detail='(.*)'$") {
-            $issues.Add([PSCustomObject]@{
+            $rejected = [PSCustomObject]@{
                 Kind = 'rejected'; Preset = $Matches[1]; Code = $Matches[4]; Value = $Matches[3]; Detail = $Matches[5]
-            })
+            }
+            # One line is logged per missing slider. Show one issue per preset.
+            $same = $null
+            if ($rejected.Code -eq 'bone_slider_not_found') {
+                $same = $issues | Where-Object { $_.Code -eq $rejected.Code -and $_.Preset -eq $rejected.Preset } | Select-Object -First 1
+            }
+            if ($same) { $same.Value += ", $($rejected.Value)" } else { $issues.Add($rejected) }
             continue
         }
         if ($line -match '\[PackScanner\] (discovery|preset) issue:\s*(.+?):(\d+):\s*([a-z0-9_]+)\s*\((.+?)\)?$') {
@@ -354,6 +360,9 @@ function Invoke-CheckLog {
         foreach ($i in $issues) {
             $valNote = if ($i.Value) { " [$($i.Value)]" } else { '' }
             Write-Host "  [SKIP] $($i.Preset) ($($i.Code))$valNote - $($i.Detail)" -ForegroundColor Red
+            if ($i.Code -eq 'bone_slider_not_found') {
+                Write-Host '         Fix: Install the face slider mod this preset was made with (such as Facial Preset Settings) and fully restart Starfield.' -ForegroundColor DarkGray
+            }
         }
     }
     if ($runtimeWarnings.Count -gt 0) {

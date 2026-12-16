@@ -105,6 +105,15 @@
     };
   }
 
+  // Face sliders the base game does not define for this sex. Identity rejects the whole
+  // preset if any is missing, even at value 0 (Resolver.cpp, bone_slider_not_found).
+  function findExtraFaceSliders(sliderIds, sex, catalog) {
+    const known = catalog && catalog.vanillaFaceSliders && catalog.vanillaFaceSliders[sex];
+    if (!Array.isArray(known)) return [];
+    const vanilla = new Set(known);
+    return [...new Set(sliderIds || [])].filter(id => id !== 0 && !vanilla.has(id)).sort((a, b) => a - b);
+  }
+
   function isPlainObject(v) {
     return v !== null && typeof v === "object" && !Array.isArray(v);
   }
@@ -437,6 +446,7 @@
     const raceCanon = `${foldAscii(race.plugin)}|${race.localFormId.toString(16)}`;
     const thirdPartyDeps = doc.Dependencies.filter(p => foldAscii(p) !== "starfield.esm");
     const faceTextures = doc.HeadPartData.map(h => h.Texture);
+    const faceSliderIds = Object.keys(doc.AdditionalSliders).map(parseDecimalUint32);
 
     return {
       format: "json",
@@ -451,6 +461,8 @@
       faceTextures,
       textureDlcPlugins: [],
       customTextures: [],
+      faceSliderIds,
+      extraFaceSliders: [],
       headPartCount: doc.HeadParts.length,
       tintLayerCount: doc.HeadPartData.length,
       hasBodyMorphs,
@@ -626,6 +638,9 @@
       faceTextures: [],
       textureDlcPlugins: [],
       customTextures: [],
+      // The producer writes 32-bit IDs as signed integers.
+      faceSliderIds: doc.FacialBoneRegionDataA.flatMap(r => r.SlidersA.map(s => s.ID >>> 0)),
+      extraFaceSliders: [],
       headPartCount,
       tintLayerCount: doc.PostBlendFaceCustomization.LayersA.length,
       hasBodyMorphs: doc.BodyMorphRegionValuesA.length === BODY_MORPH_REGION_COUNT,
@@ -662,6 +677,10 @@
       const classified = classifyFaceTextures(meta.faceTextures, catalog);
       meta.textureDlcPlugins = classified.dlcPlugins;
       meta.customTextures = classified.customTextures;
+    }
+
+    if (meta.isHumanRace) {
+      meta.extraFaceSliders = findExtraFaceSliders(meta.faceSliderIds, meta.sex, catalog);
     }
 
     if (!meta.hasBodyMorphs) {
@@ -763,6 +782,8 @@
     const assetPlugins = new Set();
     const textureDlcPlugins = new Set();
     const customTextures = new Set();
+    const extraFaceSliders = new Set();
+    let extraSliderPresetCount = 0;
     let missingBodyCount = 0;
     let npcFormatCount = 0;
 
@@ -775,6 +796,8 @@
         for (const dep of item.meta.thirdPartyDeps || []) assetPlugins.add(dep);
         for (const dlc of item.meta.textureDlcPlugins || []) textureDlcPlugins.add(dlc);
         for (const tex of item.meta.customTextures || []) customTextures.add(tex);
+        for (const id of item.meta.extraFaceSliders || []) extraFaceSliders.add(id);
+        if ((item.meta.extraFaceSliders || []).length > 0) extraSliderPresetCount++;
         if (!item.meta.hasBodyMorphs) missingBodyCount++;
       }
     }
@@ -784,6 +807,8 @@
       assetPlugins: [...assetPlugins].sort(),
       textureDlcPlugins: [...textureDlcPlugins].sort(),
       customTextures: [...customTextures].sort(),
+      extraFaceSliders: [...extraFaceSliders].sort((a, b) => a - b),
+      extraSliderPresetCount,
       missingBodyCount,
       npcFormatCount
     };
@@ -824,6 +849,12 @@
     for (const p of audit.textureDlcPlugins) {
       lines.push(`- Required face texture DLC/plugin: ${p}`);
     }
+    if (audit.extraFaceSliders.length > 0) {
+      lines.push(
+        "- The face slider mod used to make these presets (such as Facial Preset Settings)",
+        `    Slider IDs: ${audit.extraFaceSliders.join(", ")}`
+      );
+    }
     if (audit.customTextures.length > 0) {
       lines.push("- Custom loose face textures referenced (ensure their texture mod is installed):");
       for (const tex of audit.customTextures) {
@@ -841,6 +872,9 @@
       }
       if (item.meta.customTextures && item.meta.customTextures.length) {
         notes.push(`${item.meta.customTextures.length} custom face texture${item.meta.customTextures.length === 1 ? "" : "s"}`);
+      }
+      if (item.meta.extraFaceSliders && item.meta.extraFaceSliders.length) {
+        notes.push("extra face sliders");
       }
       const suffix = notes.length ? ` [${notes.join("; ")}]` : "";
       lines.push(`- ${label}  <-  ${item.sourceFileName}${suffix}`);
@@ -889,6 +923,9 @@
     for (const p of audit.textureDlcPlugins) {
       lines.push(`[*][font=Courier New]${p}[/font] (required face texture asset)[/*]`);
     }
+    if (audit.extraFaceSliders.length > 0) {
+      lines.push("[*]The face slider mod used to make these presets (such as Facial Preset Settings)[/*]");
+    }
     if (audit.customTextures.length > 0) {
       lines.push(`[*]Custom face texture mod(s) providing: ${audit.customTextures.map(t => `[font=Courier New]${t}[/font]`).join(", ")}[/*]`);
     }
@@ -922,6 +959,7 @@
     foldAscii,
     fnv1a32Hex,
     classifyFaceTextures,
+    findExtraFaceSliders,
     isPluginName,
     parseLocalFormId,
     formatLocalFormId,

@@ -20,9 +20,9 @@ Built for Nexus pack authors and players alike:
 - Auto-match batch drops with one click, or pick from 760 verified NPCs across
   Starfield, Shattered Space, Trackers Alliance, official updates, and Terran
   Armada (plus scan any modded .esm/.esp/.esl locally).
-- Preflight audit flags required mod plugins (.esm/.esp/.esl), custom loose
-  face textures (.dds not in vanilla Starfield), missing body morphs, and
-  generic pack folder names.
+- Preflight audit flags required mod plugins (.esm/.esp/.esl), face sliders
+  the base game doesn't have, custom loose face textures (.dds not in vanilla
+  Starfield), missing body morphs, and generic pack folder names.
 - One-click "Copy Nexus BBCode" generates paste-ready Requirements & Included
   NPCs markup for your Nexus mod page.
 - Built-in "Log Inspector" tab decodes OSF Identity.log to show active winner

@@ -153,7 +153,7 @@ GENERIC_DISPLAY_NAMES = {
 }
 
 
-def read_ba2_strings(ba2_path: Path, target_member: str) -> dict[int, str]:
+def read_ba2_member(ba2_path: Path, target_member: str) -> bytes:
     target = target_member.replace("\\", "/").lower()
     with ba2_path.open("rb") as f:
         header = f.read(24)
@@ -171,17 +171,37 @@ def read_ba2_strings(ba2_path: Path, target_member: str) -> dict[int, str]:
                 _, _, _, _, off, packed, unpacked, _ = entries[i]
                 f.seek(off)
                 raw = f.read(packed if packed else unpacked)
-                if packed:
-                    raw = zlib.decompress(raw)
-                scount, _dsize = struct.unpack_from("<II", raw, 0)
-                base = 8 + scount * 8
-                table: dict[int, str] = {}
-                for j in range(scount):
-                    sid, soff = struct.unpack_from("<II", raw, 8 + j * 8)
-                    end = raw.index(b"\0", base + soff)
-                    table[sid] = raw[base + soff : end].decode("utf-8", "replace")
-                return table
-    raise FileNotFoundError(f"Strings member {target_member} not found in {ba2_path}")
+                return zlib.decompress(raw) if packed else raw
+    raise FileNotFoundError(f"{target_member} not found in {ba2_path}")
+
+
+def read_ba2_strings(ba2_path: Path, target_member: str) -> dict[int, str]:
+    raw = read_ba2_member(ba2_path, target_member)
+    scount, _dsize = struct.unpack_from("<II", raw, 0)
+    base = 8 + scount * 8
+    table: dict[int, str] = {}
+    for j in range(scount):
+        sid, soff = struct.unpack_from("<II", raw, 8 + j * 8)
+        end = raw.index(b"\0", base + soff)
+        table[sid] = raw[base + soff : end].decode("utf-8", "replace")
+    return table
+
+
+def read_vanilla_face_sliders(data_dir: Path) -> dict[str, list[int]]:
+    """HumanRace face slider IDs by sex. Identity rejects a preset that uses any other ID
+    unless a mod replaces these files and adds it."""
+    root = "meshes/actors/human/characterassets"
+    members = {
+        "F": f"{root}/female/humanracefacialboneregionsfemale.txt",
+        "M": f"{root}/humanracefacialboneregionsmale.txt",
+    }
+    sliders: dict[str, list[int]] = {}
+    for sex, member in members.items():
+        doc = json.loads(read_ba2_member(data_dir / "Starfield - Animations.ba2", member).decode("utf-8-sig"))
+        sliders[sex] = sorted({s["ID"] for region in doc["Regions"] for s in region["SlidersA"]})
+        if not sliders[sex]:
+            raise ValueError(f"No face sliders found in {member}")
+    return sliders
 
 
 def infer_tag(plugin: str, edid: str, group: str) -> str:
@@ -460,12 +480,13 @@ def build_catalog(data_dir: Path) -> dict:
     vanilla_tex_hashes, dlc_tex_hashes = scan_official_face_texture_hashes(data_dir)
 
     return {
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "gameVersion": "1.16.244.0",
         "humanRace": "Starfield.esm|347D",
         "plugins": plugins_meta,
         "vanillaFaceTexHashes": vanilla_tex_hashes,
         "dlcFaceTexHashes": dlc_tex_hashes,
+        "vanillaFaceSliders": read_vanilla_face_sliders(data_dir),
         "npcs": filtered,
     }
 

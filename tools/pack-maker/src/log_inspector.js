@@ -37,6 +37,8 @@
         return `Headpart "${value}" is not valid for the target NPC's race.`;
       case "color_catalog_atom_not_found":
         return `Color "${value}" (${field}) is missing from the game's FaceDB catalog or selected headpart palette.`;
+      case "bone_slider_not_found":
+        return "This preset uses face sliders your game doesn't have. Install the face slider mod it was made with (such as Facial Preset Settings) and fully restart Starfield.";
       case "package_root_missing":
         return "No packs folder exists yet. Install at least one OSF Identity appearance pack under Data/SFSE/Plugins/OSFIdentity/Packs/.";
       case "invalid_convention_layout":
@@ -141,6 +143,14 @@
         const presetPath = m[1];
         const pathMatch = presetPath.replace(/\\/g, "/").match(/([^/]+\.(?:esm|esp|esl))\/([0-9A-Fa-f]{1,8})\.(?:json|npc)$/i);
         const npcName = pathMatch ? lookupNpcName(byKey, pathMatch[1], pathMatch[2]) : null;
+        if (m[4] === "bone_slider_not_found") {
+          // One line is logged per missing slider. Show one issue per preset.
+          const same = result.issues.find(i => i.code === m[4] && i.preset === presetPath);
+          if (same) {
+            same.value += `, ${m[3]}`;
+            continue;
+          }
+        }
         result.issues.push({
           kind: "rejected",
           preset: presetPath,

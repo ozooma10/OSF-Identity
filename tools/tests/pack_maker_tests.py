@@ -21,10 +21,14 @@ PRESET_TEST_EXE = REPO_ROOT / "build" / "windows" / "x64" / "debug" / "npc-appea
 class PackMakerTests(unittest.TestCase):
     def test_catalog_integrity(self) -> None:
         catalog = json.loads((PACK_MAKER_DIR / "catalog.json").read_text(encoding="utf-8"))
-        self.assertEqual(catalog["schemaVersion"], 2)
+        self.assertEqual(catalog["schemaVersion"], 3)
         self.assertEqual(catalog["humanRace"], "Starfield.esm|347D")
         self.assertGreaterEqual(len(catalog["vanillaFaceTexHashes"]), 700)
         self.assertIn("ShatteredSpace.esm", catalog["dlcFaceTexHashes"])
+
+        sliders = catalog["vanillaFaceSliders"]
+        self.assertEqual({sex: len(ids) for sex, ids in sliders.items()}, {"F": 49, "M": 49})
+        self.assertNotEqual(sliders["F"], sliders["M"])
 
         npcs = catalog["npcs"]
         self.assertGreaterEqual(len(npcs), 700)
@@ -121,6 +125,10 @@ class PackMakerTests(unittest.TestCase):
                         "   {\"Name\": \"Bad\"}",
                         "         ^)",
                         "[08:28:49.410] [11372] [W] [PackScanner] preset rejected: preset='Sarah's_Hana/Starfield.esm/00005983.json' unresolved dependency field='Dependencies' value='IDG_Elegant_HairCollection.esm' code='headpart_not_valid_for_race' detail='head-part's valid-races form list excludes the resolved race'",
+                        *(
+                            f"[08:28:49.411] [11372] [W] [PackScanner] preset rejected: preset='Sliders/Starfield.esm/00005983.json' unresolved dependency field='FacialBoneRegionDataA.SlidersA.ID' value='{slider}' code='bone_slider_not_found' detail='ID is absent from the race/sex chargen descriptor map'"
+                            for slider in (92, 128)
+                        ),
                         "[08:28:49.420] [11372] [I] [PackScanner] preset selection overview: 2 valid, 1 winning, 1 shadowed",
                         "[08:28:49.422] [11372] [I] [PackScanner] preset loser: base=0x000059A7 target Starfield.esm:000059A7 pack='Z_Andreja's_Pack' preset='Z_Andreja's_Pack/Starfield.esm/000059A7.npc' is shadowed by alphabetically earlier pack='A_Andreja's_Pack' preset='A_Andreja's_Pack/Starfield.esm/000059A7.npc'",
                         "[08:28:49.431] [11372] [I] [PackScanner] startup scan complete; overlay runtime armed",
@@ -143,6 +151,9 @@ class PackMakerTests(unittest.TestCase):
                 self.assertIn("A_Andreja's_Pack", proc.stdout)
                 self.assertIn("IDG_Elegant_HairCollection.esm", proc.stdout)
                 self.assertIn("invalid_json", proc.stdout)
+                self.assertEqual(proc.stdout.count("(bone_slider_not_found)"), 1)
+                self.assertIn("[92, 128]", proc.stdout)
+                self.assertIn("Install the face slider mod", proc.stdout)
                 self.assertIn("Runtime Warnings (1):", proc.stdout)
                 self.assertIn("Active Winners (1): Release logs record", proc.stdout)
 

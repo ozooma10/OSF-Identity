@@ -106,6 +106,35 @@ async function run() {
   assert.equal(validator.checkPackNameHygiene("Ozooma_Sarah_Overhaul", [{}]).length, 0);
   console.log("PASS custom loose texture detection, pack hygiene, and Nexus BBCode export");
 
+  // 2b. Face sliders the base game lacks for this sex (Identity rejects the preset without them)
+  const withSliders = (sliders, changes = {}) => validator.validatePresetFile("Sliders.json",
+    Buffer.from(JSON.stringify({ ...sarahObj, ...changes, AdditionalSliders: sliders })), catalog);
+  assert.deepEqual(withSliders({ "2": 0.5, "79": -0.5 }).meta.extraFaceSliders, []);
+  const extraRes = withSliders({ "128": -0.2, "2": 0.5, "92": 0 });
+  assert.equal(extraRes.ok, true, "extra sliders are a requirement, not an invalid preset");
+  assert.deepEqual(extraRes.meta.extraFaceSliders, [92, 128], "zero-value sliders still count");
+  assert.deepEqual(withSliders({ "2": 0.5, "8": 0.5 }, { Gender: "Male" }).meta.extraFaceSliders, [2], "IDs differ by sex");
+  assert.deepEqual(withSliders({ "128": 0.5 }, { Race: "Starfield.esm|1234" }).meta.extraFaceSliders, [],
+    "custom races define their own sliders");
+
+  const sliderEntry = { sourceFileName: "Sliders.json", meta: extraRes.meta, target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983" } };
+  const sliderAudit = validator.collectPackAudit([sliderEntry, sliderEntry]);
+  assert.deepEqual(sliderAudit.extraFaceSliders, [92, 128]);
+  assert.equal(sliderAudit.extraSliderPresetCount, 2);
+  const sliderReadme = validator.buildPackReadme("Ozooma_Sliders", [sliderEntry], {});
+  assert.match(sliderReadme, /face slider mod/);
+  assert.match(sliderReadme, /Slider IDs: 92, 128/);
+  assert.match(validator.buildNexusBbcode("Ozooma_Sliders", [sliderEntry], {}), /face slider mod/);
+
+  const ckSliderObj = JSON.parse(fs.readFileSync(path.join(repoRoot, "fixtures", "osf-identity", "Presets", "CK", "Sarah.npc"), "utf8"));
+  const ckVanilla = validator.validatePresetFile("Ck.npc", Buffer.from(JSON.stringify(ckSliderObj)), catalog).meta;
+  assert.ok(ckVanilla.faceSliderIds.some(id => id !== 0));
+  assert.deepEqual(ckVanilla.extraFaceSliders, [], "real CK export needs no slider mod");
+  assert.doesNotMatch(validator.buildPackReadme("Ozooma_Ck", [{ ...sliderEntry, meta: ckVanilla }], {}), /face slider mod/);
+  ckSliderObj.FacialBoneRegionDataA[0].SlidersA.push({ GroupName: "", ID: 95, Value: 0.1 }, { GroupName: "", ID: -1, Value: 0.1 });
+  assert.deepEqual(validator.validatePresetFile("Ck.npc", Buffer.from(JSON.stringify(ckSliderObj)), catalog).meta.extraFaceSliders, [95, 4294967295]);
+  console.log("PASS extra face slider detection, pack README and Nexus BBCode");
+
   // 3. Real CK .npc and CharGenMenu .npc fixtures pass
   const ckSarahPath = path.join(repoRoot, "fixtures", "osf-identity", "Presets", "CK", "Sarah.npc");
   const cgSarahPath = path.join(repoRoot, "fixtures", "osf-identity", "Presets", "CharGenMenu", "Sarah.npc");
@@ -292,6 +321,11 @@ async function run() {
   assert.match(report.issues[2].detail, /head-part's valid-races/);
   assert.equal(report.runtimeWarnings.length, 1);
   assert.match(report.runtimeWarnings[0], /composition timed out/);
+
+  const sliderLine = (pack, id) => `[08:28:49.410] [11372] [W] [PackScanner] preset rejected: preset='${pack}/Starfield.esm/00005983.json' unresolved dependency field='FacialBoneRegionDataA.SlidersA.ID' value='${id}' code='bone_slider_not_found' detail='ID is absent from the race/sex chargen descriptor map'`;
+  const sliderReport = logInspector.parseIdentityLog([sliderLine("A", 92), sliderLine("A", 128), sliderLine("B", 92)].join("\n"), catalog);
+  assert.deepEqual(sliderReport.issues.map(i => i.value), ["92, 128", "92"], "one issue per preset");
+  assert.match(sliderReport.issues[0].hint, /face slider mod/);
   console.log("PASS OSF Identity.log inspector parser (apostrophes, multi-line JSON, OverlayRuntime warnings)");
 }
 

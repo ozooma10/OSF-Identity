@@ -30,7 +30,7 @@ All pack folders and preset files must be installed as loose files. OSF Identity
 
 ## Creating a pack
 
-> **Tip:** Use the [OSF Identity Pack Maker](https://ozooma10.github.io/OSF-Identity/) (or the offline `OSF-Identity-Pack-Maker.html` from the optional Pack Maker release archive / [tools/pack-maker](../tools/pack-maker/OSF-Identity-Pack-Maker.html)) to batch-build, preflight-audit (`.esm` dependencies & custom loose face textures), round-trip edit existing pack ZIPs, generate Nexus BBCode, or inspect `OSF Identity.log`. On Windows, `osf-pack-maker.ps1` (included in the Pack Maker archive and at [tools/pack-maker/osf-pack-maker.ps1](../tools/pack-maker/osf-pack-maker.ps1)) also finds exported CharGenMenu presets, audits installed MO2 packs for alphabetical conflicts, installs pack ZIPs, and unpacks Nexus `.7z`/`.rar` downloads.
+> **Tip:** Use the [OSF Identity Pack Maker](https://ozooma10.github.io/OSF-Identity/) (or the offline `OSF-Identity-Pack-Maker.html` from the optional Pack Maker release archive / [tools/pack-maker](../tools/pack-maker/OSF-Identity-Pack-Maker.html)) to batch-build, preflight-audit (`.esm` dependencies, extra face sliders & custom loose face textures), round-trip edit existing pack ZIPs, generate Nexus BBCode, or inspect `OSF Identity.log`. On Windows, `osf-pack-maker.ps1` (included in the Pack Maker archive and at [tools/pack-maker/osf-pack-maker.ps1](../tools/pack-maker/osf-pack-maker.ps1)) also finds exported CharGenMenu presets, audits installed MO2 packs for alphabetical conflicts, installs pack ZIPs, and unpacks Nexus `.7z`/`.rar` downloads.
 
 To assemble a pack manually:
 
@@ -69,6 +69,18 @@ sliders from that race. Numeric slider IDs can differ between races.
 Omitting `BodyMorphRegionValues` or leaving it empty resets the target's
 body regions to neutral. Include every accessory you want to keep in
 `HeadParts`.
+
+### Extra face sliders
+
+Some mods, such as Facial Preset Settings, add face sliders to CharGenMenu.
+If you export a preset while one is installed, the preset can include sliders
+the base game doesn't have. Identity then skips the whole preset for any
+player without that mod, even if those sliders are set to 0.
+
+The preset's `Dependencies` list doesn't mention this. Pack Maker flags the
+preset as **Needs extra face sliders** and adds the requirement to the pack's
+README and Nexus text. Name the exact mod you used on your page. To avoid the
+requirement, remake the look and export it without the slider mod installed.
 
 ## Conflicts
 

@@ -933,6 +933,16 @@
         );
       }
 
+      if (meta.extraFaceSliders && meta.extraFaceSliders.length > 0) {
+        card.appendChild(
+          el("div", { className: "banner warn" },
+            el("strong", { text: `Needs extra face sliders (${meta.extraFaceSliders.length}): ` }),
+            el("code", { text: meta.extraFaceSliders.join(", ") }),
+            " — Not in the base game. Players need the face slider mod used to make this preset (such as Facial Preset Settings), or OSF Identity will skip it."
+          )
+        );
+      }
+
       for (const w of meta.warnings || []) {
         card.appendChild(el("div", { className: "banner info", text: w }));
       }
@@ -1083,6 +1093,9 @@
       for (const p of audit.textureDlcPlugins) reqLines.push(`${p} (face texture DLC)`);
       if (audit.customTextures.length > 0) {
         reqLines.push(`${audit.customTextures.length} custom loose face texture(s)`);
+      }
+      if (audit.extraFaceSliders.length > 0) {
+        reqLines.push(`Face slider mod, such as Facial Preset Settings (${audit.extraSliderPresetCount} preset${audit.extraSliderPresetCount === 1 ? "" : "s"})`);
       }
 
       if (reqLines.length > 0) {

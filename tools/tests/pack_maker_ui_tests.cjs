@@ -149,6 +149,7 @@ async function run() {
     ...sarahCustomObj.HeadPartData[0],
     Texture: "textures/actors/human/faces/chargen/postblenddetails/lipstick1/custom_glam_mask.dds"
   };
+  sarahCustomObj.AdditionalSliders = { "2": 0.5, "92": 0.1 };
   fs.writeFileSync(batchSarah, JSON.stringify(sarahCustomObj));
 
   const batchAndreja = path.join(tmpDir, "Andreja_Reimagined.npc");
@@ -253,6 +254,7 @@ async function run() {
     })()`);
     const authorState = await cdp.eval(`(() => ({
       packName: document.getElementById('pack-name').value,
+      cards: [...document.querySelectorAll('.preset-card')].map(c => c.innerText),
       audit: document.getElementById('pack-audit').innerText,
       bbcode: document.getElementById('bbcode-preview').textContent,
       dlDisabled: document.getElementById('download-btn').disabled,
@@ -262,6 +264,9 @@ async function run() {
     assert.equal(authorState.bbDisabled, false);
     assert.match(authorState.packName, /^ozooma10_/i);
     assert.match(authorState.audit, /custom loose face texture/i);
+    assert.match(authorState.audit, /Face slider mod.*\(1 preset\)/);
+    assert.equal(authorState.cards.filter(t => /Needs extra face sliders \(1\): 92/.test(t)).length, 1);
+    assert.match(authorState.bbcode, /face slider mod/);
     assert.match(authorState.bbcode, /custom_glam_mask\.dds/);
     assert.match(authorState.bbcode, /Sarah Morgan/);
     assert.match(authorState.bbcode, /Andreja/);
