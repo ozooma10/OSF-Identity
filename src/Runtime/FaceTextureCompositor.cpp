@@ -1,5 +1,6 @@
 #include "FaceTextureCompositor.h"
 #include "Util/AddressTable.h"
+#include "Util/Log.h"
 #include "PublicationTicket.h"
 
 #include "RuntimeSafety.h"
@@ -279,7 +280,7 @@ namespace Runtime
 
         a_composite->submitted = true;
         a_composite->targets = CurrentTextures();
-        REX::DEBUG("[FaceTextureCompositor] submitted {} generated face-texture requests for base=0x{:08X} layers={} loadOrderIndex=0x{:04X} ownerReferences={}",
+        IDENTITY_DEBUG("[FaceTextureCompositor] submitted {} generated face-texture requests for base=0x{:08X} layers={} loadOrderIndex=0x{:04X} ownerReferences={}",
             requestCount, a_npc->GetFormID(), a_npc->tintAVMData.size(), a_npc->loadOrderIndex, OwnerReferenceCount(a_composite));
         return true;
     }
@@ -306,7 +307,7 @@ namespace Runtime
         finalize(a_composite->storage.data());
         a_composite->update = PublicationTicket::Capture(before, UpdateQueue::Read(updates.published));
         a_composite->finalized = true;
-        REX::DEBUG("[FaceTextureCompositor] finalized generated face textures with ownerReferences={}", OwnerReferenceCount(a_composite));
+        IDENTITY_DEBUG("[FaceTextureCompositor] finalized generated face textures with ownerReferences={}", OwnerReferenceCount(a_composite));
         return true;
     }
 

@@ -1,5 +1,7 @@
 #include "OverlayRuntime.h"
 #include "Config/PackScanner.h"
+#include "Config/PluginLookup.h"
+#include "Util/Log.h"
 #include "Util/Performance.h"
 
 #include "FaceTextureCompositor.h"
@@ -61,6 +63,17 @@ namespace Runtime
             return func(a_ref->extraDataList.get());
         }
     }
+
+    struct OverlayRuntime::RebindCache
+    {
+        Config::PluginLookupCache plugins;
+        Config::ResolverContext context;
+
+        explicit RebindCache(const RE::TESDataHandler* a_handler)
+            : plugins(a_handler), context{ &plugins } {}
+    };
+
+    OverlayRuntime::~OverlayRuntime() = default;
 
     OverlayRuntime& GetOverlayRuntime()
     {
@@ -187,10 +200,12 @@ namespace Runtime
             IdentityPerf::SetGeneration(static_cast<std::uint32_t>(m_plan.Generation()));
 #endif
             UpdatePumpSchedule(OverlayPlan::Clock::now());
+#ifndef NDEBUG
             using T = OverlayPlan::Transition;
-            REX::DEBUG("[OverlayRuntime] world {} generation={} suspended={}",
+            IDENTITY_DEBUG("[OverlayRuntime] world {} generation={} suspended={}",
                 event == T::BeginLoad ? "loading" : event == T::Reset ? "reset" : event == T::Loaded ? "loaded" : "refused",
                 m_plan.Generation(), m_plan.Loading());
+#endif
         } catch (...) {
             KillRuntime("world transition failed");
         }
@@ -220,7 +235,7 @@ namespace Runtime
         if (generation != m_plan.Generation() || !IDENTITY_TIME("event.observe", binding.configured, m_plan.Observe(binding, true))) return;
         UpdatePumpSchedule(OverlayPlan::Clock::now());
         if (created) {
-            REX::DEBUG("[OverlayRuntime] leveled actor inherited preset: ref=0x{:08X} configuredBase=0x{:08X} runtimeBase=0x{:08X}",
+            IDENTITY_DEBUG("[OverlayRuntime] leveled actor inherited preset: ref=0x{:08X} configuredBase=0x{:08X} runtimeBase=0x{:08X}",
                 binding.ref, binding.configured, binding.base);
         }
     }
@@ -334,24 +349,35 @@ namespace Runtime
                 }
 
                 if (clearTextures) {
+                    m_rebindCache.reset();
                     ReleaseAllRetainedFaceTextures();
                 }
 
                 std::uintptr_t replacement{};
                 const auto result = Execute(step, output, assignment, replacement);
                 const auto now = OverlayPlan::Clock::now();
-                const std::scoped_lock lock{ m_stateMutex };
-                if (!IDENTITY_TIME("queue.finish", step.id, m_plan.Finish(step, result, now, replacement))) return;
-                if (replacement) m_assignments.at(step.id) = std::move(assignment);
-                if (step.stage != OverlayPlan::Stage::Ready) {
-                    m_output = (result == Result::Ready || result == Result::Disable) ? nullptr : output;
+                bool releaseRebindCache = false;
+                std::optional<Step> next;
+                {
+                    const std::scoped_lock lock{ m_stateMutex };
+                    if (!IDENTITY_TIME("queue.finish", step.id, m_plan.Finish(step, result, now, replacement))) return;
+                    if (replacement) m_assignments.at(step.id) = std::move(assignment);
+                    if (step.stage != OverlayPlan::Stage::Ready) {
+                        m_output = (result == Result::Ready || result == Result::Disable) ? nullptr : output;
+                    }
+                    releaseRebindCache = m_rebindCache && !m_plan.HasPendingRebinds();
+                    // Claim the next serial before releasing the lock. Never post
+                    // recursively from the drain or retain resolved actor pointers.
+                    next = IDENTITY_TIME("queue.take", 0,
+                        m_plan.ContinueReady(result, completed, now - started, now));
+                    if (!next) {
+                        UpdatePumpSchedule(now);
+                    }
                 }
-                // Claim the next serial before releasing the lock. Never post
-                // recursively from the drain or retain resolved actor pointers.
-                const auto next = IDENTITY_TIME("queue.take", 0,
-                    m_plan.ContinueReady(result, completed, now - started, now));
+                if (releaseRebindCache) {
+                    m_rebindCache.reset();
+                }
                 if (!next) {
-                    UpdatePumpSchedule(now);
                     return;
                 }
                 step = *next;
@@ -375,11 +401,16 @@ namespace Runtime
         if (step.stage == Stage::Rebind && !step.configuredToken) {
             // Main Menu can retire all plugin forms. Reuse only owned input,
             // never a race, head part or texture carrier from the prior world.
-            auto* npc = Config::ResolveTarget(prepared->target, RE::TESDataHandler::GetSingleton());
+            if (!m_rebindCache) {
+                const auto* handler = RE::TESDataHandler::GetSingleton();
+                if (!handler) return Result::Disable;
+                m_rebindCache = std::make_unique<RebindCache>(handler);
+            }
+            auto* npc = Config::ResolveTarget(prepared->target, m_rebindCache->plugins);
             if (!npc || npc->GetFormID() != step.id) return Result::Disable;
             auto fresh = std::make_shared<Config::PreparedAssignment>(Config::PreparedAssignment{
                 .target = prepared->target, .packID = prepared->packID, .preset = prepared->preset,
-                .dependencies = Config::ResolveAppearanceDependencies(*prepared->preset, npc)
+                .dependencies = Config::ResolveAppearanceDependencies(*prepared->preset, npc, &m_rebindCache->context)
             });
             if (!Current(step)) return Result::Wait;
             if (!fresh->dependencies.Complete() ||
@@ -390,7 +421,7 @@ namespace Runtime
             }
             prepared = std::move(fresh);
             replacement = Token(npc);
-            REX::DEBUG("[OverlayRuntime] rebuilt template after reset for base=0x{:08X}", step.id);
+            IDENTITY_DEBUG("[OverlayRuntime] rebuilt template after reset for base=0x{:08X}", step.id);
             return Result::Ready;
         }
         auto* target = RE::TESForm::LookupByID<RE::TESNPC>(step.id);
@@ -403,7 +434,7 @@ namespace Runtime
         if (step.stage == Stage::Rebind) {
             if (!GeneratedFaceFlags::Read(target->actorData.actorBaseFlags.underlying())) {
                 EnableRuntimeGeneratedFace(target);
-                REX::DEBUG("[OverlayRuntime] restored generated face after load for base=0x{:08X}", step.id);
+                IDENTITY_DEBUG("[OverlayRuntime] restored generated face after load for base=0x{:08X}", step.id);
             }
             return Result::Ready;
         }
@@ -421,7 +452,7 @@ namespace Runtime
                     REX::WARN("[OverlayRuntime] submission failed for base=0x{:08X}, disabling base", step.id);
                     return Result::Disable;
                 }
-                REX::DEBUG("[OverlayRuntime] face-texture composition started for base=0x{:08X} pack='{}'", step.id, assignment.packID);
+                IDENTITY_DEBUG("[OverlayRuntime] face-texture composition started for base=0x{:08X} pack='{}'", step.id, assignment.packID);
                 return Result::Submitted;
             }
         } else if (step.stage == Stage::Compose) {
@@ -464,7 +495,7 @@ namespace Runtime
             return Result::Disable;
         }
         IDENTITY_TIME("texture.publish", step.id, EnableRuntimeGeneratedFace(target));
-        REX::DEBUG("[OverlayRuntime] face-texture publication barrier cleared for base=0x{:08X} pack='{}'", step.id, assignment.packID);
+        IDENTITY_DEBUG("[OverlayRuntime] face-texture publication barrier cleared for base=0x{:08X} pack='{}'", step.id, assignment.packID);
         return Result::Ready;
     }
 
@@ -479,7 +510,7 @@ namespace Runtime
         if (!actor || !base || Token(actor) != binding.actorToken || Token(base) != binding.baseToken ||
             base->GetFormID() != binding.base || base->IsCreated() != clone ||
             (clone ? GetConfiguredLeveledBase(actor) != &target : base != &target) || !HasLoaded3D(*actor)) {
-            REX::DEBUG("[OverlayRuntime] waiting ref=0x{:08X} for configuredBase=0x{:08X} changed or unloaded, refresh skipped",
+            IDENTITY_DEBUG("[OverlayRuntime] waiting ref=0x{:08X} for configuredBase=0x{:08X} changed or unloaded, refresh skipped",
                 binding.ref, step.id);
             return Result::Unloaded;
         }
@@ -499,7 +530,7 @@ namespace Runtime
             }
             if (!Current(step)) return Result::Wait;
             if (!BindFaceTextures(step.id, *face)) return Result::Retry;
-            REX::DEBUG("[OverlayRuntime] queued face material ref=0x{:08X} configuredBase=0x{:08X} layers={} elapsedMs={}",
+            IDENTITY_DEBUG("[OverlayRuntime] queued face material ref=0x{:08X} configuredBase=0x{:08X} layers={} elapsedMs={}",
                 binding.ref, step.id, assignment.dependencies.avmLayers.size(),
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - step.started).count());
             return Result::Applied;
@@ -518,15 +549,17 @@ namespace Runtime
         }
         if (!Current(step)) return Result::Wait;
 
+#ifndef NDEBUG
         const auto beforeFormChangeFlags = base->formChangeFlags;
         const auto beforeChangeFlags = base->changeFlags;
+#endif
         try {
             IDENTITY_TIME("engine.refresh", step.id, actor->RefreshAppearance(false, 0x28, false));
         } catch (...) {
             REX::WARN("[OverlayRuntime] refresh failed for ref=0x{:08X} attempt={}", binding.ref, step.attempt);
             return Result::Retry;
         }
-        REX::DEBUG("[OverlayRuntime] refreshed actor ref=0x{:08X} base=0x{:08X} pack='{}' formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
+        IDENTITY_DEBUG("[OverlayRuntime] refreshed actor ref=0x{:08X} base=0x{:08X} pack='{}' formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
             binding.ref, binding.base, assignment.packID, beforeFormChangeFlags, base->formChangeFlags,
             static_cast<std::uint32_t>(beforeChangeFlags), static_cast<std::uint32_t>(base->changeFlags));
         return layered ? Result::Refreshed : Result::Applied;

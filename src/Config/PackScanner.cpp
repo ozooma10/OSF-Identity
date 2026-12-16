@@ -1,5 +1,6 @@
 #include <filesystem>
 #include <unordered_map>
+#include "Util/Log.h"
 #include "Util/Performance.h"
 #include "./AssignmentSelection.h"
 #include "./Config.h"
@@ -64,6 +65,11 @@ namespace Config
     {
         if (!a_handler) return nullptr;
         return ResolveTargetWithPlugin(a_target, FindLoadedPlugin(a_handler, a_target.plugin));
+    }
+
+    RE::TESNPC* ResolveTarget(const Target& a_target, const PluginLookupCache& a_plugins)
+    {
+        return ResolveTargetWithPlugin(a_target, a_plugins.Find(a_target.plugin));
     }
 
     std::filesystem::path DefaultPacksDirectory()
@@ -166,10 +172,8 @@ namespace Config
         for (const auto winnerIndex : selection.winnerIndices) {
             const auto& winner = candidates[winnerIndex];
             selected.emplace(winner.baseFormID, winner.assignment);
-#ifndef NDEBUG
-            REX::DEBUG("[PackScanner] preset winner: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}'",
+            IDENTITY_DEBUG("[PackScanner] preset winner: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}'",
                 winner.baseFormID, winner.assignment->target.plugin, winner.assignment->target.localFormID, winner.assignment->packID, RelativeLogPath(winner.presetPath, normalizedRoot));
-#endif
         }
         for (const auto& loser : shadowed) {
             const auto& winner = candidates[selection.winnerForCandidate[loser.winnerIndex]];

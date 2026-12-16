@@ -158,6 +158,7 @@ namespace Runtime
         }
 
         bool Dispatchable() const noexcept { return !inFlight && Pending(); }
+        bool HasPendingRebinds() const noexcept { return rebind.head != 0; }
 
         // Earliest time the pump should post work. Returns epoch when work is
         // ready now, or the earliest bindMaterial sample time when only settling
@@ -179,28 +180,13 @@ namespace Runtime
         // starts, a different, already published base can refresh while the engine works.
         static constexpr unsigned maxBatch = 4;
         static constexpr auto batchBudget = std::chrono::microseconds{ 500 };
-        std::optional<Step> Continue(Result result, unsigned completed, Clock::duration elapsed)
+        std::optional<Step> ContinueReady(Result result, unsigned completed, Clock::duration elapsed, Clock::time_point now)
         {
             if (completed >= maxBatch || elapsed >= batchBudget || loading || inFlight) return {};
             if (active) {
                 // Submission may share this drain with a ready actor, never
                 // with its own poll. A ready actor on a later drain may be
                 // followed by the poll it would otherwise delay by one post.
-                if (result == Result::Submitted && ready.head) return Reserve(ready.head);
-                if (result == Result::Applied && completed == 1 && slots.at(active).stage == Stage::Compose)
-                    return Take();
-                return {};
-            }
-            if (result != Result::Applied && result != Result::Ready) return {};
-            if (result == Result::Ready && submit.head && !rebind.head && completed + 1 < maxBatch)
-                return Reserve(submit.head);
-            return Take();
-        }
-
-        std::optional<Step> ContinueReady(Result result, unsigned completed, Clock::duration elapsed, Clock::time_point now)
-        {
-            if (completed >= maxBatch || elapsed >= batchBudget || loading || inFlight) return {};
-            if (active) {
                 if (result == Result::Submitted) {
                     if (const ID due = FindDueReady(now)) return Reserve(due);
                     return {};
@@ -215,21 +201,16 @@ namespace Runtime
             return TakeReady(now);
         }
 
-        std::optional<Step> Take()
+        std::optional<Step> Continue(Result result, unsigned completed, Clock::duration elapsed)
         {
-            if (loading || inFlight) return {};
-            // A slow compositor must not delay actors whose textures are ready.
-            // Alternate with polling so a stream of spawns cannot starve it.
-            ID id = active ? active : rebind.head;
-            if (ready.head && !rebind.head && (!servedReady || (!active && !submit.head))) id = ready.head;
-            if (!id) id = submit.head;
-            if (!id) return {};
-            return Reserve(id);
+            return ContinueReady(result, completed, elapsed, Clock::time_point::max());
         }
 
         std::optional<Step> TakeReady(Clock::time_point now)
         {
             if (loading || inFlight) return {};
+            // A slow compositor must not delay actors whose textures are ready.
+            // Alternate with polling so a stream of spawns cannot starve it.
             ID id = active ? active : rebind.head;
             if (!rebind.head && (!servedReady || (!active && !submit.head))) {
                 if (const ID due = FindDueReady(now)) id = due;
@@ -237,6 +218,11 @@ namespace Runtime
             if (!id) id = submit.head;
             if (!id) return {};
             return Reserve(id);
+        }
+
+        std::optional<Step> Take()
+        {
+            return TakeReady(Clock::time_point::max());
         }
 
         bool Current(const Step& step) const noexcept { return inFlight && step.serial == inFlight; }
@@ -334,6 +320,7 @@ namespace Runtime
         ID FindDueReady(Clock::time_point now) noexcept
         {
             if (!ready.head) return 0;
+            if (now == Clock::time_point::max()) return ready.head;
             const auto isDue = [&](ID id) noexcept {
                 const auto& req = slots.at(id).waiting.front();
                 return !req.bindMaterial || req.nextSample <= now;

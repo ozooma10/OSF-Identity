@@ -1,4 +1,5 @@
 #include "NPCPresetApplicator.h"
+#include "Util/Log.h"
 #include "Util/Performance.h"
 #include "FaceSaveGuard.h"
 #include "GeneratedFaceFlags.h"
@@ -191,9 +192,11 @@ namespace Runtime
         }
 
         const bool beforeGeneratedFace = GeneratedFaceFlags::Read(a_target->actorData.actorBaseFlags.underlying());
+#ifndef NDEBUG
         const auto beforeFormChangeFlags = a_target->formChangeFlags;
         const auto beforeChangeFlags = a_target->changeFlags;
         const auto beforeFaceNPC = a_target->faceNPC ? a_target->faceNPC->GetFormID() : RE::TESFormID{ 0 };
+#endif
 
         try {
             IDENTITY_TIME("apply.morphs", a_target->GetFormID(), ApplyMorphs(a_target, a_preset));
@@ -201,8 +204,9 @@ namespace Runtime
 
             SetGeneratedFace(*a_target, beforeGeneratedFace, a_enableRuntimeGeneratedFace);
 
+#ifndef NDEBUG
             const auto afterFaceNPC = a_target->faceNPC ? a_target->faceNPC->GetFormID() : RE::TESFormID{ 0 };
-            REX::DEBUG("[NPCPresetApplicator] applied preset directly to base=0x{:08X} avmLayers={} runtimeFaceFlag={} faceNPC=0x{:08X}->0x{:08X} formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
+            IDENTITY_DEBUG("[NPCPresetApplicator] applied preset directly to base=0x{:08X} avmLayers={} runtimeFaceFlag={} faceNPC=0x{:08X}->0x{:08X} formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
                 a_target->GetFormID(),
                 a_dependencies.avmLayers.size(),
                 a_enableRuntimeGeneratedFace,
@@ -212,6 +216,7 @@ namespace Runtime
                 a_target->formChangeFlags,
                 static_cast<std::uint32_t>(beforeChangeFlags),
                 static_cast<std::uint32_t>(a_target->changeFlags));
+#endif
             return Application::Applied;
         } catch (const std::exception& error) {
             REX::ERROR("[NPCPresetApplicator] applying preset to base=0x{:08X} threw: {}", a_target->GetFormID(), error.what());

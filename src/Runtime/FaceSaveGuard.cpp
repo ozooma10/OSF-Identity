@@ -1,5 +1,6 @@
 #include "FaceSaveGuard.h"
 #include "Util/AddressTable.h"
+#include "Util/Log.h"
 #include "Util/Performance.h"
 #include "GeneratedFaceFlags.h"
 #include "OverlayRuntime.h"
@@ -58,13 +59,13 @@ namespace Runtime
             {
                 try {
                     IDENTITY_SCOPE("save.restore", 0);
-                    std::size_t restored{};
+                    [[maybe_unused]] std::size_t restored{};
                     {
                         const std::scoped_lock lock{ flagMutex };
                         restored = flags.End(Exchange);
                         saving.store(flags.Saving(), std::memory_order_release);
                     }
-                    REX::DEBUG("[FaceSaveGuard] restored {} live face flags", restored);
+                    IDENTITY_DEBUG("[FaceSaveGuard] restored {} live face flags", restored);
                 } catch (...) {
                     REX::ERROR("[FaceSaveGuard] could not resume face overrides");
                 }
@@ -74,7 +75,7 @@ namespace Runtime
         bool SaveThunk(RE::BGSSaveLoadManager* manager, void* file, std::int32_t slot, std::uint32_t options) noexcept
         {
             try {
-                std::size_t count{};
+                [[maybe_unused]] std::size_t count{};
                 {
                     IDENTITY_SCOPE("save.suspend", 0);
                     const std::scoped_lock lock{ flagMutex };
@@ -82,7 +83,7 @@ namespace Runtime
                     count = flags.Begin(Exchange);
                 }
                 const RestoreAfterSave restore{};
-                REX::DEBUG("[FaceSaveGuard] suspended {} live face flags", count);
+                IDENTITY_DEBUG("[FaceSaveGuard] suspended {} live face flags", count);
                 return IDENTITY_TIME("engine.save", 0, (*SaveHook())(manager, file, slot, options));
             } catch (...) {
                 REX::ERROR("[FaceSaveGuard] save dispatch threw");
