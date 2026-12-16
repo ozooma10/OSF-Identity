@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -75,6 +76,14 @@ namespace Config
 
         bool operator==(const PresetCustomColor&) const = default;
     };
+
+    // Starfield.exe (ID 69597) and CreationKit.exe pack AVMData::Entry::color as
+    // little-endian uint32_t (R<<24 | G<<16 | B<<8 | Rough), so the four bytes in
+    // memory are [rough, blue, green, red] — the reverse of RE::Color's fields.
+    [[nodiscard]] constexpr std::array<std::uint8_t, 4> PackAvmColorBytes(const PresetCustomColor& a_color) noexcept
+    {
+        return { a_color.rough, a_color.blue, a_color.green, a_color.red };
+    }
 
     struct PresetTintLayer
     {

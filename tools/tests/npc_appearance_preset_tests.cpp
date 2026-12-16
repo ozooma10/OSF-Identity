@@ -177,6 +177,8 @@ int main(const int a_argc, char* a_argv[])
               charGenJson->morphWeights.z == 0.0027707500848919153,
           "CharGen Thin Muscular Heavy weights map to runtime thin muscular fat axes");
     const auto* charGenJsonComplexion = FindTint(*charGenJson, "ComplexionMask1");
+    const auto* charGenJsonEyeliner = FindTint(*charGenJson, "Eyeliner1");
+    const auto* charGenJsonDermaesthetic = FindTint(*charGenJson, "Dermaesthetic");
     Check(charGenJsonComplexion && charGenJsonComplexion->materialType == 1 &&
               charGenJsonComplexion->texturePath == "textures/actors/human/faces/chargen/postblenddetails/complexion/freckles_midface_mask.dds" &&
               charGenJsonComplexion->customColor &&
@@ -186,6 +188,13 @@ int main(const int a_argc, char* a_argv[])
               charGenJsonComplexion->customColor->rough == 130 &&
               charGenJsonComplexion->packedIntensity == 9,
           "CharGen JSON AVM type texture RGBA and packed intensity decode directly");
+    Check(charGenJsonComplexion && charGenJsonComplexion->customColor &&
+              NA::PackAvmColorBytes(*charGenJsonComplexion->customColor) == std::array<std::uint8_t, 4>{ 130, 40, 70, 166 } &&
+              charGenJsonEyeliner && charGenJsonEyeliner->customColor &&
+              NA::PackAvmColorBytes(*charGenJsonEyeliner->customColor) == std::array<std::uint8_t, 4>{ 255, 11, 11, 11 } &&
+              charGenJsonDermaesthetic && charGenJsonDermaesthetic->customColor &&
+              NA::PackAvmColorBytes(*charGenJsonDermaesthetic->customColor) == std::array<std::uint8_t, 4>{ 0, 0, 0, 0 },
+          "CharGen JSON AVM colors pack in engine [rough, blue, green, red] byte order");
 
     Check(baseline->npcFormEditorID == "Companion_SarahMorgan" &&
               baseline->raceFormID == "HumanRace" && baseline->sex == NA::PresetSex::kFemale &&
@@ -522,8 +531,9 @@ int main(const int a_argc, char* a_argv[])
     Check(customColorInserted && customColorResult.preset && customColorResult.issues.empty() &&
               customTint && customTint->customColor &&
               customTint->customColor->red == 119 && customTint->customColor->green == 132 &&
-              customTint->customColor->blue == 87 && customTint->customColor->rough == 229,
-          "CharGenMenu custom modulation color decodes with producer channel ordering");
+              customTint->customColor->blue == 87 && customTint->customColor->rough == 229 &&
+              NA::PackAvmColorBytes(*customTint->customColor) == std::array<std::uint8_t, 4>{ 229, 87, 132, 119 },
+          "CharGenMenu custom modulation color decodes and packs in engine [rough, blue, green, red] byte order");
 
     modified = customColorJson;
     Check(ReplaceOnce(modified, R"("Blue":87)", R"("Blue":256)") && Rejects(modified),

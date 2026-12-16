@@ -242,6 +242,14 @@ namespace Config
             return true;
         }
 
+        RE::Color PackAvmColor(const PresetCustomColor& a_color) noexcept
+        {
+            // RE::Color stores bytes in declaration order {red, green, blue, alpha},
+            // while AVMData::Entry::color holds [rough, blue, green, red].
+            const auto bytes = PackAvmColorBytes(a_color);
+            return RE::Color{ bytes[0], bytes[1], bytes[2], bytes[3] };
+        }
+
         bool UsesComplexAvmGroup(const std::string_view a_category)
         {
             return a_category == "Scars" || a_category == "Accents1" || a_category == "Accents2" || a_category == "ColorlessAccents1" || a_category == "ColorlessAccents2";
@@ -307,7 +315,7 @@ namespace Config
                     materialized.category = category;
                     materialized.unk10.name = RE::BSFixedString{ layer.value };
                     materialized.unk10.texturePath = RE::BSFixedString{ *layer.texturePath };
-                    materialized.unk10.color = RE::Color{ layer.customColor->red, layer.customColor->green, layer.customColor->blue, layer.customColor->rough };
+                    materialized.unk10.color = PackAvmColor(*layer.customColor);
                     materialized.unk10.intensity = layer.packedIntensity;
                     a_result.avmLayers.push_back(std::move(materialized));
                     continue;
@@ -339,11 +347,7 @@ namespace Config
                 materialized.type = type;
 
                 if (layer.customColor) {
-                    materialized.unk10.color = RE::Color{
-                        layer.customColor->red,
-                        layer.customColor->green,
-                        layer.customColor->blue,
-                        layer.customColor->rough };
+                    materialized.unk10.color = PackAvmColor(*layer.customColor);
                 } else if (!layer.modulationValue.empty()) {
                     const RE::BSFixedString modulationValue{ layer.modulationValue };
                     RE::AVMData::Entry modulation{};
