@@ -2241,7 +2241,9 @@ details.advanced summary {
       "",
       "How to install",
       "--------------",
-      "1. Install this ZIP with Mod Organizer 2 or Vortex and enable it.",
+      info.includeFomod
+        ? "1. Install this ZIP with Mod Organizer 2 or Vortex — the built-in FOMOD installer lets you pick which NPCs to include by name."
+        : "1. Install this ZIP with Mod Organizer 2 or Vortex and enable it.",
       "2. Make sure OSF Identity and any required mods listed above are enabled.",
       "3. Fully exit Starfield if it is running, then launch through SFSE.",
       "",
@@ -2302,7 +2304,9 @@ details.advanced summary {
       "",
       "[size=3][b]Install & Conflicts[/b][/size]",
       "[list=1]",
-      "[*]Install this archive with Mod Organizer 2 or Vortex alongside OSF Identity.[/*]",
+      info.includeFomod
+        ? "[*]Install this archive with Mod Organizer 2 or Vortex alongside OSF Identity — the included FOMOD installer lets you choose which NPCs to install by name.[/*]"
+        : "[*]Install this archive with Mod Organizer 2 or Vortex alongside OSF Identity.[/*]",
       "[*]Fully quit and relaunch Starfield through SFSE.[/*]",
       `[*]Pack folder ID: [font=Courier New]${packName}[/font]. When multiple OSF Identity packs target the same NPC, the alphabetically earliest pack folder wins (MO2/Vortex load order does not change pack priority).[/*]`,
       "[*]To uninstall, disable the mod and fully restart Starfield.[/*]",
@@ -3427,7 +3431,7 @@ details.advanced summary {
     return out;
   }
 
-  async function extractPresetsFromZip(buffer) {
+  async function extractPackArchive(buffer) {
     const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (bytes.byteLength < 22) {
@@ -3459,6 +3463,7 @@ details.advanced summary {
 
     const decoder = new TextDecoder("utf-8", { fatal: false });
     const extracted = [];
+    let hasFomod = false;
     let pos = cdOffset;
 
     for (let i = 0; i < totalEntries && pos + 46 <= cdOffset + cdSize; i++) {
@@ -3479,6 +3484,10 @@ details.advanced summary {
 
       if (!entryName || entryName.endsWith("/") || entryName.includes("__MACOSX/")) continue;
       const lower = entryName.toLowerCase();
+      if (/(?:^|\/)fomod\/moduleconfig\.xml$/.test(lower)) {
+        hasFomod = true;
+        continue;
+      }
       if (!lower.endsWith(".json") && !lower.endsWith(".npc")) continue;
       // Ignore common non-preset metadata JSONs inside archives
       const base = entryName.split("/").pop();
@@ -3517,7 +3526,12 @@ details.advanced summary {
       });
     }
 
-    return extracted;
+    return { presets: extracted, hasFomod };
+  }
+
+  async function extractPresetsFromZip(buffer) {
+    const res = await extractPackArchive(buffer);
+    return res.presets;
   }
 
   function parseIdentityPackEntryPath(entryPath) {
@@ -3552,7 +3566,7 @@ details.advanced summary {
     return null;
   }
 
-  const api = { crc32, createZip, extractPresetsFromZip, parseIdentityPackEntryPath };
+  const api = { crc32, createZip, extractPackArchive, extractPresetsFromZip, parseIdentityPackEntryPath };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

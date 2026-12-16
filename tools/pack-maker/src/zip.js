@@ -215,7 +215,7 @@
     return out;
   }
 
-  async function extractPresetsFromZip(buffer) {
+  async function extractPackArchive(buffer) {
     const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (bytes.byteLength < 22) {
@@ -247,6 +247,7 @@
 
     const decoder = new TextDecoder("utf-8", { fatal: false });
     const extracted = [];
+    let hasFomod = false;
     let pos = cdOffset;
 
     for (let i = 0; i < totalEntries && pos + 46 <= cdOffset + cdSize; i++) {
@@ -267,6 +268,10 @@
 
       if (!entryName || entryName.endsWith("/") || entryName.includes("__MACOSX/")) continue;
       const lower = entryName.toLowerCase();
+      if (/(?:^|\/)fomod\/moduleconfig\.xml$/.test(lower)) {
+        hasFomod = true;
+        continue;
+      }
       if (!lower.endsWith(".json") && !lower.endsWith(".npc")) continue;
       // Ignore common non-preset metadata JSONs inside archives
       const base = entryName.split("/").pop();
@@ -305,7 +310,12 @@
       });
     }
 
-    return extracted;
+    return { presets: extracted, hasFomod };
+  }
+
+  async function extractPresetsFromZip(buffer) {
+    const res = await extractPackArchive(buffer);
+    return res.presets;
   }
 
   function parseIdentityPackEntryPath(entryPath) {
@@ -340,7 +350,7 @@
     return null;
   }
 
-  const api = { crc32, createZip, extractPresetsFromZip, parseIdentityPackEntryPath };
+  const api = { crc32, createZip, extractPackArchive, extractPresetsFromZip, parseIdentityPackEntryPath };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

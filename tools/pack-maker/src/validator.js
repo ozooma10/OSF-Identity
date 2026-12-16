@@ -904,7 +904,9 @@
       "",
       "How to install",
       "--------------",
-      "1. Install this ZIP with Mod Organizer 2 or Vortex and enable it.",
+      info.includeFomod
+        ? "1. Install this ZIP with Mod Organizer 2 or Vortex — the built-in FOMOD installer lets you pick which NPCs to include by name."
+        : "1. Install this ZIP with Mod Organizer 2 or Vortex and enable it.",
       "2. Make sure OSF Identity and any required mods listed above are enabled.",
       "3. Fully exit Starfield if it is running, then launch through SFSE.",
       "",
@@ -965,7 +967,9 @@
       "",
       "[size=3][b]Install & Conflicts[/b][/size]",
       "[list=1]",
-      "[*]Install this archive with Mod Organizer 2 or Vortex alongside OSF Identity.[/*]",
+      info.includeFomod
+        ? "[*]Install this archive with Mod Organizer 2 or Vortex alongside OSF Identity — the included FOMOD installer lets you choose which NPCs to install by name.[/*]"
+        : "[*]Install this archive with Mod Organizer 2 or Vortex alongside OSF Identity.[/*]",
       "[*]Fully quit and relaunch Starfield through SFSE.[/*]",
       `[*]Pack folder ID: [font=Courier New]${packName}[/font]. When multiple OSF Identity packs target the same NPC, the alphabetically earliest pack folder wins (MO2/Vortex load order does not change pack priority).[/*]`,
       "[*]To uninstall, disable the mod and fully restart Starfield.[/*]",

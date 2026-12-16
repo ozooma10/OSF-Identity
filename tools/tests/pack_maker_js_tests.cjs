@@ -12,6 +12,7 @@ const srcDir = path.join(packMakerDir, "src");
 const catalog = JSON.parse(fs.readFileSync(path.join(packMakerDir, "catalog.json"), "utf8"));
 const validator = require(path.join(srcDir, "validator.js"));
 const editor = require(path.join(srcDir, "editor.js"));
+const fomod = require(path.join(srcDir, "fomod.js"));
 const zip = require(path.join(srcDir, "zip.js"));
 const esm = require(path.join(srcDir, "esm.js"));
 const logInspector = require(path.join(srcDir, "log_inspector.js"));
@@ -472,6 +473,80 @@ async function run() {
   assert.equal(bodyRInit.ok, true);
   assert.equal(bodyRInit.validation.meta.hasBodyMorphs, true);
   console.log("PASS extra slider strip and safe preset edits (.json and .npc)");
+
+  // 13. FOMOD 5.0 XML generator, README/BBCode FOMOD note, and ZIP FOMOD round-trip detection
+  assert.equal(fomod.escapeXml("A & B <C> \"D\" 'E'\x01"), "A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;");
+
+  const fomodEntriesMultiGroup = [
+    {
+      sourceFileName: "00005983.json",
+      meta: sarahJsonRes.meta,
+      inspection: sarahIns,
+      target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983", group: "companion", tag: "Constellation", manual: false }
+    },
+    {
+      sourceFileName: "Lin.json",
+      meta: strippedAll.validation.meta,
+      inspection: editor.inspectPreset("00005983.json", strippedAll.bytes, catalog),
+      target: { name: "Supervisor Lin", plugin: "Starfield.esm", localFormId: "00005638", group: "crew", tag: "Elite Crew", manual: false }
+    },
+    {
+      sourceFileName: "Sahima.npc",
+      meta: ckSarahRes.meta,
+      inspection: ckIns,
+      target: { name: "Sahima Ka'dic", plugin: "ShatteredSpace.esm", localFormId: "00004220", group: "crew", tag: "Shattered Space", manual: false }
+    }
+  ];
+  const fomodFiles = fomod.buildFomodFiles("Ozooma_Companions", fomodEntriesMultiGroup, {
+    author: "ozooma10",
+    version: "1.2.0",
+    summary: "Companions & Crew overhaul"
+  });
+  assert.deepEqual(fomodFiles.map(f => f.name), ["fomod/info.xml", "fomod/ModuleConfig.xml"]);
+  assert.match(fomodFiles[0].data, /<Name>Ozooma_Companions<\/Name>/);
+  assert.match(fomodFiles[0].data, /<Version MachineVersion="1\.2\.0\.0">1\.2\.0<\/Version>/);
+  assert.match(fomodFiles[1].data, /<group name="Constellation &amp; Companions" type="SelectAny">/);
+  assert.match(fomodFiles[1].data, /<group name="Elite Crew" type="SelectAny">/);
+  assert.match(fomodFiles[1].data, /<plugin name="Sahima Ka&apos;dic">/);
+  assert.match(fomodFiles[1].data, /Starfield_Hair\+Beards_Z\.esm/);
+  assert.match(fomodFiles[1].data, /SFSE\\Plugins\\OSFIdentity\\Packs\\Ozooma_Companions\\Starfield\.esm\\00005983\.json/);
+
+  // Single-group pack uses SelectAtLeastOne & disambiguates duplicate names
+  const dupNameEntries = [
+    {
+      sourceFileName: "ClientF.json",
+      meta: sarahJsonRes.meta,
+      target: { name: "Client", plugin: "Starfield.esm", localFormId: "0039113E", group: "named", tag: "Neon", manual: false }
+    },
+    {
+      sourceFileName: "ClientM.npc",
+      meta: ckSarahRes.meta,
+      target: { name: "Client", plugin: "Starfield.esm", localFormId: "0039113F", group: "named", tag: "Neon", manual: false }
+    }
+  ];
+  const singleGroupXml = fomod.buildFomodModuleConfigXml("Ozooma_Clients", dupNameEntries, {});
+  assert.match(singleGroupXml, /<group name="Included NPCs" type="SelectAtLeastOne">/);
+  assert.match(singleGroupXml, /<plugin name="Client \(Starfield\.esm:0039113E\)">/);
+  assert.match(singleGroupXml, /<plugin name="Client \(Starfield\.esm:0039113F\)">/);
+
+  // README & BBCode note FOMOD when requested
+  assert.match(validator.buildPackReadme("Ozooma_Companions", fomodEntriesMultiGroup, { includeFomod: true }), /FOMOD installer/);
+  assert.match(validator.buildNexusBbcode("Ozooma_Companions", fomodEntriesMultiGroup, { includeFomod: true }), /FOMOD installer/);
+
+  // ZIP round-trip detects FOMOD while preserving preset packInfo
+  const fomodZipBytes = await zip.createZip([
+    ...fomodFiles,
+    { name: "SFSE/Plugins/OSFIdentity/Packs/Ozooma_Companions/Starfield.esm/00005983.json", data: sarahJsonBytes },
+    { name: "SFSE/Plugins/OSFIdentity/Packs/Ozooma_Companions/Starfield.esm/00005638.json", data: strippedAll.bytes },
+    { name: "SFSE/Plugins/OSFIdentity/Packs/Ozooma_Companions/README.txt", data: "Readme" }
+  ]);
+  const fomodArc = await zip.extractPackArchive(fomodZipBytes);
+  assert.equal(fomodArc.hasFomod, true);
+  assert.equal(fomodArc.presets.length, 2);
+  assert.equal(fomodArc.presets[0].packInfo.packName, "Ozooma_Companions");
+  const plainArc = await zip.extractPackArchive(packZip);
+  assert.equal(plainArc.hasFomod, false);
+  console.log("PASS FOMOD 5.0 XML generator, README/BBCode notes, and ZIP round-trip FOMOD detection");
 }
 
 run().catch(err => {

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
@@ -151,6 +152,78 @@ fs.writeFileSync(path.join(outDir, "edited_cg.npc"), cgBytes);
                     check=False,
                 )
                 self.assertEqual(cpp_proc.returncode, 0, f"C++ parser rejected {fname}:\n{cpp_proc.stdout}\n{cpp_proc.stderr}")
+
+    def test_fomod_xml_is_well_formed_and_matches_schema_order(self) -> None:
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        node_script = f"""
+const fs = require("node:fs");
+const catalog = JSON.parse(fs.readFileSync({json.dumps(str(PACK_MAKER_DIR / "catalog.json"))}, "utf8"));
+const validator = require({json.dumps(str(PACK_MAKER_DIR / "src" / "validator.js"))});
+const editor = require({json.dumps(str(PACK_MAKER_DIR / "src" / "editor.js"))});
+const fomod = require({json.dumps(str(PACK_MAKER_DIR / "src" / "fomod.js"))});
+const sarahBytes = fs.readFileSync({json.dumps(str(SARAH_JSON))});
+const andrejaBytes = fs.readFileSync({json.dumps(str(ANDREJA_NPC))});
+const entries = [
+  {{
+    sourceFileName: "00005983.json",
+    meta: validator.validatePresetFile("00005983.json", sarahBytes, catalog).meta,
+    inspection: editor.inspectPreset("00005983.json", sarahBytes, catalog),
+    target: {{ name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983", group: "companion", tag: "Constellation", manual: false }}
+  }},
+  {{
+    sourceFileName: "00004220.npc",
+    meta: validator.validatePresetFile("00004220.npc", andrejaBytes, catalog).meta,
+    inspection: editor.inspectPreset("00004220.npc", andrejaBytes, catalog),
+    target: {{ name: "Sahima Ka'dic", plugin: "ShatteredSpace.esm", localFormId: "00004220", group: "crew", tag: "Shattered Space", manual: false }}
+  }}
+];
+const files = fomod.buildFomodFiles("Ozooma_Companions", entries, {{
+  author: "O'Malley & Friends",
+  version: "1.0.0",
+  summary: "Clean <Sarah> & Sahima pack"
+}});
+process.stdout.write(JSON.stringify(files));
+"""
+        proc = subprocess.run(
+            ["node", "-e", node_script],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        files = {item["name"]: item["data"] for item in json.loads(proc.stdout)}
+        self.assertEqual(sorted(files.keys()), ["fomod/ModuleConfig.xml", "fomod/info.xml"])
+
+        info_root = ET.fromstring(files["fomod/info.xml"])
+        self.assertEqual(info_root.tag, "fomod")
+        self.assertEqual(info_root.findtext("Name"), "Ozooma_Companions")
+        self.assertEqual(info_root.findtext("Author"), "O'Malley & Friends")
+        self.assertEqual(info_root.find("Version").attrib.get("MachineVersion"), "1.0.0.0")
+
+        cfg_root = ET.fromstring(files["fomod/ModuleConfig.xml"])
+        self.assertEqual(cfg_root.tag, "config")
+        self.assertEqual([c.tag for c in cfg_root], ["moduleName", "requiredInstallFiles", "installSteps"])
+        self.assertEqual(cfg_root.findtext("moduleName"), "Ozooma_Companions")
+
+        req_files = cfg_root.findall("requiredInstallFiles/file")
+        self.assertEqual(len(req_files), 1)
+        self.assertEqual(req_files[0].attrib["source"], r"SFSE\Plugins\OSFIdentity\Packs\Ozooma_Companions\README.txt")
+        self.assertEqual(req_files[0].attrib["destination"], req_files[0].attrib["source"])
+
+        groups = cfg_root.findall("installSteps/installStep/optionalFileGroups/group")
+        self.assertEqual(len(groups), 2)
+        self.assertEqual([g.attrib["type"] for g in groups], ["SelectAny", "SelectAny"])
+
+        plugins = cfg_root.findall(".//plugin")
+        self.assertEqual([p.attrib["name"] for p in plugins], ["Sarah Morgan", "Sahima Ka'dic"])
+        for plugin in plugins:
+            self.assertEqual([c.tag for c in plugin], ["description", "files", "typeDescriptor"])
+            self.assertEqual(plugin.find("typeDescriptor/type").attrib["name"], "Recommended")
+            file_nodes = plugin.findall("files/file")
+            self.assertEqual(len(file_nodes), 1)
+            self.assertEqual(file_nodes[0].attrib["source"], file_nodes[0].attrib["destination"])
 
     def test_headless_browser_ui_suite(self) -> None:
         if not shutil.which("node"):
