@@ -547,6 +547,47 @@ async function run() {
   const plainArc = await zip.extractPackArchive(packZip);
   assert.equal(plainArc.hasFomod, false);
   console.log("PASS FOMOD 5.0 XML generator, README/BBCode notes, and ZIP round-trip FOMOD detection");
+
+  // 14. Per-dependency NPC attribution + sanitized Nexus URL links in BBCode & README
+  assert.equal(validator.sanitizeDependencyUrl("https://www.nexusmods.com/starfield/mods/12345"), "https://www.nexusmods.com/starfield/mods/12345");
+  assert.equal(validator.sanitizeDependencyUrl("javascript:alert(1)"), "");
+  assert.equal(validator.sanitizeDependencyUrl("https://example.com/bad]bracket"), "");
+  assert.equal(validator.formatNpcAttribution(["Sarah Morgan"], 2), "only Sarah Morgan");
+  assert.equal(validator.formatNpcAttribution(["Sarah Morgan", "Supervisor Lin"], 2), "all 2 NPCs");
+  assert.equal(validator.formatNpcAttribution(["A", "B", "C", "D"], 5), "A, B, C +1 more");
+
+  const attrEntries = [
+    {
+      sourceFileName: "00005983.json",
+      meta: sarahJsonRes.meta,
+      target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983" }
+    },
+    {
+      sourceFileName: "Andreja.npc",
+      meta: ckSarahRes.meta,
+      target: { name: "Andreja", plugin: "Starfield.esm", localFormId: "000059A7" }
+    }
+  ];
+  const attrAudit = validator.collectPackAudit(attrEntries);
+  const hairReq = attrAudit.requirements.find(r => r.key === "plugin:starfield_hair+beards_z.esm");
+  assert.ok(hairReq);
+  assert.deepEqual(hairReq.npcs, ["Sarah Morgan"]);
+  const sliderReq = attrAudit.requirements.find(r => r.key === "extra_sliders");
+  assert.ok(sliderReq);
+  assert.deepEqual(sliderReq.npcs, ["Sarah Morgan"]);
+
+  const depUrls = {
+    "framework:osf_identity": "https://www.nexusmods.com/starfield/mods/99999",
+    "plugin:starfield_hair+beards_z.esm": "https://www.nexusmods.com/starfield/mods/8364",
+    "extra_sliders": "https://www.nexusmods.com/starfield/mods/6510"
+  };
+  const linkedBbcode = validator.buildNexusBbcode("Ozooma_Companions", attrEntries, { dependencyUrls: depUrls });
+  assert.match(linkedBbcode, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/99999\]\[b\]OSF Identity\[\/b\]\[\/url\]/);
+  assert.match(linkedBbcode, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/8364\]\[font=Courier New\]Starfield_Hair\+Beards_Z\.esm\[\/font\]\[\/url\] \(required hair\/headpart mod — needed for only Sarah Morgan\)/);
+  assert.match(linkedBbcode, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/6510\]The face slider mod.*needed for only Sarah Morgan/);
+  const linkedReadme = validator.buildPackReadme("Ozooma_Companions", attrEntries, { dependencyUrls: depUrls });
+  assert.match(linkedReadme, /Starfield_Hair\+Beards_Z\.esm \[needed for: only Sarah Morgan\] — https:\/\/www\.nexusmods\.com\/starfield\/mods\/8364/);
+  console.log("PASS per-dependency NPC attribution and sanitized Nexus URL links in BBCode & README");
 }
 
 run().catch(err => {

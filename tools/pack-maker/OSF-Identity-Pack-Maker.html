@@ -2178,46 +2178,208 @@ details.advanced summary {
     return { ok: errors.length === 0, errors, warnings };
   }
 
+  function sanitizeDependencyUrl(raw) {
+    const text = String(raw || "").trim();
+    if (!text) return "";
+    // Require explicit http(s) scheme without whitespace, quotes, angle brackets, or BBCode brackets
+    if (!/^https?:\/\/[^\s\[\]"'<>]+$/i.test(text)) return "";
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      if (c < 0x21 || c === 0x7f) return "";
+    }
+    return text;
+  }
+
+  function formatNpcLabelForAudit(item) {
+    if (item && item.target) {
+      if (item.target.name && String(item.target.name).trim()) {
+        return String(item.target.name).trim();
+      }
+      const fid = parseLocalFormId(item.target.localFormId);
+      const hex = fid !== null ? formatLocalFormId(fid) : String(item.target.localFormId || "");
+      return `${item.target.plugin}:${hex}`;
+    }
+    return String((item && item.sourceFileName) || "Unassigned preset");
+  }
+
+  function formatNpcAttribution(npcs, totalEntries) {
+    const list = Array.isArray(npcs) ? npcs : [];
+    const total = Number(totalEntries) || 0;
+    if (list.length === 0) return "";
+    if (total > 1 && list.length === total) {
+      return `all ${total} NPCs`;
+    }
+    if (list.length === 1) {
+      return total > 1 ? `only ${list[0]}` : list[0];
+    }
+    if (list.length <= 3) {
+      return list.join(", ");
+    }
+    return `${list.slice(0, 3).join(", ")} +${list.length - 3} more`;
+  }
+
   function collectPackAudit(entries) {
+    const list = entries || [];
     const targetPlugins = new Set();
     const assetPlugins = new Set();
     const textureDlcPlugins = new Set();
     const customTextures = new Set();
     const extraFaceSliders = new Set();
+
+    const targetPluginNpcs = new Map();
+    const assetPluginNpcs = new Map();
+    const textureDlcNpcs = new Map();
+    const customTexNpcs = new Set();
+    const extraSliderNpcs = new Set();
+    const missingBodyNpcs = new Set();
+
     let extraSliderPresetCount = 0;
     let missingBodyCount = 0;
     let npcFormatCount = 0;
 
-    for (const item of entries || []) {
+    const addMapNpc = (map, key, npcName) => {
+      if (!map.has(key)) map.set(key, new Set());
+      map.get(key).add(npcName);
+    };
+
+    for (const item of list) {
+      const npcName = formatNpcLabelForAudit(item);
       if (item.target && foldAscii(item.target.plugin) !== "starfield.esm") {
         targetPlugins.add(item.target.plugin);
+        addMapNpc(targetPluginNpcs, item.target.plugin, npcName);
       }
       if (item.meta) {
         if (item.meta.format === "npc") npcFormatCount++;
-        for (const dep of item.meta.thirdPartyDeps || []) assetPlugins.add(dep);
-        for (const dlc of item.meta.textureDlcPlugins || []) textureDlcPlugins.add(dlc);
-        for (const tex of item.meta.customTextures || []) customTextures.add(tex);
-        for (const id of item.meta.extraFaceSliders || []) extraFaceSliders.add(id);
-        if ((item.meta.extraFaceSliders || []).length > 0) extraSliderPresetCount++;
-        if (!item.meta.hasBodyMorphs) missingBodyCount++;
+        for (const dep of item.meta.thirdPartyDeps || []) {
+          assetPlugins.add(dep);
+          addMapNpc(assetPluginNpcs, dep, npcName);
+        }
+        for (const dlc of item.meta.textureDlcPlugins || []) {
+          textureDlcPlugins.add(dlc);
+          addMapNpc(textureDlcNpcs, dlc, npcName);
+        }
+        if ((item.meta.customTextures || []).length > 0) {
+          for (const tex of item.meta.customTextures) customTextures.add(tex);
+          customTexNpcs.add(npcName);
+        }
+        if ((item.meta.extraFaceSliders || []).length > 0) {
+          for (const id of item.meta.extraFaceSliders) extraFaceSliders.add(id);
+          extraSliderPresetCount++;
+          extraSliderNpcs.add(npcName);
+        }
+        if (!item.meta.hasBodyMorphs) {
+          missingBodyCount++;
+          missingBodyNpcs.add(npcName);
+        }
       }
     }
 
+    const sortedTargetPlugins = [...targetPlugins].sort();
+    const sortedAssetPlugins = [...assetPlugins].sort();
+    const sortedTextureDlcPlugins = [...textureDlcPlugins].sort();
+    const sortedCustomTextures = [...customTextures].sort();
+    const sortedExtraSliders = [...extraFaceSliders].sort((a, b) => a - b);
+    const sortedMissingBodyNpcs = [...missingBodyNpcs].sort();
+
+    const requirements = [];
+    for (const p of sortedTargetPlugins) {
+      const npcs = [...(targetPluginNpcs.get(p) || [])].sort();
+      requirements.push({
+        key: `target:${foldAscii(p)}`,
+        kind: "target_plugin",
+        label: p,
+        role: "target NPC plugin",
+        filterToken: p,
+        npcs,
+        count: npcs.length,
+        details: []
+      });
+    }
+    for (const p of sortedAssetPlugins) {
+      const npcs = [...(assetPluginNpcs.get(p) || [])].sort();
+      requirements.push({
+        key: `plugin:${foldAscii(p)}`,
+        kind: "asset_plugin",
+        label: p,
+        role: "hair/headpart mod",
+        filterToken: p,
+        npcs,
+        count: npcs.length,
+        details: []
+      });
+    }
+    for (const p of sortedTextureDlcPlugins) {
+      const npcs = [...(textureDlcNpcs.get(p) || [])].sort();
+      requirements.push({
+        key: `texdlc:${foldAscii(p)}`,
+        kind: "texture_dlc",
+        label: p,
+        role: "face texture DLC",
+        filterToken: p,
+        npcs,
+        count: npcs.length,
+        details: []
+      });
+    }
+    if (sortedCustomTextures.length > 0) {
+      const npcs = [...customTexNpcs].sort();
+      requirements.push({
+        key: "custom_textures",
+        kind: "custom_textures",
+        label: `${sortedCustomTextures.length} custom loose face texture${sortedCustomTextures.length === 1 ? "" : "s"}`,
+        role: "custom skin/makeup texture mod",
+        filterToken: "",
+        npcs,
+        count: npcs.length,
+        details: sortedCustomTextures
+      });
+    }
+    if (sortedExtraSliders.length > 0) {
+      const npcs = [...extraSliderNpcs].sort();
+      requirements.push({
+        key: "extra_sliders",
+        kind: "extra_sliders",
+        label: `Face slider mod, such as Facial Preset Settings (${extraSliderPresetCount} preset${extraSliderPresetCount === 1 ? "" : "s"})`,
+        role: `${sortedExtraSliders.length} extra slider ID${sortedExtraSliders.length === 1 ? "" : "s"}`,
+        filterToken: "",
+        npcs,
+        count: npcs.length,
+        details: sortedExtraSliders.map(String)
+      });
+    }
+
     return {
-      targetPlugins: [...targetPlugins].sort(),
-      assetPlugins: [...assetPlugins].sort(),
-      textureDlcPlugins: [...textureDlcPlugins].sort(),
-      customTextures: [...customTextures].sort(),
-      extraFaceSliders: [...extraFaceSliders].sort((a, b) => a - b),
+      totalEntries: list.length,
+      targetPlugins: sortedTargetPlugins,
+      assetPlugins: sortedAssetPlugins,
+      textureDlcPlugins: sortedTextureDlcPlugins,
+      customTextures: sortedCustomTextures,
+      extraFaceSliders: sortedExtraSliders,
       extraSliderPresetCount,
       missingBodyCount,
-      npcFormatCount
+      missingBodyNpcs: sortedMissingBodyNpcs,
+      npcFormatCount,
+      requirements
     };
   }
 
   function buildPackReadme(packName, entries, authorMeta) {
     const info = authorMeta || {};
+    const depUrls = info.dependencyUrls || {};
+    const getUrl = key => sanitizeDependencyUrl(depUrls[key]);
     const audit = collectPackAudit(entries);
+    const total = (entries || []).length;
+    const reqByKey = new Map(audit.requirements.map(r => [r.key, r]));
+    const subsetNote = key => {
+      const req = reqByKey.get(key);
+      if (!req || total <= 1 || req.npcs.length >= total) return "";
+      return ` [needed for: ${formatNpcAttribution(req.npcs, total)}]`;
+    };
+    const urlSuffix = key => {
+      const u = getUrl(key);
+      return u ? ` — ${u}` : "";
+    };
+
     const titleBits = [packName];
     if (info.version && info.version.trim()) titleBits.push(`v${info.version.trim()}`);
     const titleLine = `${titleBits.join(" ")} - OSF Identity Appearance Pack`;
@@ -2238,26 +2400,29 @@ details.advanced summary {
     lines.push(
       "Requirements",
       "------------",
-      "- OSF Identity (main framework) installed and enabled",
+      `- OSF Identity (main framework) installed and enabled${urlSuffix("framework:osf_identity")}`,
       "- Starfield Steam Edition with SFSE and Address Library for SFSE Plugins"
     );
     for (const p of audit.targetPlugins) {
-      lines.push(`- Target NPC plugin enabled: ${p}`);
+      const key = `target:${foldAscii(p)}`;
+      lines.push(`- Target NPC plugin enabled: ${p}${subsetNote(key)}${urlSuffix(key)}`);
     }
     for (const p of audit.assetPlugins) {
-      lines.push(`- Required asset mod plugin: ${p}`);
+      const key = `plugin:${foldAscii(p)}`;
+      lines.push(`- Required asset mod plugin: ${p}${subsetNote(key)}${urlSuffix(key)}`);
     }
     for (const p of audit.textureDlcPlugins) {
-      lines.push(`- Required face texture DLC/plugin: ${p}`);
+      const key = `texdlc:${foldAscii(p)}`;
+      lines.push(`- Required face texture DLC/plugin: ${p}${subsetNote(key)}${urlSuffix(key)}`);
     }
     if (audit.extraFaceSliders.length > 0) {
       lines.push(
-        "- The face slider mod used to make these presets (such as Facial Preset Settings)",
+        `- The face slider mod used to make these presets (such as Facial Preset Settings)${subsetNote("extra_sliders")}${urlSuffix("extra_sliders")}`,
         `    Slider IDs: ${audit.extraFaceSliders.join(", ")}`
       );
     }
     if (audit.customTextures.length > 0) {
-      lines.push("- Custom loose face textures referenced (ensure their texture mod is installed):");
+      lines.push(`- Custom loose face textures referenced (ensure their texture mod is installed)${subsetNote("custom_textures")}${urlSuffix("custom_textures")}:`);
       for (const tex of audit.customTextures) {
         lines.push(`    ${tex}`);
       }
@@ -2303,7 +2468,20 @@ details.advanced summary {
 
   function buildNexusBbcode(packName, entries, authorMeta) {
     const info = authorMeta || {};
+    const depUrls = info.dependencyUrls || {};
+    const getUrl = key => sanitizeDependencyUrl(depUrls[key]);
+    const wrapLink = (key, innerBbcode) => {
+      const u = getUrl(key);
+      return u ? `[url=${u}]${innerBbcode}[/url]` : innerBbcode;
+    };
     const audit = collectPackAudit(entries);
+    const total = (entries || []).length;
+    const reqByKey = new Map(audit.requirements.map(r => [r.key, r]));
+    const subsetNote = key => {
+      const req = reqByKey.get(key);
+      if (!req || total <= 1 || req.npcs.length >= total) return "";
+      return ` — needed for ${formatNpcAttribution(req.npcs, total)}`;
+    };
     const lines = [];
 
     lines.push(`[size=4][b]${packName}${info.version && info.version.trim() ? ` v${info.version.trim()}` : ""}[/b][/size]`);
@@ -2314,23 +2492,26 @@ details.advanced summary {
       "",
       "[size=3][b]Requirements[/b][/size]",
       "[list]",
-      "[*][b]OSF Identity[/b] (main framework — drop-in runtime NPC appearance loader; no patch plugin needed)[/*]",
+      `[*]${wrapLink("framework:osf_identity", "[b]OSF Identity[/b]")} (main framework — drop-in runtime NPC appearance loader; no patch plugin needed)[/*]`,
       "[*]Starfield Steam Edition with SFSE and Address Library for SFSE Plugins[/*]"
     );
     for (const p of audit.targetPlugins) {
-      lines.push(`[*][font=Courier New]${p}[/font] (target NPC plugin)[/*]`);
+      const key = `target:${foldAscii(p)}`;
+      lines.push(`[*]${wrapLink(key, `[font=Courier New]${p}[/font]`)} (target NPC plugin${subsetNote(key)})[/*]`);
     }
     for (const p of audit.assetPlugins) {
-      lines.push(`[*][font=Courier New]${p}[/font] (required hair/headpart mod)[/*]`);
+      const key = `plugin:${foldAscii(p)}`;
+      lines.push(`[*]${wrapLink(key, `[font=Courier New]${p}[/font]`)} (required hair/headpart mod${subsetNote(key)})[/*]`);
     }
     for (const p of audit.textureDlcPlugins) {
-      lines.push(`[*][font=Courier New]${p}[/font] (required face texture asset)[/*]`);
+      const key = `texdlc:${foldAscii(p)}`;
+      lines.push(`[*]${wrapLink(key, `[font=Courier New]${p}[/font]`)} (required face texture asset${subsetNote(key)})[/*]`);
     }
     if (audit.extraFaceSliders.length > 0) {
-      lines.push("[*]The face slider mod used to make these presets (such as Facial Preset Settings)[/*]");
+      lines.push(`[*]${wrapLink("extra_sliders", "The face slider mod used to make these presets (such as Facial Preset Settings)")}${subsetNote("extra_sliders")}[/*]`);
     }
     if (audit.customTextures.length > 0) {
-      lines.push(`[*]Custom face texture mod(s) providing: ${audit.customTextures.map(t => `[font=Courier New]${t}[/font]`).join(", ")}[/*]`);
+      lines.push(`[*]${wrapLink("custom_textures", "Custom face texture mod(s)")} providing: ${audit.customTextures.map(t => `[font=Courier New]${t}[/font]`).join(", ")}${subsetNote("custom_textures")}[/*]`);
     }
     lines.push("[/list]");
 
@@ -2447,6 +2628,8 @@ details.advanced summary {
     checkPackNameHygiene,
     checkTargetCompatibility,
     suggestNpcForPreset,
+    sanitizeDependencyUrl,
+    formatNpcAttribution,
     collectPackAudit,
     buildPackReadme,
     buildNexusBbcode
