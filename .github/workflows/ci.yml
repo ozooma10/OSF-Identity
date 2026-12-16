@@ -26,6 +26,10 @@ jobs:
         with:
           python-version: '3.12'
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       # Parsers, fixture validator, and the provenance gate:
       # fast feedback that does not need the game toolchain.
       - name: Run host verification
@@ -44,6 +48,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - uses: xmake-io/github-action-setup-xmake@v1
         with:

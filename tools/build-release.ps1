@@ -2,6 +2,7 @@
 param(
     [switch]$SkipVerify,
     [switch]$SkipExamplePack,
+    [switch]$SkipPackMaker,
     [switch]$SkipSource,
     [string]$ExamplePackDir = '',
     [string]$OutDir = ''
@@ -554,7 +555,8 @@ To see changes in game, install an appearance pack separately (or install the
 optional OSF-Identity-$version-Example-Pack.zip to verify your setup). The
 main framework contains no presets.
 
-Pack authors and players making their own packs can follow AUTHOR_GUIDE.md.
+Pack authors and players making their own packs can use the optional
+OSF-Identity-$version-Pack-Maker.zip (or follow AUTHOR_GUIDE.md).
 One example path for Sarah Morgan is:
 
   Data/SFSE/Plugins/OSFIdentity/Packs/MyPack/Starfield.esm/00005983.npc
@@ -646,7 +648,70 @@ as OSF-Identity-$version-Source.zip.
     }
 
     # -------------------------------------------------------------------------
-    # 3. Release Source Archive (GPL-3.0 Corresponding Source + ThirdParty)
+    # 3. Optional Pack Maker Archive (Offline HTML + Thin Windows Helper/CLI)
+    # -------------------------------------------------------------------------
+    $packMakerZipPath = Join-Path $outRoot "OSF-Identity-$version-Pack-Maker.zip"
+    if (-not $SkipPackMaker) {
+        $packMakerSourceRoot = Join-Path $repoRoot 'tools\pack-maker'
+        $packMakerStage = Join-Path $stageBase 'pack-maker'
+        Reset-Directory -Path $packMakerStage -AllowedRoot $stageBase -Label 'staging directory'
+
+        $stagedHtmlPath = Join-Path $packMakerStage 'OSF-Identity-Pack-Maker.html'
+        $checkedInHtmlPath = Join-Path $packMakerSourceRoot 'OSF-Identity-Pack-Maker.html'
+        $buildHtmlScript = Join-Path $packMakerSourceRoot 'build.py'
+        $emblemSvgPath = Join-Path $repoRoot 'packaging\branding\osf-identity-emblem.svg'
+        $pythonExe = $null
+        $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
+        if ($pythonCmd -and $pythonCmd.Source -and ($pythonCmd.Source -notlike '*\WindowsApps\python*.exe')) {
+            & $pythonCmd.Source -c 'import sys' 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $pythonExe = $pythonCmd.Source
+            }
+        }
+        if ($pythonExe -and (Test-Path -LiteralPath $buildHtmlScript -PathType Leaf) -and (Test-Path -LiteralPath $emblemSvgPath -PathType Leaf)) {
+            & $pythonExe $buildHtmlScript --out $stagedHtmlPath
+            if ($LASTEXITCODE -ne 0) { throw "Pack Maker HTML bundle build failed with exit code $LASTEXITCODE" }
+            if (Test-Path -LiteralPath $checkedInHtmlPath -PathType Leaf) {
+                $stagedHash = (Get-FileHash -LiteralPath $stagedHtmlPath -Algorithm SHA256).Hash
+                $checkedInHash = (Get-FileHash -LiteralPath $checkedInHtmlPath -Algorithm SHA256).Hash
+                if ($stagedHash -cne $checkedInHash) {
+                    throw "Checked-in OSF-Identity-Pack-Maker.html is out of date with tools/pack-maker/src or catalog.json; run 'python tools/pack-maker/build.py' before building a release."
+                }
+            }
+        } else {
+            Copy-FileAllowlist -Source $checkedInHtmlPath -Destination $stagedHtmlPath
+        }
+
+        Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'OSF-Identity-Pack-Maker.cmd') -Destination (Join-Path $packMakerStage 'OSF-Identity-Pack-Maker.cmd')
+        Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'osf-pack-maker.ps1') -Destination (Join-Path $packMakerStage 'osf-pack-maker.ps1')
+        Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'catalog.json') -Destination (Join-Path $packMakerStage 'catalog.json')
+        Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'README.txt') -Destination (Join-Path $packMakerStage 'README.txt')
+        Copy-FileAllowlist -Source (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $packMakerStage 'LICENSE.txt')
+
+        $packMakerEntries = New-DeterministicZip -StageRoot $packMakerStage -ZipPath $packMakerZipPath -AllowedOutRoot $outRoot
+        $expectedPackMakerEntries = @(
+            'catalog.json',
+            'LICENSE.txt',
+            'OSF-Identity-Pack-Maker.cmd',
+            'OSF-Identity-Pack-Maker.html',
+            'osf-pack-maker.ps1',
+            'README.txt'
+        ) | Sort-Object { $_.ToLowerInvariant() }, { $_ }
+        $actualPackMakerNames = @($packMakerEntries | ForEach-Object { $_.EntryName })
+        if (($actualPackMakerNames -join "`n") -cne ($expectedPackMakerEntries -join "`n")) {
+            throw "Pack Maker archive entry allowlist mismatch.`nExpected:`n$($expectedPackMakerEntries -join "`n")`nActual:`n$($actualPackMakerNames -join "`n")"
+        }
+
+        $releaseArchives.Add([PSCustomObject]@{
+            Kind = 'pack-maker'
+            Path = $packMakerZipPath
+            Size = (Get-Item -LiteralPath $packMakerZipPath).Length
+            Sha256 = (Get-FileHash -LiteralPath $packMakerZipPath -Algorithm SHA256).Hash.ToUpperInvariant()
+        })
+    }
+
+    # -------------------------------------------------------------------------
+    # 4. Release Source Archive (GPL-3.0 Corresponding Source + ThirdParty)
     # -------------------------------------------------------------------------
     $sourceZipPath = Join-Path $outRoot "OSF-Identity-$version-Source.zip"
     if (-not $SkipSource) {
@@ -663,6 +728,12 @@ as OSF-Identity-$version-Source.zip.
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'packaging\licenses') -DestinationDir (Join-Path $sourceStage 'packaging\licenses')
         if (Test-Path -LiteralPath (Join-Path $repoRoot 'packaging\example-pack') -PathType Container) {
             Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'packaging\example-pack') -DestinationDir (Join-Path $sourceStage 'packaging\example-pack')
+        }
+        if (Test-Path -LiteralPath (Join-Path $repoRoot 'tools\pack-maker') -PathType Container) {
+            Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'tools\pack-maker') -DestinationDir (Join-Path $sourceStage 'tools\pack-maker')
+        }
+        if (Test-Path -LiteralPath (Join-Path $repoRoot 'packaging\branding\osf-identity-emblem.svg') -PathType Leaf) {
+            Copy-FileAllowlist -Source (Join-Path $repoRoot 'packaging\branding\osf-identity-emblem.svg') -Destination (Join-Path $sourceStage 'packaging\branding\osf-identity-emblem.svg')
         }
 
         # Allowlisted CommonLibSF and commonlib-shared sources + licenses.
@@ -721,8 +792,9 @@ use a fresh PowerShell session and run:
 
   pwsh -NoProfile -File .\tools\build-release.ps1 -SkipVerify
 
-Outputs are written under dist/ (Main ZIP, Optional Example Pack ZIP, Source
-ZIP, and SHA256SUMS). Xmake resolves packages and may need network access.
+Outputs are written under dist/ (Main ZIP, Optional Example Pack ZIP, Optional
+Pack Maker ZIP, Source ZIP, and SHA256SUMS). Xmake resolves packages and may need
+network access.
 This snapshot builds the release target only; the private game harness,
 optional developer targets, and test fixtures are omitted. Xmake may warn
 about missing files for those optional targets.
@@ -756,6 +828,10 @@ their notices for reference. Xmake fetches these packages separately.
             'docs/AUTHOR_GUIDE.md',
             'docs/TROUBLESHOOTING.md',
             'tools/build-release.ps1',
+            'tools/pack-maker/build.py',
+            'tools/pack-maker/OSF-Identity-Pack-Maker.html',
+            'tools/pack-maker/osf-pack-maker.ps1',
+            'packaging/branding/osf-identity-emblem.svg',
             "packaging/licenses/glaze-$glazeVersion-LICENSE.txt",
             "packaging/licenses/spdlog-$spdlogVersion-LICENSE.txt",
             'lib/commonlibsf/xmake.lua',

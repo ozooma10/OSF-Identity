@@ -30,6 +30,10 @@ All pack folders and preset files must be installed as loose files. OSF Identity
 
 ## Creating a pack
 
+> **Tip:** Use the [OSF Identity Pack Maker](https://ozooma10.github.io/OSF-Identity/) (or the offline `OSF-Identity-Pack-Maker.html` from the optional Pack Maker release archive / [tools/pack-maker](../tools/pack-maker/OSF-Identity-Pack-Maker.html)) to batch-build, preflight-audit (`.esm` dependencies & custom loose face textures), round-trip edit existing pack ZIPs, generate Nexus BBCode, or inspect `OSF Identity.log`. On Windows, `osf-pack-maker.ps1` (included in the Pack Maker archive and at [tools/pack-maker/osf-pack-maker.ps1](../tools/pack-maker/osf-pack-maker.ps1)) also finds exported CharGenMenu presets, audits installed MO2 packs for alphabetical conflicts, installs pack ZIPs, and unpacks Nexus `.7z`/`.rar` downloads.
+
+To assemble a pack manually:
+
 1. Export either a supported `.npc` or CharGenMenu Version 2 `.json` preset.
 2. Find the target's base NPC record. Use the plugin that owns that record and  plugin-local FormID.
 3. Create a directory named exactly like the owning plugin, including its `.esm`, `.esp`, or `.esl` extension.
