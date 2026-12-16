@@ -159,6 +159,22 @@ namespace Runtime
 
         bool Dispatchable() const noexcept { return !inFlight && Pending(); }
 
+        // Earliest time the pump should post work. Returns epoch when work is
+        // ready now, or the earliest bindMaterial sample time when only settling
+        // actors remain.
+        Clock::time_point NextDispatchTime(Clock::time_point now) const noexcept
+        {
+            if (!Dispatchable()) return Clock::time_point::max();
+            if (active || rebind.head || submit.head) return Clock::time_point{};
+            auto earliest = Clock::time_point::max();
+            for (ID id = ready.head; id; id = slots.at(id).next) {
+                const auto& req = slots.at(id).waiting.front();
+                if (!req.bindMaterial || req.nextSample <= now) return Clock::time_point{};
+                if (req.nextSample < earliest) earliest = req.nextSample;
+            }
+            return earliest;
+        }
+
         // A new composition must wait for the previous publication. Once it
         // starts, a different, already published base can refresh while the engine works.
         static constexpr unsigned maxBatch = 4;
@@ -181,6 +197,24 @@ namespace Runtime
             return Take();
         }
 
+        std::optional<Step> ContinueReady(Result result, unsigned completed, Clock::duration elapsed, Clock::time_point now)
+        {
+            if (completed >= maxBatch || elapsed >= batchBudget || loading || inFlight) return {};
+            if (active) {
+                if (result == Result::Submitted) {
+                    if (const ID due = FindDueReady(now)) return Reserve(due);
+                    return {};
+                }
+                if (result == Result::Applied && completed == 1 && slots.at(active).stage == Stage::Compose)
+                    return TakeReady(now);
+                return {};
+            }
+            if (result != Result::Applied && result != Result::Ready) return {};
+            if (result == Result::Ready && submit.head && !rebind.head && completed + 1 < maxBatch)
+                return Reserve(submit.head);
+            return TakeReady(now);
+        }
+
         std::optional<Step> Take()
         {
             if (loading || inFlight) return {};
@@ -188,6 +222,18 @@ namespace Runtime
             // Alternate with polling so a stream of spawns cannot starve it.
             ID id = active ? active : rebind.head;
             if (ready.head && !rebind.head && (!servedReady || (!active && !submit.head))) id = ready.head;
+            if (!id) id = submit.head;
+            if (!id) return {};
+            return Reserve(id);
+        }
+
+        std::optional<Step> TakeReady(Clock::time_point now)
+        {
+            if (loading || inFlight) return {};
+            ID id = active ? active : rebind.head;
+            if (!rebind.head && (!servedReady || (!active && !submit.head))) {
+                if (const ID due = FindDueReady(now)) id = due;
+            }
             if (!id) id = submit.head;
             if (!id) return {};
             return Reserve(id);
@@ -283,6 +329,33 @@ namespace Runtime
         static constexpr unsigned maxAttempts = 3;
 
     private:
+        // Locate the first ready template due at or before `now` and promote it
+        // to ready.head so Finish()'s Pop(ready, slot) invariant stays intact.
+        ID FindDueReady(Clock::time_point now) noexcept
+        {
+            if (!ready.head) return 0;
+            const auto isDue = [&](ID id) noexcept {
+                const auto& req = slots.at(id).waiting.front();
+                return !req.bindMaterial || req.nextSample <= now;
+            };
+            if (isDue(ready.head)) return ready.head;
+            ID prev = ready.head;
+            ID curr = slots.at(prev).next;
+            while (curr) {
+                auto& slot = slots.at(curr);
+                if (isDue(curr)) {
+                    slots.at(prev).next = slot.next;
+                    if (ready.tail == curr) ready.tail = prev;
+                    slot.next = ready.head;
+                    ready.head = curr;
+                    return curr;
+                }
+                prev = curr;
+                curr = slot.next;
+            }
+            return 0;
+        }
+
         Step Reserve(ID id)
         {
             auto& slot = slots.at(id);

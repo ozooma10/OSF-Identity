@@ -19,12 +19,8 @@ namespace Util::NativeMainThreadQueue
 
     QueueState SnapshotState();
 
-    bool IsAvailable();
-
     PostResult Post(
         std::function<void()> a_task,
         std::string_view a_label,
         std::function<void()> a_onDrop = {});
-
-    const char* ToString(PostResult a_result);
 }

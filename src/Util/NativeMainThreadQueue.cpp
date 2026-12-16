@@ -48,7 +48,8 @@ namespace Util::NativeMainThreadQueue
 
         bool InsideDrain() noexcept
         {
-            return SnapshotState().insideDrain;
+            const auto drainOwnerTid = RE::BSService::TaskQueue::GetDrainOwnerThreadID();
+            return drainOwnerTid != 0 && REX::W32::GetCurrentThreadId() == drainOwnerTid;
         }
     }
 
@@ -86,23 +87,5 @@ namespace Util::NativeMainThreadQueue
         state.insideDrain = state.drainOwnerThreadID != 0 && state.currentThreadID == state.drainOwnerThreadID;
 
         return state;
-    }
-
-    bool IsAvailable()
-    {
-        const auto state = SnapshotState();
-        return !state.insideDrain && state.queueEnabled;
-    }
-
-    const char* ToString(const PostResult a_result)
-    {
-        switch (a_result) {
-        case PostResult::kQueued:
-            return "queued";
-        case PostResult::kUnavailable:
-            return "unavailable";
-        default:
-            return "unknown";
-        }
     }
 }

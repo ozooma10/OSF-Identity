@@ -151,6 +151,21 @@ namespace Runtime
         return m_armed.load(std::memory_order_acquire) && IsRuntimeOperational();
     }
 
+    void OverlayRuntime::UpdatePumpSchedule(const OverlayPlan::Clock::time_point a_now) noexcept
+    {
+        const bool dispatchable = IDENTITY_TIME("queue.pending", 0, m_plan.Dispatchable());
+        if (!dispatchable) {
+            m_nextPumpAtNs.store(0, std::memory_order_release);
+            m_hasPendingWork.store(false, std::memory_order_release);
+            return;
+        }
+        const auto nextAt = m_plan.NextDispatchTime(a_now);
+        m_nextPumpAtNs.store(
+            nextAt == OverlayPlan::Clock::time_point{} ? 0 : nextAt.time_since_epoch().count(),
+            std::memory_order_release);
+        m_hasPendingWork.store(true, std::memory_order_release);
+    }
+
     void OverlayRuntime::OnWorldEvent(OverlayPlan::Transition event) noexcept
     {
         IDENTITY_SCOPE("world.transition", static_cast<std::uint32_t>(event));
@@ -161,12 +176,17 @@ namespace Runtime
                 // finalize or publish a detached carrier from its old callback.
                 m_output = nullptr;
                 ForgetGeneratedFaces();
+                if (event == OverlayPlan::Transition::Reset) {
+                    // Release retained GPU face textures on the next native drain
+                    // because GameResetEvent can arrive off-thread.
+                    m_clearRetainedTextures = true;
+                }
             }
             m_generation.store(m_plan.Generation(), std::memory_order_release);
 #ifdef OSF_IDENTITY_PROFILE
             IdentityPerf::SetGeneration(static_cast<std::uint32_t>(m_plan.Generation()));
 #endif
-            m_hasPendingWork.store(IDENTITY_TIME("queue.pending", 0, m_plan.Dispatchable()), std::memory_order_release);
+            UpdatePumpSchedule(OverlayPlan::Clock::now());
             using T = OverlayPlan::Transition;
             REX::DEBUG("[OverlayRuntime] world {} generation={} suspended={}",
                 event == T::BeginLoad ? "loading" : event == T::Reset ? "reset" : event == T::Loaded ? "loaded" : "refused",
@@ -189,13 +209,16 @@ namespace Runtime
         if (!configured || (created && configured == base)) return;
         const OverlayPlan::Binding binding{ actor->GetFormID(), base->GetFormID(), configured->GetFormID(),
             Token(actor), Token(base) };
+        // Keys/buckets of m_assignments are immutable after Arm() (reset only replaces
+        // mapped shared_ptr values under m_stateMutex), so checking membership lock-free
+        // avoids mutex contention on unrelated 3D events.
         if (!m_assignments.contains(binding.configured)) return;
 
         // Posting from a drain owner can run inline. Only the independent
         // worker pump may dispatch. Never refresh in the 3D event itself.
         const std::scoped_lock lock{ m_stateMutex };
         if (generation != m_plan.Generation() || !IDENTITY_TIME("event.observe", binding.configured, m_plan.Observe(binding, true))) return;
-        m_hasPendingWork.store(IDENTITY_TIME("queue.pending", 0, m_plan.Dispatchable()), std::memory_order_release);
+        UpdatePumpSchedule(OverlayPlan::Clock::now());
         if (created) {
             REX::DEBUG("[OverlayRuntime] leveled actor inherited preset: ref=0x{:08X} configuredBase=0x{:08X} runtimeBase=0x{:08X}",
                 binding.ref, binding.configured, binding.base);
@@ -229,6 +252,9 @@ namespace Runtime
     void OverlayRuntime::PumpPendingBases()
     {
         if (!m_hasPendingWork.load(std::memory_order_acquire) || !IsArmed() || FaceSaveInProgress()) return;
+        const auto nextAt = m_nextPumpAtNs.load(std::memory_order_acquire);
+        const auto now = OverlayPlan::Clock::now();
+        if (nextAt && now.time_since_epoch().count() < nextAt) return;
         IDENTITY_SCOPE("queue.pump", 0);
         const auto queue = Util::NativeMainThreadQueue::SnapshotState();
         if (!queue.queueEnabled || queue.insideDrain) return;
@@ -236,10 +262,15 @@ namespace Runtime
         std::optional<Step> work;
         {
             const std::scoped_lock lock{ m_stateMutex };
-            work = IDENTITY_TIME("queue.take", 0, m_plan.Take());
-            // No pump work while a dispatch owns the plan. Drop, completion
-            // and world transitions restore the flag under this same mutex.
-            m_hasPendingWork.store(false, std::memory_order_release);
+            work = IDENTITY_TIME("queue.take", 0, m_plan.TakeReady(now));
+            if (work) {
+                // No pump work while a dispatch owns the plan. Drop, completion
+                // and world transitions restore the flag under this same mutex.
+                m_nextPumpAtNs.store(0, std::memory_order_release);
+                m_hasPendingWork.store(false, std::memory_order_release);
+            } else {
+                UpdatePumpSchedule(now);
+            }
         }
         if (!work) return;
         const auto step = *work;
@@ -267,7 +298,7 @@ namespace Runtime
         IDENTITY_SCOPE("queue.drop", step.id);
         const std::scoped_lock lock{ m_stateMutex };
         m_plan.Drop(step);
-        m_hasPendingWork.store(m_plan.Dispatchable(), std::memory_order_release);
+        UpdatePumpSchedule(OverlayPlan::Clock::now());
     }
 
     bool OverlayRuntime::Current(const Step& step)
@@ -287,23 +318,30 @@ namespace Runtime
             for (unsigned completed = 1; ; ++completed) {
                 FaceTextureComposite* output{};
                 std::shared_ptr<const Config::PreparedAssignment> assignment;
+                bool clearTextures = false;
                 {
                     const std::scoped_lock lock{ m_stateMutex };
                     if (!m_plan.Current(step)) return;
                     if (FaceSaveInProgress() || !IsArmed() ||
                         !Util::NativeMainThreadQueue::SnapshotState().insideDrain) {
                         m_plan.Drop(step);
-                        m_hasPendingWork.store(m_plan.Dispatchable(), std::memory_order_release);
+                        UpdatePumpSchedule(OverlayPlan::Clock::now());
                         return;
                     }
+                    clearTextures = std::exchange(m_clearRetainedTextures, false);
                     output = m_output;
                     assignment = m_assignments.at(step.id);
                 }
 
+                if (clearTextures) {
+                    ReleaseAllRetainedFaceTextures();
+                }
+
                 std::uintptr_t replacement{};
                 const auto result = Execute(step, output, assignment, replacement);
+                const auto now = OverlayPlan::Clock::now();
                 const std::scoped_lock lock{ m_stateMutex };
-                if (!IDENTITY_TIME("queue.finish", step.id, m_plan.Finish(step, result, OverlayPlan::Clock::now(), replacement))) return;
+                if (!IDENTITY_TIME("queue.finish", step.id, m_plan.Finish(step, result, now, replacement))) return;
                 if (replacement) m_assignments.at(step.id) = std::move(assignment);
                 if (step.stage != OverlayPlan::Stage::Ready) {
                     m_output = (result == Result::Ready || result == Result::Disable) ? nullptr : output;
@@ -311,10 +349,9 @@ namespace Runtime
                 // Claim the next serial before releasing the lock. Never post
                 // recursively from the drain or retain resolved actor pointers.
                 const auto next = IDENTITY_TIME("queue.take", 0,
-                    m_plan.Continue(result, completed, OverlayPlan::Clock::now() - started));
+                    m_plan.ContinueReady(result, completed, now - started, now));
                 if (!next) {
-                    m_hasPendingWork.store(IDENTITY_TIME("queue.pending", step.id, m_plan.Dispatchable()),
-                        std::memory_order_release);
+                    UpdatePumpSchedule(now);
                     return;
                 }
                 step = *next;
@@ -326,7 +363,7 @@ namespace Runtime
                 const bool actor = step.stage == OverlayPlan::Stage::Ready;
                 m_plan.Finish(step, actor ? Result::Unloaded : Result::Disable);
                 if (!actor) m_output = nullptr;
-                m_hasPendingWork.store(m_plan.Dispatchable(), std::memory_order_release);
+                UpdatePumpSchedule(OverlayPlan::Clock::now());
             }
         }
     }
@@ -338,7 +375,6 @@ namespace Runtime
         if (step.stage == Stage::Rebind && !step.configuredToken) {
             // Main Menu can retire all plugin forms. Reuse only owned input,
             // never a race, head part or texture carrier from the prior world.
-            if (!Current(step)) return Result::Wait;
             auto* npc = Config::ResolveTarget(prepared->target, RE::TESDataHandler::GetSingleton());
             if (!npc || npc->GetFormID() != step.id) return Result::Disable;
             auto fresh = std::make_shared<Config::PreparedAssignment>(Config::PreparedAssignment{
@@ -363,7 +399,6 @@ namespace Runtime
             REX::WARN("[OverlayRuntime] configured base=0x{:08X} changed, skipping assignment", step.id);
             return Result::Disable;
         }
-        if (!Current(step)) return Result::Wait;
         if (step.stage == Stage::Ready) return ApplyActor(step, *target, assignment);
         if (step.stage == Stage::Rebind) {
             if (!GeneratedFaceFlags::Read(target->actorData.actorBaseFlags.underlying())) {
@@ -449,7 +484,6 @@ namespace Runtime
             return Result::Unloaded;
         }
 
-        if (!Current(step)) return Result::Wait;
         const bool layered = !assignment.dependencies.avmLayers.empty();
         if (step.bindMaterial) {
             const auto face = FindFaceGeometry(*actor, *base);

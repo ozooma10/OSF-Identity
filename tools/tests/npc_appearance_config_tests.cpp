@@ -230,6 +230,42 @@ int main()
         using Plan = Runtime::OverlayPlan;
         using R = Plan::Result;
         using S = Plan::Stage;
+        Plan plan;
+        const Plan::Binding settling{ 21, 21, 1, 210, 210 };
+        const Plan::Binding immediate{ 22, 0xFF000022, 2, 220, 221 };
+        plan.Add(1, 101, 4);
+        plan.Add(2, 102, 0);
+        plan.Observe(settling, true);
+        const auto t0 = Plan::Clock::now();
+        for (auto result : { R::Submitted, R::Finalized, R::Ready }) plan.Finish(plan.TakeReady(t0).value(), result, t0);
+        auto step = plan.TakeReady(t0).value();
+        plan.Finish(step, R::Refreshed, t0);
+        step = plan.TakeReady(t0).value();
+        step.previousFace = 77;
+        plan.Finish(step, R::Settling, t0);
+        const auto wake = t0 + std::chrono::milliseconds(50);
+        Check(!plan.TakeReady(t0 + std::chrono::milliseconds(10)) && plan.NextDispatchTime(t0) == wake,
+            "settling material sleeps pump until nextSample instead of spinning");
+        plan.Observe(immediate, true);
+        Check(plan.NextDispatchTime(t0) == Plan::Clock::time_point{},
+            "new ready actor wakes pump immediately past a sleeping material");
+        step = plan.TakeReady(t0 + std::chrono::milliseconds(10)).value();
+        Check(step.id == 2 && step.stage == S::Ready && !step.bindMaterial,
+            "ready actor promotes past sleeping material without breaking queue pop");
+        plan.Finish(step, R::Applied, t0 + std::chrono::milliseconds(10));
+        Check(!plan.ContinueReady(R::Applied, 1, std::chrono::microseconds(10), t0 + std::chrono::milliseconds(10)) &&
+              plan.NextDispatchTime(t0 + std::chrono::milliseconds(10)) == wake,
+            "continuation yields when only sleeping material remains");
+        step = plan.TakeReady(wake).value();
+        Check(step.id == 1 && step.bindMaterial && step.previousFace == 77,
+            "sleeping material wakes cleanly once nextSample elapses");
+        plan.Finish(step, R::Applied, wake);
+        Check(!plan.Pending(), "material throttle queue drains cleanly");
+    }
+    {
+        using Plan = Runtime::OverlayPlan;
+        using R = Plan::Result;
+        using S = Plan::Stage;
         using T = Plan::Transition;
         using namespace std::chrono_literals;
         Plan plan;

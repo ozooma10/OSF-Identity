@@ -3,8 +3,6 @@
 #include "FaceSaveGuard.h"
 #include "GeneratedFaceFlags.h"
 
-#include "Util/String.h"
-
 #include <algorithm>
 #include <vector>
 
@@ -60,7 +58,7 @@ namespace Runtime
                         continue;
                     }
                     for (auto& entry : *outer->value) {
-                        if (::_stricmp(Util::SafeText(entry.key.c_str()), slider.groupName.c_str()) == 0) {
+                        if (entry.key == key) {
                             entry.value = static_cast<float>(slider.value);
                             break;
                         }
@@ -80,27 +78,26 @@ namespace Runtime
                 auto headParts = a_target->headParts.Lock();
                 originalHeadParts.assign((*headParts).begin(), (*headParts).end());
             }
+            std::size_t keptCount = 0;
             for (auto* part : originalHeadParts) {
                 if (!part) continue;
                 const auto slot = static_cast<std::size_t>(part->type.get());
-                if (slot >= a_dependencies.uniqueHeadParts.size()) continue;
-                if (part == a_dependencies.uniqueHeadParts[slot]) continue;
-                if (part->type.get() == RE::BGSHeadPart::HeadPartType::kMisc &&
-                    std::ranges::find(a_dependencies.miscHeadParts, part) != a_dependencies.miscHeadParts.end()) {
-                    continue;
+                const bool keep = slot >= a_dependencies.uniqueHeadParts.size() ||
+                                  part == a_dependencies.uniqueHeadParts[slot] ||
+                                  (part->type.get() == RE::BGSHeadPart::HeadPartType::kMisc &&
+                                      std::ranges::find(a_dependencies.miscHeadParts, part) != a_dependencies.miscHeadParts.end());
+                if (keep) {
+                    originalHeadParts[keptCount++] = part;
+                } else {
+                    a_target->RemoveHeadPart(part, false);
                 }
-                a_target->RemoveHeadPart(part, false);
             }
+            originalHeadParts.resize(keptCount);
             for (auto* part : a_dependencies.uniqueHeadParts) {
                 if (!part) {
                     continue;
                 }
-                bool present = false;
-                {
-                    auto headParts = a_target->headParts.Lock();
-                    present = std::ranges::find(*headParts, part) != (*headParts).end();
-                }
-                if (!present) {
+                if (std::ranges::find(originalHeadParts, part) == originalHeadParts.end()) {
                     a_target->ChangeHeadPart(part);
                 }
             }
@@ -108,12 +105,7 @@ namespace Runtime
                 if (!part) {
                     continue;
                 }
-                bool present = false;
-                {
-                    auto headParts = a_target->headParts.Lock();
-                    present = std::ranges::find(*headParts, part) != (*headParts).end();
-                }
-                if (!present) {
+                if (std::ranges::find(originalHeadParts, part) == originalHeadParts.end()) {
                     a_target->ChangeHeadPart(part);
                 }
             }
@@ -133,7 +125,7 @@ namespace Runtime
             }
             for (const auto& category : existingCategories) {
                 const bool desired = std::ranges::any_of(a_dependencies.avmLayers, [&](const RE::AVMData& a_expected) {
-                    return ::_stricmp(Util::SafeText(category.c_str()), Util::SafeText(a_expected.category.c_str())) == 0;
+                    return category == a_expected.category;
                 });
                 if (!desired) {
                     a_target->RemoveAVMData(category);

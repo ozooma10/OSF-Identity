@@ -4,8 +4,6 @@
 
 #include "RuntimeSafety.h"
 
-#include <Util/NativeMainThreadQueue.h>
-
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -134,13 +132,14 @@ namespace Runtime
 
         [[nodiscard]] bool InsideNativeDrain(const std::string_view a_operation) noexcept
         {
-            const auto queueState = Util::NativeMainThreadQueue::SnapshotState();
-            if (queueState.insideDrain && queueState.currentThreadID == queueState.drainOwnerThreadID) {
+            const auto drainOwnerTid = RE::BSService::TaskQueue::GetDrainOwnerThreadID();
+            const auto currentTid = REX::W32::GetCurrentThreadId();
+            if (drainOwnerTid != 0 && currentTid == drainOwnerTid) {
                 return true;
             }
 
             REX::CRITICAL("[FaceTextureCompositor] {} refused outside the native main-thread queue drain (currentTid={} drainOwnerTid={})",
-                a_operation, queueState.currentThreadID, queueState.drainOwnerThreadID);
+                a_operation, currentTid, drainOwnerTid);
             KillRuntime("face-texture composition was requested outside the native main-thread queue");
             return false;
         }
@@ -341,6 +340,20 @@ namespace Runtime
             if (item) Virtual<void (*)(void*)>(item, 1)(item);
         }
         return true;
+    }
+
+    void ReleaseAllRetainedFaceTextures() noexcept
+    {
+        if (!InsideNativeDrain("release face textures")) {
+            return;
+        }
+        for (auto& [id, textures] : templateTextures) {
+            static_cast<void>(id);
+            for (auto* item : textures) {
+                if (item) Virtual<void (*)(void*)>(item, 1)(item);
+            }
+        }
+        templateTextures.clear();
     }
 
     RE::NiPointer<RE::NiAVObject> FindFaceGeometry(RE::Actor& actor, RE::TESNPC& base)
