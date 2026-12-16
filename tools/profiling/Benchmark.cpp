@@ -157,7 +157,8 @@ namespace
                 break;
             default: throw std::runtime_error("unexpected stage");
             }
-            Require(plan.Finish(*step, result), "stale work");
+            const std::uintptr_t replacement = step->stage == S::Rebind && !step->configuredToken ? step->id : 0;
+            Require(plan.Finish(*step, result, Plan::Clock::now(), replacement), "stale work");
         }
         Require(!plan.Pending(), "scheduler stalled");
         return applied;
