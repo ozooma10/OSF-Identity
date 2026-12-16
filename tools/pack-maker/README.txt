@@ -32,6 +32,9 @@ Built for Nexus pack authors and players alike:
   weights/regions with per-preset Reset to Original.
 - One-click "Copy Nexus BBCode" generates paste-ready Requirements & Included
   NPCs markup for your Nexus mod page.
+- Optional FOMOD installer export for multi-NPC packs (2+ NPCs) generates
+  MO2/Vortex per-NPC checkboxes grouped by category with per-NPC requirements,
+  while still supporting manual extraction and round-trip reopen in Pack Maker.
 - Built-in "Log Inspector" tab decodes OSF Identity.log to show active winner
   counts, alphabetically shadowed packs, runtime warnings, and exact fixes for
   skipped presets.

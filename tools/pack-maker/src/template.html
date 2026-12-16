@@ -110,6 +110,14 @@
             </div>
           </details>
 
+          <div class="fomod-option" id="fomod-option-box">
+            <label class="toggle-label fomod-toggle-label" for="fomod-toggle">
+              <input type="checkbox" id="fomod-toggle" disabled>
+              <span>Include FOMOD installer (per-NPC checkboxes)</span>
+            </label>
+            <div id="fomod-hint" class="fomod-hint">Add 2+ assigned NPCs to enable per-NPC checkboxes in MO2 &amp; Vortex.</div>
+          </div>
+
           <div style="margin-top:13px;">
             <ul id="readiness-list" class="checklist"></ul>
           </div>
@@ -124,6 +132,11 @@
           <details id="bbcode-details" class="advanced" style="margin-top:12px;">
             <summary>Preview Nexus BBCode</summary>
             <pre id="bbcode-preview" class="tree-pre"></pre>
+          </details>
+
+          <details id="fomod-details" class="advanced hidden" style="margin-top:8px;">
+            <summary>Preview FOMOD installer XML (<code>ModuleConfig.xml</code>)</summary>
+            <pre id="fomod-preview" class="tree-pre"></pre>
           </details>
 
           <details class="advanced" style="margin-top:8px;">
@@ -175,6 +188,7 @@
   <script id="osf-catalog-data" type="application/json">__CATALOG_JSON__</script>
   <script>__VALIDATOR_JS__</script>
   <script>__EDITOR_JS__</script>
+  <script>__FOMOD_JS__</script>
   <script>__ZIP_JS__</script>
   <script>__ESM_JS__</script>
   <script>__LOG_INSPECTOR_JS__</script>

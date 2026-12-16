@@ -1010,6 +1010,37 @@ details.advanced summary {
 
 .priority-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
 
+.fomod-option {
+  margin-top: 11px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(11, 14, 18, 0.45);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.fomod-option.active {
+  border-color: rgba(189, 167, 237, 0.44);
+  background: rgba(149, 112, 209, 0.12);
+}
+
+.fomod-toggle-label {
+  font-size: 12.8px;
+  font-weight: 550;
+  color: var(--steel);
+}
+
+.fomod-toggle-label input:disabled + span {
+  color: var(--muted);
+}
+
+.fomod-hint {
+  margin-top: 4px;
+  font-size: 11.6px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
 .checklist {
   list-style: none;
   margin: 0;

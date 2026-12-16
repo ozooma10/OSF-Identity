@@ -520,6 +520,84 @@ async function run() {
     assert.match(npcNamedBack, /Tint: Orange/);
     console.log("PASS Preset Inspector live edits, custom texture/mod headpart/slider cleanup, and narrow-viewport layout");
 
+    // 8. Optional FOMOD installer export (multi-NPC toggle, XML preview, ZIP contents, and FOMOD round-trip reload)
+    // First check 1-NPC pack keeps FOMOD toggle disabled
+    await loadFreshPage();
+    await setInputFiles("#file-input", [batchSarah]);
+    await cdp.eval("document.querySelector('.suggestion-row button').click()");
+    const fomodSingle = await cdp.eval(`(() => ({
+      disabled: document.getElementById('fomod-toggle').disabled,
+      checked: document.getElementById('fomod-toggle').checked,
+      detailsHidden: document.getElementById('fomod-details').classList.contains('hidden')
+    }))()`);
+    assert.equal(fomodSingle.disabled, true, "1-NPC pack must keep FOMOD toggle disabled");
+    assert.equal(fomodSingle.checked, false);
+    assert.equal(fomodSingle.detailsHidden, true);
+
+    // Add a 2nd NPC from a different group (Supervisor Lin -> Elite Crew) and enable FOMOD
+    const cleanLinFile = path.join(tmpDir, "Supervisor_Lin.json");
+    fs.writeFileSync(cleanLinFile, sarahBytes);
+    await setInputFiles("#file-input", [cleanLinFile]);
+    await cdp.eval("document.querySelector('.suggestion-row button').click()");
+    await cdp.eval("document.getElementById('fomod-toggle').click()");
+    const fomodMulti = await cdp.eval(`(() => ({
+      disabled: document.getElementById('fomod-toggle').disabled,
+      checked: document.getElementById('fomod-toggle').checked,
+      detailsHidden: document.getElementById('fomod-details').classList.contains('hidden'),
+      dlText: document.getElementById('download-btn').textContent,
+      tree: document.getElementById('tree-preview').textContent,
+      xml: document.getElementById('fomod-preview').textContent,
+      bbcode: document.getElementById('bbcode-preview').textContent
+    }))()`);
+    assert.equal(fomodMulti.disabled, false);
+    assert.equal(fomodMulti.checked, true);
+    assert.equal(fomodMulti.detailsHidden, false);
+    assert.match(fomodMulti.dlText, /\(FOMOD\)/);
+    assert.match(fomodMulti.tree, /fomod\/info\.xml/);
+    assert.match(fomodMulti.tree, /fomod\/ModuleConfig\.xml/);
+    assert.match(fomodMulti.xml, /Constellation &amp; Companions/);
+    assert.match(fomodMulti.xml, /Elite Crew/);
+    assert.match(fomodMulti.xml, /<plugin name="Sarah Morgan">/);
+    assert.match(fomodMulti.xml, /<plugin name="Supervisor Lin">/);
+    assert.match(fomodMulti.bbcode, /FOMOD installer/);
+
+    // Narrow-viewport overflow check with FOMOD XML preview open
+    await cdp.eval("document.getElementById('fomod-details').open = true");
+    for (const width of [1440, 820, 375]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 500 });
+      const overflow = await cdp.eval("document.documentElement.scrollWidth > window.innerWidth");
+      assert.equal(overflow, false, `Horizontal overflow with FOMOD preview open at ${width}px`);
+    }
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
+    // Generate actual FOMOD ZIP inside the browser, save to disk, and round-trip reopen it
+    const fomodZipB64 = await cdp.eval(`(async () => {
+      const app = window.OSFPackMaker.app;
+      const st = app.getState();
+      const ev = app.evaluatePackState();
+      const entries = app.buildArchiveEntries(st.packName, ev.validSlots);
+      const bytes = await window.OSFPackMaker.zip.createZip(entries);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    })()`);
+    const roundTripFomodZip = path.join(tmpDir, "RoundTrip_Fomod_Pack.zip");
+    fs.writeFileSync(roundTripFomodZip, Buffer.from(fomodZipB64, "base64"));
+
+    await loadFreshPage();
+    await setInputFiles("#file-input", [roundTripFomodZip]);
+    const fomodReopened = await cdp.eval(`(() => ({
+      checked: document.getElementById('fomod-toggle').checked,
+      dlDisabled: document.getElementById('download-btn').disabled,
+      toast: document.getElementById('toast-host').innerText,
+      cards: [...document.querySelectorAll('.preset-card')].map(c => c.innerText)
+    }))()`);
+    assert.equal(fomodReopened.checked, true, "Reopening a FOMOD pack ZIP must auto-enable the FOMOD toggle");
+    assert.equal(fomodReopened.dlDisabled, false);
+    assert.match(fomodReopened.toast, /Reopened existing FOMOD pack/);
+    assert.equal(fomodReopened.cards.length, 2);
+    console.log("PASS optional FOMOD installer export, XML preview, narrow layout, and FOMOD ZIP round-trip reopen");
+
     assert.deepEqual(pageErrors, [], `Uncaught page errors: ${pageErrors.join("; ")}`);
     console.log("PASS headless browser UI verification complete");
   } finally {

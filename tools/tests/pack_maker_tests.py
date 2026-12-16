@@ -72,7 +72,13 @@ class PackMakerTests(unittest.TestCase):
                 rebuilt_path.read_bytes(),
                 "OSF-Identity-Pack-Maker.html is out of date with src/ or catalog.json; run python tools/pack-maker/build.py",
             )
-        text = checked_in.decode("utf-8").replace("http://www.w3.org/2000/svg", "")
+        text = checked_in.decode("utf-8")
+        for xml_uri in (
+            "http://www.w3.org/2000/svg",
+            "http://www.w3.org/2001/XMLSchema-instance",
+            "http://qconsulting.ca/fo3/ModConfig5.0.xsd",
+        ):
+            text = text.replace(xml_uri, "")
         self.assertNotIn("http://", text)
         self.assertNotIn("https://", text)
 

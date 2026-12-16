@@ -2,7 +2,7 @@
 (function (root) {
   "use strict";
 
-  const { validator, editor, zip, esm, logInspector } = root.OSFPackMaker;
+  const { validator, editor, fomod, zip, esm, logInspector } = root.OSFPackMaker;
   const CATALOG = JSON.parse(document.getElementById("osf-catalog-data").textContent);
 
   const GROUP_LABEL = {
@@ -55,6 +55,7 @@
     packName: "",
     packNameDirty: false,
     priority: "normal",
+    includeFomod: false,
     author: "",
     version: "",
     summary: "",
@@ -178,6 +179,7 @@
       localFormId: validator.formatLocalFormId(validator.parseLocalFormId(raw.localFormId || raw.id) || 0),
       sex: raw.sex || raw.s || null,
       race: raw.race !== undefined ? raw.race : "HumanRace",
+      group: raw.group || raw.g || "",
       tag: raw.tag || "",
       editorId: raw.editorId || raw.e || "",
       manual: Boolean(raw.manual)
@@ -390,6 +392,7 @@
     let addedPresets = 0;
     let reloadedPackCount = 0;
     let reloadedPackName = "";
+    let reloadedFomod = false;
     let scannedPlugins = 0;
     let lastScannedName = "";
     const errors = [];
@@ -447,10 +450,14 @@
       if (lower.endsWith(".zip")) {
         try {
           const buf = await f.arrayBuffer();
-          const members = await zip.extractPresetsFromZip(buf);
+          const archive = await zip.extractPackArchive(buf);
+          const members = archive.presets;
           if (members.length === 0) {
             errors.push(`No .json or .npc preset files found inside "${f.name}".`);
           } else {
+            if (archive.hasFomod) {
+              reloadedFomod = true;
+            }
             for (const m of members) {
               addPresetSlot(m.fileName, m.bytes, f.name, m.packInfo);
               addedPresets++;
@@ -480,12 +487,16 @@
       }
     }
 
+    if (reloadedFomod && state.slots.length >= 2) {
+      state.includeFomod = true;
+    }
+
     if (errors.length > 0) {
       setToast("err", errors[0]);
     } else if (warnings.length > 0) {
       setToast("warn", warnings[0]);
     } else if (reloadedPackCount > 0) {
-      setToast("ok", `Reopened existing pack "${reloadedPackName}" (${reloadedPackCount} pre-assigned preset${reloadedPackCount === 1 ? "" : "s"}). Edit and re-download anytime.`);
+      setToast("ok", `Reopened existing ${reloadedFomod ? "FOMOD " : ""}pack "${reloadedPackName}" (${reloadedPackCount} pre-assigned preset${reloadedPackCount === 1 ? "" : "s"}). Edit and re-download anytime.`);
     } else if (addedPresets > 0 && scannedPlugins > 0) {
       setToast("ok", `Loaded ${addedPresets} preset(s) and scanned ${scannedPlugins} target plugin(s).`);
     } else if (addedPresets > 0) {
@@ -605,7 +616,9 @@
     };
   }
 
-  function buildArchiveEntries(packName, slots) {
+  function buildArchiveEntries(packName, slots, options) {
+    const opts = options || {};
+    const useFomod = slots.length >= 2 && (opts.includeFomod !== undefined ? Boolean(opts.includeFomod) : state.includeFomod);
     const entries = [];
     for (const s of slots) {
       const fid = validator.formatLocalFormId(validator.parseLocalFormId(s.target.localFormId));
@@ -613,24 +626,36 @@
       const path = `SFSE/Plugins/OSFIdentity/Packs/${packName}/${s.target.plugin}/${fid}.${ext}`;
       entries.push({ name: path, data: s.bytes });
     }
+    const packedItems = slots.map(s => ({
+      sourceFileName: s.fileName,
+      meta: s.validation.meta,
+      inspection: s.inspection,
+      target: s.target
+    }));
     const readme = validator.buildPackReadme(
       packName,
-      slots.map(s => ({ sourceFileName: s.fileName, meta: s.validation.meta, target: s.target })),
-      getAuthorMeta()
+      packedItems,
+      { ...getAuthorMeta(), includeFomod: useFomod }
     );
     entries.push({
       name: `SFSE/Plugins/OSFIdentity/Packs/${packName}/README.txt`,
       data: readme
     });
+    if (useFomod) {
+      for (const ff of fomod.buildFomodFiles(packName, packedItems, getAuthorMeta())) {
+        entries.push(ff);
+      }
+    }
     return entries;
   }
 
   function buildCurrentBbcode(evalState) {
     if (!evalState.ready) return "";
+    const useFomod = state.includeFomod && evalState.validSlots.length >= 2;
     return validator.buildNexusBbcode(
       state.packName,
       evalState.validSlots.map(s => ({ sourceFileName: s.fileName, meta: s.validation.meta, target: s.target })),
-      getAuthorMeta()
+      { ...getAuthorMeta(), includeFomod: useFomod }
     );
   }
 
@@ -672,14 +697,16 @@
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
 
+      const useFomod = state.includeFomod && evalState.validSlots.length >= 2;
       state.lastBuilt = {
         fileName,
         packName: state.packName,
         byteSize: zipBytes.byteLength,
         entryCount: entries.length,
-        npcCount: evalState.validSlots.length
+        npcCount: evalState.validSlots.length,
+        includeFomod: useFomod
       };
-      setToast("ok", `Downloaded ${fileName} (${formatBytes(zipBytes.byteLength)}) — ready for MO2, Vortex, or Nexus upload.`);
+      setToast("ok", `Downloaded ${fileName} (${formatBytes(zipBytes.byteLength)})${useFomod ? " with FOMOD installer" : ""} — ready for MO2, Vortex, or Nexus upload.`);
     } catch (e) {
       setToast("err", `Could not create ZIP: ${e.message}`);
     } finally {
@@ -1852,17 +1879,55 @@
       }
     }
 
+    const canFomod = evalState.validSlots.length >= 2;
+    const fomodActive = canFomod && state.includeFomod;
+    const fomodToggle = $("fomod-toggle");
+    const fomodBox = $("fomod-option-box");
+    const fomodHint = $("fomod-hint");
+    if (fomodToggle) {
+      fomodToggle.disabled = !canFomod;
+      fomodToggle.checked = fomodActive;
+    }
+    if (fomodBox) {
+      fomodBox.classList.toggle("active", fomodActive);
+    }
+    if (fomodHint) {
+      fomodHint.textContent = !canFomod
+        ? "Add 2+ assigned NPCs to enable per-NPC checkboxes in MO2 & Vortex."
+        : (fomodActive
+            ? `Enabled for ${evalState.validSlots.length} NPCs — players can check/uncheck NPCs by name in MO2 & Vortex. Manual extraction still works.`
+            : "Optional: adds a MO2 / Vortex FOMOD wizard so players can choose which NPCs to install by name.");
+    }
+
     const dlBtn = $("download-btn");
     dlBtn.disabled = !evalState.ready || state.busy;
     dlBtn.textContent = state.busy
       ? "Building ZIP…"
-      : (evalState.ready ? `Download ${state.packName}.zip` : "Download MO2 / Vortex Pack (.zip)");
+      : (evalState.ready ? `Download ${state.packName}.zip${fomodActive ? " (FOMOD)" : ""}` : "Download MO2 / Vortex Pack (.zip)");
 
     const bbBtn = $("copy-bbcode-btn");
     bbBtn.disabled = !evalState.ready;
     $("bbcode-preview").textContent = evalState.ready
       ? buildCurrentBbcode(evalState)
       : "Assign at least one preset to generate Nexus Mods BBCode.";
+
+    const fomodDetails = $("fomod-details");
+    const fomodPreview = $("fomod-preview");
+    if (fomodDetails && fomodPreview) {
+      const showFomodXml = fomodActive && evalState.packCheck.ok;
+      fomodDetails.classList.toggle("hidden", !showFomodXml);
+      if (showFomodXml) {
+        const packedItems = evalState.validSlots.map(s => ({
+          sourceFileName: s.fileName,
+          meta: s.validation.meta,
+          inspection: s.inspection,
+          target: s.target
+        }));
+        fomodPreview.textContent = fomod.buildFomodModuleConfigXml(state.packName, packedItems, getAuthorMeta());
+      } else {
+        fomodPreview.textContent = "";
+      }
+    }
 
     const preview = $("tree-preview");
     if (evalState.validSlots.length > 0 && evalState.packCheck.ok) {
@@ -1878,7 +1943,12 @@
         el("div", { className: "next-steps", role: "status" },
           el("h3", { text: `✓ ${state.lastBuilt.fileName} is ready` }),
           el("ol", null,
-            el("li", null, el("strong", { text: "Test in MO2 / Vortex: " }), "Install the ZIP and enable it alongside OSF Identity and any listed mods."),
+            el("li", null,
+              el("strong", { text: "Test in MO2 / Vortex: " }),
+              state.lastBuilt.includeFomod
+                ? "Install the ZIP — MO2/Vortex will open the per-NPC FOMOD selector automatically (all NPCs pre-checked)."
+                : "Install the ZIP and enable it alongside OSF Identity and any listed mods."
+            ),
             el("li", null, el("strong", { text: "Restart Starfield: " }), "Fully quit and relaunch through SFSE to verify in game."),
             el("li", null, el("strong", { text: "Publish or edit later: " }), "Upload the ZIP straight to Nexus—or drop it back here anytime to edit.")
           )
@@ -2125,6 +2195,11 @@
       });
     }
 
+    $("fomod-toggle").addEventListener("change", e => {
+      state.includeFomod = e.target.checked;
+      state.lastBuilt = null;
+      renderSidebar();
+    });
     $("download-btn").addEventListener("click", downloadPack);
     $("copy-bbcode-btn").addEventListener("click", copyBbcode);
   }
