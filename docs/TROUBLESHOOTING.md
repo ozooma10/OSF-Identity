@@ -6,6 +6,8 @@ Start by checking the OSF Identity log:
 Documents/My Games/Starfield/SFSE/Logs/OSF Identity.log
 ```
 
+You can drop this log into Pack Maker's **Log Inspector** tab for plain-English diagnostics and fixes. If you run Pack Maker through Mod Organizer 2 (`OSF-Identity-Pack-Maker.cmd`), it can also check missing/disabled plugins, loose face textures, and shadowed packs against your active profile before you launch Starfield—and load `OSF Identity.log` automatically.
+
 Packs are scanned once during startup. Fully exit and restart Starfield after installing, removing, renaming, or changing a pack.
 
 ## No log file
@@ -65,9 +67,9 @@ Look for one of these messages:
 - `did not resolve to TESNPC` - the ID is wrong or refers to a non-NPC form (such as a placed actor reference instead of the base NPC).
 - `preset issue` - the file is malformed or does not satisfy the contract selected by its extension. Use a real Creation Kit/CK-compatible `.npc` or CharGenMenu Version 2 `.json` export.
 - `dependency issue` - a race, headpart, morph, color, or AVM entry referenced by the preset could not be resolved or is incompatible with the target. The issue code and field printed on the same line identify the failed value.
-- `bone_slider_not_found` means the preset uses a face slider your game doesn't have. Install the face slider mod it was made with, such as Facial Preset Settings, and fully restart Starfield. The log has one line for each missing slider.
+- `bone_slider_not_found` means the preset uses a face slider your game doesn't have. Install the face slider mod it was made with, such as Facial Preset Settings, and fully restart Starfield. The log has one line for each missing slider. If the extra sliders in the preset are all `0` (unused), opening the preset in Pack Maker lets you strip them losslessly in one click so the slider mod is no longer needed.
 - `texture_not_found` means the texture did not match that layer in FaceDB and the game could not open it as a resource stream. Check the path and installed assets. For a custom texture stored only in a DX10 archive, try a loose DDS at the same path. A FaceDB match alone cannot verify the contents of the DDS.
-- `shadowed by alphabetically earlier pack` - another valid pack targets the same NPC and won. Pack folder names, not mod-manager priority, decide this conflict.
+- `shadowed by alphabetically earlier pack` - another valid pack targets the same NPC and won. Pack folder names, not mod-manager priority, decide this conflict. To mix looks from conflicting packs, drop them (or load active MO2 packs) into Pack Maker's Multi-Pack Conflict Resolver and export a `00_` personal override.
 
 The preset and target must have the same race and sex. Race conversion and sex conversion are not supported.
 

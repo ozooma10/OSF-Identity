@@ -30,9 +30,31 @@ All pack folders and preset files must be installed as loose files. OSF Identity
 
 ## Creating a pack
 
-> **Tip:** Use the [OSF Identity Pack Maker](https://ozooma10.github.io/OSF-Identity/) (or the offline `OSF-Identity-Pack-Maker.html` from the optional Pack Maker release archive / [tools/pack-maker](../tools/pack-maker/OSF-Identity-Pack-Maker.html)) to batch-build, preflight-audit (`.esm` dependencies, extra face sliders & custom loose face textures), round-trip edit existing pack ZIPs, generate Nexus BBCode, or inspect `OSF Identity.log`. On Windows, `osf-pack-maker.ps1` (included in the Pack Maker archive and at [tools/pack-maker/osf-pack-maker.ps1](../tools/pack-maker/osf-pack-maker.ps1)) also finds exported CharGenMenu presets, audits installed MO2 packs for alphabetical conflicts, installs pack ZIPs, and unpacks Nexus `.7z`/`.rar` downloads.
+### Using Pack Maker (recommended)
 
-To assemble a pack manually:
+Use the [OSF Identity Pack Maker](https://ozooma10.github.io/OSF-Identity/) or the offline `OSF-Identity-Pack-Maker.html` (from the optional Pack Maker release archive or [tools/pack-maker](../tools/pack-maker/OSF-Identity-Pack-Maker.html)). Everything runs locally on your PC.
+
+Key authoring features:
+
+- **Batch builds & round-trip edits:** Drop single presets, batches, or existing pack ZIPs/folders to reopen with NPCs already assigned. Duplicate any valid preset onto multiple NPCs in one click.
+- **Preset inspector & 1-click fixes:** Inspect hair/eye/skin/body details, headparts, and face layers with RGB color swatches; repair UTF-8 BOMs, wrong `.json`/`.npc` extensions, missing or duplicate `Dependencies`, duplicate `HeadParts`, unquantized CharGenMenu tint intensities, and extra face sliders; tweak layer tints/intensities, remove unwanted layers or mod headparts, and adjust body weights/regions with per-preset Reset.
+- **Preflight audit & Nexus BBCode:** Tracks required `.esm`/`.esp`/`.esl` plugins, extra face sliders, custom loose `.dds` textures, and missing body morphs with per-NPC attribution, 1-click sidebar filtering, editable Nexus URLs, and paste-ready BBCode/README output.
+- **Optional FOMOD installer:** For packs with 2+ NPCs, optionally generate a FOMOD 5.0 installer (`fomod/info.xml` + `fomod/ModuleConfig.xml`) with per-NPC checkboxes grouped by category while remaining compatible with manual extraction and round-trip Pack Maker reopen.
+- **Multi-Pack Mix & Conflict Resolver:** Drop 2+ packs together (or load active packs via the MO2 bridge) to compare overlapping NPCs side by side using OSF Identity's exact ordinal ASCII tie-breaking, pick your preferred look per NPC, and export a merged `00_` personal override or minimal conflict patch.
+- **Log Inspector:** Parses `OSF Identity.log` to highlight active winners, alphabetically shadowed packs, runtime warnings, and exact fixes for skipped presets.
+
+### Running Pack Maker inside Mod Organizer 2 (live load-order mode)
+
+Add [OSF-Identity-Pack-Maker.cmd](../tools/pack-maker/OSF-Identity-Pack-Maker.cmd) as an MO2 Executable (no arguments needed) and click **Run**. Under USVFS, the built-in PowerShell helper ([osf-pack-maker.ps1](../tools/pack-maker/osf-pack-maker.ps1)) starts a private `127.0.0.1` loopback bridge and opens Pack Maker connected directly to your active MO2 profile (outside MO2, run `.\osf-pack-maker.ps1 -Serve` for Vortex or manual `Data\` installs):
+
+- Verifies every required plugin against your active `Plugins.txt` + virtual `Data\` (`Enabled`, `Disabled in Plugins.txt`, or `Missing in MO2`) and checks custom `.dds` face textures against loose files in `Data\Textures\`.
+- Flags active pack conflicts in `Data\SFSE\Plugins\OSFIdentity\Packs\` before launching Starfield, with a 1-click `Use 00_ priority` button and a drawer to load any or all active packs straight into the Conflict Resolver.
+- Lets you browse exported CharGenMenu presets, scan enabled modded `.esm`/`.esp`/`.esl` plugins directly from `Data\`, auto-load `OSF Identity.log`, and save BOM-free packs straight into `Data\SFSE\Plugins\OSFIdentity\Packs\<PackName>\` (with overwrite confirmation).
+- Click **Finish & Unlock MO2** in the browser bar when done to close the helper and unlock MO2 immediately.
+
+The Windows helper also provides standalone CLI commands (`-FindPresets`, `-CheckLog`, `-CheckConflicts`, `-InstallZip`, `-ExtractArchive`, `-Menu`) and drag-and-drop shortcuts on `OSF-Identity-Pack-Maker.cmd`.
+
+### Assembling a pack manually
 
 1. Export either a supported `.npc` or CharGenMenu Version 2 `.json` preset.
 2. Find the target's base NPC record. Use the plugin that owns that record and  plugin-local FormID.
@@ -78,9 +100,13 @@ the base game doesn't have. Identity then skips the whole preset for any
 player without that mod, even if those sliders are set to 0.
 
 The preset's `Dependencies` list doesn't mention this. Pack Maker flags the
-preset as **Needs extra face sliders** and adds the requirement to the pack's
-README and Nexus text. Name the exact mod you used on your page. To avoid the
-requirement, remake the look and export it without the slider mod installed.
+preset as **Needs extra face sliders**, distinguishes unused `0`-value extra
+sliders from non-zero ones, and adds the requirement to the pack's README and
+Nexus text. If all extra sliders are `0`, Pack Maker can strip them losslessly
+in one click so players don't need the slider mod. If any extra sliders are
+non-zero, either name the exact slider mod on your page, strip them in Pack
+Maker (with a slight face-shape change), or remake and export the look without
+the slider mod installed.
 
 ## Conflicts
 

@@ -24,12 +24,16 @@ Packs are only read at startup, so fully restart the game after adding, changing
 
 ## Make a pack
 
-Pack Maker is an HTML page that turns a preset into a pack you can install. It runs locally in your browser and lets you pick the NPC by name instead of looking up a FormID.
+Pack Maker is an HTML tool that turns presets into an installable pack. It runs locally in your browser and lets you pick NPCs by name instead of looking up FormIDs.
 
 1. Export a look from CharGenMenu (`.json`) or the Creation Kit (`.npc`), or download a preset.
-2. Open [`OSF-Identity-Pack-Maker.html`](tools/pack-maker/OSF-Identity-Pack-Maker.html) from your copy of this repository.
+2. Open [`OSF-Identity-Pack-Maker.html`](tools/pack-maker/OSF-Identity-Pack-Maker.html) from your copy of this repository (or use the [hosted copy](https://ozooma10.github.io/OSF-Identity/)).
 3. Drop in the preset, choose the NPC and download the pack.
 4. Install the ZIP with your mod manager.
+
+Pack Maker can also inspect and fix common preset errors (including stripping unused extra face sliders), add a per-NPC FOMOD installer to multi-NPC packs, mix and resolve conflicts between multiple packs, generate Nexus requirements BBCode, and inspect `OSF Identity.log`.
+
+If you use Mod Organizer 2, add [`OSF-Identity-Pack-Maker.cmd`](tools/pack-maker/OSF-Identity-Pack-Maker.cmd) as an MO2 executable (no arguments needed). Running it through MO2 checks required plugins, loose face textures and active pack conflicts directly against your active profile, lets you browse exported CharGenMenu presets and installed packs, and can save packs straight to `Data`.
 
 The preset must match the NPC's race and sex. If it uses hair, face sliders or other parts from a mod, that mod has to be installed too. Get permission from the preset's author before sharing a pack that uses their work.
 

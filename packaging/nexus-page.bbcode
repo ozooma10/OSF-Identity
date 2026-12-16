@@ -47,7 +47,7 @@ To remove a look, delete its preset file or disable the pack, then restart. Iden
 
 [center][img]{{SECTION_04_APPEARANCE_PACKS_IMAGE_URL}}[/img][/center]
 
-Pack Maker is an HTML page that turns a preset into a pack you can install. It runs locally in your browser and lets you pick the NPC by name instead of looking up a FormID. You'll find it under this page's optional files.
+Pack Maker is an HTML tool that turns presets into an installable pack. It runs locally in your browser and lets you pick NPCs by name instead of looking up FormIDs. You'll find it under this page's optional files (or use the hosted copy on GitHub Pages).
 
 [list=1]
 [*]Export a look from CharGenMenu ([font=Courier New].json[/font]) or the Creation Kit ([font=Courier New].npc[/font]), or download a preset.[/*]
@@ -56,9 +56,13 @@ Pack Maker is an HTML page that turns a preset into a pack you can install. It r
 [*]Install the ZIP with your mod manager.[/*]
 [/list]
 
+Pack Maker can also inspect and fix common preset errors (including stripping unused extra face sliders), add a per-NPC FOMOD installer to multi-NPC packs, and mix or resolve conflicts between multiple packs.
+
+If you use Mod Organizer 2, add [font=Courier New]OSF-Identity-Pack-Maker.cmd[/font] as an MO2 executable (no arguments needed). Running it through MO2 checks required plugins, loose face textures and active pack conflicts directly against your load order, lets you browse exported CharGenMenu presets and installed packs, and can save packs straight to [font=Courier New]Data[/font].
+
 The preset must match the NPC's race and sex. If it uses hair, face sliders or other parts from a mod, that mod has to be installed too.
 
-You can publish packs that require OSF Identity. Get permission from the preset's author before sharing a pack that uses their work. Pack Maker can write a requirements list for your mod page, but check it against the mods you used.
+You can publish packs that require OSF Identity. Get permission from the preset's author before sharing a pack that uses their work. Pack Maker can write a per-NPC requirements list (with optional Nexus links) for your mod page, but check it against the mods you used.
 
 You can also build a pack by hand. See the [url=https://github.com/ozooma10/OSF-Identity/blob/master/docs/AUTHOR_GUIDE.md]Author Guide[/url] for the format.
 
@@ -77,7 +81,7 @@ You can also build a pack by hand. See the [url=https://github.com/ozooma10/OSF-
 
 [center][img]{{SECTION_06_SUPPORT_CREDITS_IMAGE_URL}}[/img][/center]
 
-If an NPC doesn't change, check that a pack is installed and that you fully restarted the game through SFSE. Then open Pack Maker's Log Inspector and drop in this file to see which presets were skipped and why:
+If an NPC doesn't change, check that a pack is installed and that you fully restarted the game through SFSE. Then open Pack Maker's Log Inspector (it loads the log automatically when launched through MO2, or you can drop it in manually) to see which presets were skipped and why:
 
 [font=Courier New]Documents/My Games/Starfield/SFSE/Logs/OSF Identity.log[/font]
 
