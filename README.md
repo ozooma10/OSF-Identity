@@ -33,7 +33,7 @@ Pack Maker is an HTML tool that turns presets into an installable pack. It runs 
 
 Pack Maker can also inspect and fix common preset errors (including stripping unused extra face sliders), add a per-NPC FOMOD installer to multi-NPC packs, mix and resolve conflicts between multiple packs, generate Nexus requirements BBCode, and inspect `OSF Identity.log`.
 
-If you use Mod Organizer 2, add [`OSF-Identity-Pack-Maker.cmd`](tools/pack-maker/OSF-Identity-Pack-Maker.cmd) as an MO2 executable (no arguments needed). Running it through MO2 checks required plugins, loose face textures and active pack conflicts directly against your active profile, lets you browse exported CharGenMenu presets and installed packs, and can save packs straight to `Data`.
+If you use Mod Organizer 2, you can either copy [`osf_identity_pack_maker.py`](tools/pack-maker/mo2-plugin/osf_identity_pack_maker.py) into `MO2\plugins\` for a **Tools → OSF Identity Pack Maker** menu entry (keeps MO2 unlocked and saves packs straight as enabled MO2 mods), or add [`OSF-Identity-Pack-Maker.cmd`](tools/pack-maker/OSF-Identity-Pack-Maker.cmd) as an MO2 executable. Either way, Pack Maker checks required plugins, loose face textures and active pack conflicts directly against your active profile and lets you browse exported CharGenMenu presets and installed packs.
 
 The preset must match the NPC's race and sex. If it uses hair, face sliders or other parts from a mod, that mod has to be installed too. Get permission from the preset's author before sharing a pack that uses their work.
 

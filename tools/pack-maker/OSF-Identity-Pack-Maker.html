@@ -8126,18 +8126,27 @@ details.advanced summary {
     const saveMo2ConfirmHost = $("save-mo2-confirm-host");
     if (saveMo2Btn) {
       saveMo2Btn.classList.toggle("hidden", !liveActive);
+      const saveAsMod = Boolean(state.liveStatus && state.liveStatus.saveAsMo2Mod);
       saveMo2Btn.disabled = !liveActive || !evalState.ready || state.busy;
       saveMo2Btn.textContent = state.busy
         ? "Saving…"
-        : (evalState.ready ? `Save "${state.packName}" to MO2 / Data` : "Save Pack to MO2 / Data");
+        : (evalState.ready
+            ? (saveAsMod ? `Save "${state.packName}" as MO2 Mod` : `Save "${state.packName}" to MO2 / Data`)
+            : (saveAsMod ? "Save Pack as MO2 Mod" : "Save Pack to MO2 / Data"));
     }
     if (saveMo2ConfirmHost) {
       saveMo2ConfirmHost.replaceChildren();
       if (liveActive && state.pendingMo2Overwrite && state.pendingMo2Overwrite === state.packName && evalState.ready) {
+        const saveAsMod = Boolean(state.liveStatus && state.liveStatus.saveAsMo2Mod);
         saveMo2ConfirmHost.appendChild(
           el("div", { className: "banner warn", id: "mo2-overwrite-confirm" },
             el("div", { className: "banner-row" },
-              el("span", { className: "banner-text", text: `Pack "${state.packName}" already exists in Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\.` }),
+              el("span", {
+                className: "banner-text",
+                text: saveAsMod
+                  ? `MO2 mod "${state.packName}" already exists.`
+                  : `Pack "${state.packName}" already exists in Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\.`
+              }),
               el("div", { className: "banner-actions" },
                 el("button", {
                   type: "button",
@@ -8201,24 +8210,45 @@ details.advanced summary {
     nextHost.replaceChildren();
     if (state.lastBuilt) {
       if (state.lastBuilt.savedToMo2) {
-        nextHost.appendChild(
-          el("div", { className: "next-steps", role: "status" },
-            el("h3", { text: `✓ Saved "${state.lastBuilt.packName}" to Data` }),
-            el("ol", null,
-              el("li", null,
-                el("strong", { text: "Written to: " }),
-                el("code", { text: state.lastBuilt.destDir || `Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\${state.lastBuilt.packName}` })
-              ),
-              el("li", null,
-                el("strong", { text: state.lastBuilt.usvfsDetected ? "Organize in MO2: " : "Ready in Starfield: " }),
-                state.lastBuilt.usvfsDetected
-                  ? "New files written under MO2 land in Overwrite (or update the owning mod). Right-click Overwrite → Create Mod in MO2 to keep packs separated."
-                  : "Pack is already in place inside your Starfield Data folder."
-              ),
-              el("li", null, el("strong", { text: "Finish & launch: " }), "Click 'Finish & Unlock MO2' above, then launch Starfield through SFSE.")
+        if (state.lastBuilt.mo2ModCreated) {
+          nextHost.appendChild(
+            el("div", { className: "next-steps", role: "status" },
+              el("h3", { text: `✓ Saved MO2 mod "${state.lastBuilt.mo2ModName || state.lastBuilt.packName}"` }),
+              el("ol", null,
+                el("li", null,
+                  el("strong", { text: "Mod folder: " }),
+                  el("code", { text: state.lastBuilt.destDir })
+                ),
+                el("li", null,
+                  el("strong", { text: "Mod Organizer 2: " }),
+                  state.lastBuilt.mo2ModEnabled
+                    ? "Created and enabled directly in your MO2 mod list (no Overwrite cleanup needed)."
+                    : "Created in your MO2 mods folder — enable it in MO2's left pane."
+                ),
+                el("li", null, el("strong", { text: "Launch Starfield: " }), "Start Starfield through SFSE to verify your appearance pack in game.")
+              )
             )
-          )
-        );
+          );
+        } else {
+          nextHost.appendChild(
+            el("div", { className: "next-steps", role: "status" },
+              el("h3", { text: `✓ Saved "${state.lastBuilt.packName}" to Data` }),
+              el("ol", null,
+                el("li", null,
+                  el("strong", { text: "Written to: " }),
+                  el("code", { text: state.lastBuilt.destDir || `Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\${state.lastBuilt.packName}` })
+                ),
+                el("li", null,
+                  el("strong", { text: state.lastBuilt.usvfsDetected ? "Organize in MO2: " : "Ready in Starfield: " }),
+                  state.lastBuilt.usvfsDetected
+                    ? "New files written under MO2 land in Overwrite (or update the owning mod). Right-click Overwrite → Create Mod in MO2 to keep packs separated."
+                    : "Pack is already in place inside your Starfield Data folder."
+                ),
+                el("li", null, el("strong", { text: "Finish & launch: " }), "Click 'Finish & Unlock MO2' above, then launch Starfield through SFSE.")
+              )
+            )
+          );
+        }
       } else {
         nextHost.appendChild(
           el("div", { className: "next-steps", role: "status" },
@@ -8409,9 +8439,13 @@ details.advanced summary {
     if (!badge || !bridge) return;
     if (bridge.isActive()) {
       badge.className = "offline-badge live";
-      badge.textContent = (state.liveStatus && state.liveStatus.usvfsDetected)
-        ? "MO2 Virtual Data · Live"
-        : "Live Starfield Data";
+      if (state.liveStatus && state.liveStatus.nativeMo2Plugin) {
+        badge.textContent = "MO2 Plugin · Live";
+      } else if (state.liveStatus && state.liveStatus.usvfsDetected) {
+        badge.textContent = "MO2 Virtual Data · Live";
+      } else {
+        badge.textContent = "Live Starfield Data";
+      }
     } else if (bridge.wasConnected() && bridge.isDisconnected()) {
       badge.className = "offline-badge";
       badge.textContent = "MO2 Bridge Closed · Offline Mode";
@@ -8709,9 +8743,14 @@ details.advanced summary {
           npcCount: evalState.validSlots.length,
           savedToMo2: true,
           destDir: res.destDir,
-          usvfsDetected: Boolean(state.liveStatus && state.liveStatus.usvfsDetected)
+          usvfsDetected: Boolean(state.liveStatus && state.liveStatus.usvfsDetected),
+          mo2ModCreated: Boolean(res.mo2ModCreated),
+          mo2ModName: res.mo2ModName || state.packName,
+          mo2ModEnabled: Boolean(res.mo2ModEnabled)
         };
-        setToast("ok", `Saved "${state.packName}" (${res.fileCount} files) straight to ${res.destDir}.`);
+        setToast("ok", res.mo2ModCreated
+          ? `Saved MO2 mod "${res.mo2ModName || state.packName}" (${res.fileCount} files)${res.mo2ModEnabled ? " and enabled it in MO2" : ""}.`
+          : `Saved "${state.packName}" (${res.fileCount} files) straight to ${res.destDir}.`);
       }
     } catch (e) {
       setToast("err", `Could not save pack to MO2 / Data: ${e.message}`);
@@ -8743,12 +8782,21 @@ details.advanced summary {
     if (!bridge || !bridge.wasConnected()) return;
 
     if (bridge.isDisconnected()) {
+      const wasNative = Boolean(state.liveStatus && state.liveStatus.nativeMo2Plugin);
       host.appendChild(
         el("div", { id: "mo2-bridge-bar", className: "mo2-bar disconnected", role: "status" },
           el("div", { className: "mo2-bar-top" },
             el("div", { className: "mo2-bar-info" },
-              el("div", { className: "mo2-bar-title", text: "MO2 Bridge Closed — MO2 is unlocked" }),
-              el("div", { className: "mo2-bar-path", text: "You can close this browser tab, or keep editing and export a .zip offline." })
+              el("div", {
+                className: "mo2-bar-title",
+                text: wasNative ? "MO2 Bridge Stopped — Offline Mode" : "MO2 Bridge Closed — MO2 is unlocked"
+              }),
+              el("div", {
+                className: "mo2-bar-path",
+                text: wasNative
+                  ? "Re-open via Tools → OSF Identity Pack Maker in MO2 anytime, or continue offline."
+                  : "You can close this browser tab, or keep editing and export a .zip offline."
+              })
             )
           )
         )
@@ -8891,9 +8939,11 @@ details.advanced summary {
               type: "button",
               id: "mo2-shutdown-btn",
               className: "btn btn-sm btn-ghost",
-              title: "Stop the local helper process so Mod Organizer 2 unlocks immediately",
+              title: st && st.nativeMo2Plugin
+                ? "Stop the local bridge server inside Mod Organizer 2"
+                : "Stop the local helper process so Mod Organizer 2 unlocks immediately",
               onClick: disconnectLiveBridge
-            }, "Finish & Unlock MO2")
+            }, st && st.nativeMo2Plugin ? "Stop MO2 Bridge" : "Finish & Unlock MO2")
           )
         ),
         drawerNode

@@ -684,6 +684,7 @@ as OSF-Identity-$version-Source.zip.
 
         Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'OSF-Identity-Pack-Maker.cmd') -Destination (Join-Path $packMakerStage 'OSF-Identity-Pack-Maker.cmd')
         Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'osf-pack-maker.ps1') -Destination (Join-Path $packMakerStage 'osf-pack-maker.ps1')
+        Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'mo2-plugin\osf_identity_pack_maker.py') -Destination (Join-Path $packMakerStage 'mo2-plugin\osf_identity_pack_maker.py')
         Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'catalog.json') -Destination (Join-Path $packMakerStage 'catalog.json')
         Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'README.txt') -Destination (Join-Path $packMakerStage 'README.txt')
         Copy-FileAllowlist -Source (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $packMakerStage 'LICENSE.txt')
@@ -692,6 +693,7 @@ as OSF-Identity-$version-Source.zip.
         $expectedPackMakerEntries = @(
             'catalog.json',
             'LICENSE.txt',
+            'mo2-plugin/osf_identity_pack_maker.py',
             'OSF-Identity-Pack-Maker.cmd',
             'OSF-Identity-Pack-Maker.html',
             'osf-pack-maker.ps1',

@@ -45,12 +45,16 @@ Key authoring features:
 
 ### Running Pack Maker inside Mod Organizer 2 (live load-order mode)
 
-Add [OSF-Identity-Pack-Maker.cmd](../tools/pack-maker/OSF-Identity-Pack-Maker.cmd) as an MO2 Executable (no arguments needed) and click **Run**. Under USVFS, the built-in PowerShell helper ([osf-pack-maker.ps1](../tools/pack-maker/osf-pack-maker.ps1)) starts a private `127.0.0.1` loopback bridge and opens Pack Maker connected directly to your active MO2 profile (outside MO2, run `.\osf-pack-maker.ps1 -Serve` for Vortex or manual `Data\` installs):
+You can connect Pack Maker live to your active MO2 profile in two ways:
+
+- **Native MO2 Tool Plugin (no MO2 lock, creates standalone MO2 mods):** Copy [osf_identity_pack_maker.py](../tools/pack-maker/mo2-plugin/osf_identity_pack_maker.py) into `<MO2>\plugins\` (alongside `OSF-Identity-Pack-Maker.html`, or select the HTML once when prompted), restart MO2, and click **Tools → OSF Identity Pack Maker**. MO2 stays unlocked while you work, and saving creates and enables a standalone mod folder in MO2 (preserving `meta.ini` on updates) instead of dumping files into Overwrite.
+- **MO2 Executable (no plugin install):** Add [OSF-Identity-Pack-Maker.cmd](../tools/pack-maker/OSF-Identity-Pack-Maker.cmd) as an MO2 Executable (no arguments needed) and click **Run**. Under USVFS, the built-in PowerShell helper ([osf-pack-maker.ps1](../tools/pack-maker/osf-pack-maker.ps1)) starts a private `127.0.0.1` loopback bridge connected to your active MO2 profile (outside MO2, run `.\osf-pack-maker.ps1 -Serve` for Vortex or manual `Data\` installs). Click **Finish & Unlock MO2** in the browser bar when done.
+
+Both modes expose the same live features inside Pack Maker:
 
 - Verifies every required plugin against your active `Plugins.txt` + virtual `Data\` (`Enabled`, `Disabled in Plugins.txt`, or `Missing in MO2`) and checks custom `.dds` face textures against loose files in `Data\Textures\`.
 - Flags active pack conflicts in `Data\SFSE\Plugins\OSFIdentity\Packs\` before launching Starfield, with a 1-click `Use 00_ priority` button and a drawer to load any or all active packs straight into the Conflict Resolver.
-- Lets you browse exported CharGenMenu presets, scan enabled modded `.esm`/`.esp`/`.esl` plugins directly from `Data\`, auto-load `OSF Identity.log`, and save BOM-free packs straight into `Data\SFSE\Plugins\OSFIdentity\Packs\<PackName>\` (with overwrite confirmation).
-- Click **Finish & Unlock MO2** in the browser bar when done to close the helper and unlock MO2 immediately.
+- Lets you browse exported CharGenMenu presets, scan enabled modded `.esm`/`.esp`/`.esl` plugins directly from `Data\`, auto-load `OSF Identity.log`, and save BOM-free packs straight into MO2 (as a standalone mod or into `Data\SFSE\Plugins\OSFIdentity\Packs\<PackName>\`, with overwrite confirmation).
 
 The Windows helper also provides standalone CLI commands (`-FindPresets`, `-CheckLog`, `-CheckConflicts`, `-InstallZip`, `-ExtractArchive`, `-Menu`) and drag-and-drop shortcuts on `OSF-Identity-Pack-Maker.cmd`.
 

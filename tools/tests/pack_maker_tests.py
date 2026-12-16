@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -686,6 +689,395 @@ process.stdout.write(JSON.stringify(files));
                         proc.stdout.close()
                     if proc.stderr:
                         proc.stderr.close()
+
+    def test_mo2_native_python_plugin(self) -> None:
+        plugin_path = PACK_MAKER_DIR / "mo2-plugin" / "osf_identity_pack_maker.py"
+        html_path = PACK_MAKER_DIR / "OSF-Identity-Pack-Maker.html"
+        self.assertTrue(plugin_path.is_file(), f"Missing MO2 plugin: {plugin_path}")
+        spec = importlib.util.spec_from_file_location("osf_identity_pack_maker", str(plugin_path))
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # 1. Pure helpers parity & HTML auto-discovery
+        self.assertLess(mod.compare_pack_id_ordinal("a-pack", "a_pack"), 0)
+        self.assertLess(mod.compare_pack_id_ordinal("a_pack", "aa_pack"), 0)
+        self.assertTrue(mod.is_safe_pack_name("00_Custom_Mix"))
+        self.assertFalse(mod.is_safe_pack_name("CON"))
+        self.assertFalse(mod.is_safe_pack_name("../escape"))
+        self.assertTrue(mod.is_plugin_name("Starfield.esm"))
+        self.assertFalse(mod.is_plugin_name("bad.dll"))
+        self.assertEqual(mod.parse_local_form_id("5983"), 0x5983)
+        self.assertIsNone(mod.parse_local_form_id("01000001"))
+        found_html = mod.locate_pack_maker_html(None, "", plugin_path)
+        self.assertEqual(found_html, html_path.resolve())
+
+        sarah_bytes = SARAH_JSON.read_bytes()
+
+        class FakeDir:
+            def __init__(self, p: Path) -> None:
+                self._p = p
+
+            def absolutePath(self) -> str:
+                return str(self._p)
+
+        class FakeMod:
+            def __init__(self, name: str, p: Path) -> None:
+                self._name = name
+                self._p = p
+
+            def name(self) -> str:
+                return self._name
+
+            def absolutePath(self) -> str:
+                return str(self._p)
+
+        class FakeModList:
+            def __init__(self, mods_root: Path, initial_active: dict[str, bool]) -> None:
+                self._mods_root = mods_root
+                self._active = dict(initial_active)
+                self._order = list(initial_active.keys())
+                self.activated_calls: list[tuple[str, bool]] = []
+
+            def rescan(self) -> None:
+                if not self._mods_root.is_dir():
+                    return
+                for child in sorted(self._mods_root.iterdir(), key=lambda x: x.name.lower()):
+                    if child.is_dir() and child.name not in self._active:
+                        self._active[child.name] = False
+                        self._order.append(child.name)
+
+            def allModsByProfilePriority(self) -> list[str]:
+                return list(self._order)
+
+            def state(self, name: str) -> int:
+                return 0x2 if self._active.get(name, False) else 0x0
+
+            def getMod(self, name: str) -> FakeMod | None:
+                p = self._mods_root / name
+                if name in self._active and p.is_dir():
+                    return FakeMod(name, p)
+                return None
+
+            def setActive(self, name: str, active: bool) -> bool:
+                self.activated_calls.append((name, active))
+                self._active[name] = bool(active)
+                if name not in self._order:
+                    self._order.append(name)
+                return True
+
+        class FakePluginList:
+            def __init__(self, states: dict[str, int]) -> None:
+                self._states = states
+
+            def pluginNames(self) -> list[str]:
+                return list(self._states.keys())
+
+            def state(self, name: str) -> int:
+                return self._states.get(name, 0)
+
+        class FakeGame:
+            def __init__(self, data_dir: Path, docs_dir: Path) -> None:
+                self._data_dir = data_dir
+                self._docs_dir = docs_dir
+
+            def dataDirectory(self) -> FakeDir:
+                return FakeDir(self._data_dir)
+
+            def documentsDirectory(self) -> FakeDir:
+                return FakeDir(self._docs_dir)
+
+        class FakeOrganizer:
+            def __init__(self, data_dir: Path, docs_dir: Path, mods_dir: Path, overwrite_dir: Path, profile_dir: Path, mod_list: FakeModList, plugin_list: FakePluginList) -> None:
+                self._game = FakeGame(data_dir, docs_dir)
+                self._mods_dir = mods_dir
+                self._overwrite_dir = overwrite_dir
+                self._profile_dir = profile_dir
+                self._mod_list = mod_list
+                self._plugin_list = plugin_list
+                self.refresh_count = 0
+                self.mod_data_changed: list[str] = []
+
+            def managedGame(self) -> FakeGame:
+                return self._game
+
+            def modsPath(self) -> str:
+                return str(self._mods_dir)
+
+            def overwritePath(self) -> str:
+                return str(self._overwrite_dir)
+
+            def profilePath(self) -> str:
+                return str(self._profile_dir)
+
+            def modList(self) -> FakeModList:
+                return self._mod_list
+
+            def pluginList(self) -> FakePluginList:
+                return self._plugin_list
+
+            def resolvePath(self, rel: str) -> str:
+                parts = rel.replace("\\", "/").lstrip("/").split("/")
+                roots = [self._overwrite_dir]
+                for m in reversed(self._mod_list.allModsByProfilePriority()):
+                    if self._mod_list.state(m) & 0x2:
+                        roots.append(self._mods_dir / m)
+                roots.append(self._game.dataDirectory()._p)
+                for r in roots:
+                    cand = r.joinpath(*parts)
+                    if cand.is_file():
+                        return str(cand)
+                return ""
+
+            def modDataChanged(self, mod_obj: FakeMod) -> None:
+                self.mod_data_changed.append(mod_obj.name())
+
+            def refresh(self) -> None:
+                self.refresh_count += 1
+                self._mod_list.rescan()
+
+        def http_req(url: str, method: str = "GET", headers: dict[str, str] | None = None, body: bytes | None = None) -> tuple[int, bytes]:
+            req = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    return resp.status, resp.read()
+            except urllib.error.HTTPError as exc:
+                try:
+                    return exc.code, exc.read()
+                finally:
+                    exc.close()
+
+        with tempfile.TemporaryDirectory(prefix="osf-mo2-plugin-") as tmp:
+            root = Path(tmp)
+            data_dir = root / "GameData"
+            docs_dir = root / "Docs"
+            mods_dir = root / "MO2" / "mods"
+            overwrite_dir = root / "MO2" / "overwrite"
+            profile_dir = root / "MO2" / "profiles" / "Default"
+            for d in (data_dir, docs_dir, mods_dir, overwrite_dir, profile_dir):
+                d.mkdir(parents=True)
+
+            (data_dir / "Starfield.esm").write_bytes(b"TES4")
+
+            # Active mod 1: OSF Identity + EnabledHair + loose custom texture + existing pack
+            mod_active = mods_dir / "ActiveMods"
+            (mod_active / "SFSE" / "Plugins").mkdir(parents=True)
+            (mod_active / "SFSE" / "Plugins" / "OSF Identity.dll").write_bytes(b"MZ")
+            (mod_active / "EnabledHair.esm").write_bytes(b"TES4_ENABLED")
+            (mod_active / "Strings").mkdir(parents=True)
+            (mod_active / "Strings" / "EnabledHair_en.strings").write_bytes(b"\x00" * 8)
+            (mod_active / "DisabledMod.esm").write_bytes(b"TES4_DISABLED")
+            tex_rel = "textures/actors/human/faces/chargen/postblenddetails/lipstick1/mo2_loose.dds"
+            tex_file = mod_active.joinpath(*tex_rel.split("/"))
+            tex_file.parent.mkdir(parents=True)
+            tex_file.write_bytes(b"DDS ")
+            (mod_active / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm").mkdir(parents=True)
+            (mod_active / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm" / "00005983.json").write_bytes(sarah_bytes)
+            (overwrite_dir / "SFSE" / "Plugins" / "CharGenMenu" / "Presets").mkdir(parents=True)
+            (overwrite_dir / "SFSE" / "Plugins" / "CharGenMenu" / "Presets" / "OverwritePreset.json").write_bytes(sarah_bytes)
+
+            # Inactive mod: must be ignored by VFS snapshot
+            mod_inactive = mods_dir / "DisabledPackMod"
+            (mod_inactive / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Inactive_Pack" / "Starfield.esm").mkdir(parents=True)
+            (mod_inactive / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Inactive_Pack" / "Starfield.esm" / "00005983.json").write_bytes(sarah_bytes)
+
+            (docs_dir / "SFSE" / "Logs").mkdir(parents=True)
+            (docs_dir / "SFSE" / "Logs" / "OSF Identity.log").write_text(
+                "[08:28:12.499] [1] [I] OSF Identity v1.0.0.0\n"
+                "[08:28:13.000] [1] [I] [PackScanner] startup scan complete; overlay runtime armed\n",
+                encoding="utf-8",
+            )
+
+            mod_list = FakeModList(mods_dir, {"ActiveMods": True, "DisabledPackMod": False})
+            plugin_list = FakePluginList({"Starfield.esm": 2, "EnabledHair.esm": 2, "DisabledMod.esm": 1})
+            organizer = FakeOrganizer(data_dir, docs_dir, mods_dir, overwrite_dir, profile_dir, mod_list, plugin_list)
+
+            settings = {"save-as-mo2-mod": True, "auto-enable-saved-mod": True}
+            main_calls = 0
+            main_lock = threading.Lock()
+
+            def run_on_main(fn):
+                nonlocal main_calls
+                with main_lock:
+                    main_calls += 1
+                    return fn()
+
+            backend = mod.MO2BridgeBackend(
+                organizer,
+                html_path,
+                run_on_main=run_on_main,
+                get_setting=lambda k, d: settings.get(k, d),
+            )
+            server = mod.MO2BridgeServer(backend, port=0)
+            url = server.start()
+            try:
+                base_url, token = url.split("/?token=")
+                auth = {"X-OSF-Token": token}
+
+                # Security checks
+                self.assertEqual(http_req(base_url + "/")[0], 200)
+                self.assertEqual(http_req(base_url + "/api/status")[0], 403)
+                self.assertEqual(http_req(base_url + "/api/status", headers={**auth, "Origin": "https://evil.example"})[0], 403)
+
+                # Live status snapshot (inactive mod excluded)
+                code, body = http_req(base_url + "/api/status", headers=auth)
+                self.assertEqual(code, 200)
+                st = json.loads(body.decode("utf-8"))
+                self.assertTrue(st["nativeMo2Plugin"])
+                self.assertTrue(st["saveAsMo2Mod"])
+                self.assertEqual(st["modeLabel"], "MO2 Native Plugin Connected")
+                self.assertTrue(st["osfIdentityInstalled"])
+                self.assertEqual(st["enabledPluginCount"], 2)
+                self.assertEqual(st["disabledPluginCount"], 1)
+                self.assertEqual([p["packName"] for p in st["activePacks"]], ["00_Existing_Sarah"])
+                self.assertEqual(st["charGenPresetCount"], 1)
+                self.assertTrue(st["logAvailable"])
+
+                # Asset & conflict checks
+                chk_body = json.dumps({
+                    "packName": "My_Sarah_Pack",
+                    "plugins": ["Starfield.esm", "EnabledHair.esm", "DisabledMod.esm", "MissingMod.esm"],
+                    "textures": [tex_rel, "textures/actors/human/faces/missing.dds"],
+                    "targets": [{"plugin": "Starfield.esm", "localFormId": "00005983"}],
+                }).encode("utf-8")
+                code, body = http_req(base_url + "/api/check-assets", method="POST", headers={**auth, "Content-Type": "application/json"}, body=chk_body)
+                self.assertEqual(code, 200)
+                chk = json.loads(body.decode("utf-8"))
+                self.assertEqual({x["plugin"]: x["status"] for x in chk["plugins"]}, {
+                    "Starfield.esm": "enabled",
+                    "EnabledHair.esm": "enabled",
+                    "DisabledMod.esm": "disabled",
+                    "MissingMod.esm": "missing",
+                })
+                self.assertEqual({x["texture"]: x["status"] for x in chk["textures"]}, {
+                    tex_rel: "found_loose",
+                    "textures/actors/human/faces/missing.dds": "not_found_loose",
+                })
+                self.assertEqual(chk["targets"][0]["shadowedBy"], "00_Existing_Sarah")
+
+                # Presets, pack files, plugins, strings, log, traversal checks
+                self.assertEqual(http_req(base_url + "/api/preset-file?source=data&name=OverwritePreset.json", headers=auth), (200, sarah_bytes))
+                self.assertEqual(http_req(base_url + "/api/preset-file?source=data&name=../evil.json", headers=auth)[0], 400)
+                self.assertEqual(http_req(base_url + "/api/pack-file?pack=00_Existing_Sarah&plugin=Starfield.esm&file=00005983.json", headers=auth), (200, sarah_bytes))
+                self.assertEqual(http_req(base_url + "/api/plugin-file?name=EnabledHair.esm", headers=auth), (200, b"TES4_ENABLED"))
+                self.assertEqual(http_req(base_url + "/api/plugin-strings?name=EnabledHair.esm", headers=auth), (200, b"\x00" * 8))
+                code, log_body = http_req(base_url + "/api/log", headers=auth)
+                self.assertEqual(code, 200)
+                self.assertIn("overlay runtime armed", json.loads(log_body.decode("utf-8"))["text"])
+
+                # Save as standalone MO2 mod (creates meta.ini, enables mod, preserves meta.ini on overwrite)
+                bad_save = json.dumps({"packName": "Bad", "files": [{"relPath": "bad.dll", "base64": base64.b64encode(b"MZ").decode("ascii")}]}).encode("utf-8")
+                self.assertEqual(http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=bad_save)[0], 400)
+
+                save_req = {
+                    "packName": "Native_MO2_Pack",
+                    "overwrite": False,
+                    "files": [
+                        {"relPath": "Starfield.esm/00005983.json", "base64": base64.b64encode(sarah_bytes).decode("ascii")},
+                        {"relPath": "README.txt", "base64": base64.b64encode(b"Created via MO2 plugin\n").decode("ascii")},
+                    ],
+                }
+                code, body = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=json.dumps(save_req).encode("utf-8"))
+                self.assertEqual(code, 200, body.decode("utf-8", "replace"))
+                save_res = json.loads(body.decode("utf-8"))
+                self.assertTrue(save_res["mo2ModCreated"])
+                self.assertTrue(save_res["mo2ModEnabled"])
+                self.assertIn(("Native_MO2_Pack", True), mod_list.activated_calls)
+                self.assertGreaterEqual(organizer.refresh_count, 1)
+
+                mod_meta_ini = mods_dir / "Native_MO2_Pack" / "meta.ini"
+                saved_preset = mods_dir / "Native_MO2_Pack" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Native_MO2_Pack" / "Starfield.esm" / "00005983.json"
+                self.assertTrue(mod_meta_ini.is_file())
+                self.assertEqual(saved_preset.read_bytes(), sarah_bytes)
+
+                # Re-save without overwrite -> 409; with overwrite -> preserves user meta.ini!
+                code, body = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=json.dumps(save_req).encode("utf-8"))
+                self.assertEqual(code, 409)
+                self.assertTrue(json.loads(body.decode("utf-8"))["alreadyExists"])
+
+                mod_meta_ini.write_text("[General]\nmodid=424242\nnotes=keep me\n", encoding="utf-8")
+                save_req["overwrite"] = True
+                code, _ = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=json.dumps(save_req).encode("utf-8"))
+                self.assertEqual(code, 200)
+                self.assertIn("notes=keep me", mod_meta_ini.read_text(encoding="utf-8"))
+
+                # Overwrite fallback when save-as-mo2-mod is False
+                settings["save-as-mo2-mod"] = False
+                ow_req = dict(save_req, packName="Overwrite_Only_Pack", overwrite=False)
+                code, body = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=json.dumps(ow_req).encode("utf-8"))
+                self.assertEqual(code, 200)
+                self.assertFalse(json.loads(body.decode("utf-8"))["mo2ModCreated"])
+                self.assertTrue((overwrite_dir / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Overwrite_Only_Pack" / "Starfield.esm" / "00005983.json").is_file())
+
+                # Shutdown stops server cleanly
+                code, _ = http_req(base_url + "/api/shutdown", method="POST", headers=auth)
+                self.assertEqual(code, 200)
+                deadline = time.monotonic() + 5.0
+                while server.is_running and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse(server.is_running)
+                self.assertGreater(main_calls, 5, "IOrganizer calls must be routed through run_on_main dispatcher")
+
+                # Plugin entry point metadata
+                plugin_inst = mod.createPlugin()
+                self.assertTrue(plugin_inst.init(organizer))
+                self.assertEqual(plugin_inst.name(), "OSF Identity Pack Maker")
+                self.assertEqual(plugin_inst.displayName(), "OSF Identity Pack Maker")
+                self.assertEqual(plugin_inst.author(), "ozooma10")
+
+                # Verify virtualFileTree() primary code path matches fallback snapshot
+                class FakeTreeEntry:
+                    def __init__(self, name: str, children: list["FakeTreeEntry"] | None = None) -> None:
+                        self._name = name
+                        self._children = children
+
+                    def name(self) -> str:
+                        return self._name
+
+                    def isDir(self) -> bool:
+                        return self._children is not None
+
+                    def isFile(self) -> bool:
+                        return self._children is None
+
+                    def __iter__(self):
+                        return iter(self._children or [])
+
+                    def find(self, rel: str) -> "FakeTreeEntry | None":
+                        cur: FakeTreeEntry | None = self
+                        for part in rel.replace("\\", "/").strip("/").split("/"):
+                            if cur is None or cur._children is None:
+                                return None
+                            nxt = None
+                            for c in cur._children:
+                                if c._name.lower() == part.lower():
+                                    nxt = c
+                                    break
+                            cur = nxt
+                        return cur
+
+                vtree = FakeTreeEntry("", [
+                    FakeTreeEntry("SFSE", [
+                        FakeTreeEntry("Plugins", [
+                            FakeTreeEntry("OSFIdentity", [
+                                FakeTreeEntry("Packs", [
+                                    FakeTreeEntry("00_Existing_Sarah", [
+                                        FakeTreeEntry("Starfield.esm", [FakeTreeEntry("00005983.json")])
+                                    ])
+                                ])
+                            ]),
+                            FakeTreeEntry("CharGenMenu", [
+                                FakeTreeEntry("Presets", [FakeTreeEntry("OverwritePreset.json")])
+                            ])
+                        ])
+                    ])
+                ])
+                organizer.virtualFileTree = lambda: vtree  # type: ignore[attr-defined]
+                vtree_status = backend.get_status()
+                self.assertEqual([p["packName"] for p in vtree_status["activePacks"]], ["00_Existing_Sarah"])
+                self.assertEqual(vtree_status["charGenPresetCount"], 1)
+            finally:
+                server.stop()
 
 
 if __name__ == "__main__":

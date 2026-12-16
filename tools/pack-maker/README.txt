@@ -49,12 +49,22 @@ Built for Nexus pack authors and players alike:
 
 2. Running Inside Mod Organizer 2 (Live Load-Order Bridge)
 ----------------------------------------------------------
-Add OSF-Identity-Pack-Maker.cmd as an MO2 Executable (no arguments needed):
+Two ways to connect Pack Maker live to your active MO2 profile:
+
+Option A — Native MO2 Tool Plugin (recommended if you want a Tools menu entry):
+  1. Copy mo2-plugin\osf_identity_pack_maker.py (and OSF-Identity-Pack-Maker.html
+     next to it, or pick its location once when prompted) into <MO2>\plugins\.
+  2. Restart MO2 and open Tools (puzzle icon) -> OSF Identity Pack Maker.
+  3. Does NOT lock MO2 while open, and "Save Pack as MO2 Mod" creates & enables
+     a clean standalone mod folder in MO2 automatically (preserving meta.ini).
+
+Option B — MO2 Executable (zero plugin install, works under USVFS):
   1. In MO2, open Modify Executables -> Add from file... -> select
-     OSF-Identity-Pack-Maker.cmd.
+     OSF-Identity-Pack-Maker.cmd (no arguments needed).
   2. Click Run in MO2. Because MO2 runs it inside USVFS, the helper
      automatically starts a private 127.0.0.1 loopback bridge and opens
      OSF-Identity-Pack-Maker.html connected directly to your active MO2 profile.
+  3. Click "Finish & Unlock MO2" in the browser bar when done.
 
 You can also run live checks outside MO2 (e.g. Vortex or manual Data installs):
   .\osf-pack-maker.ps1 -Serve
@@ -69,11 +79,9 @@ When connected to your live load order, Pack Maker unlocks:
 - Direct browsing without hunting folders: browse & add exported CharGenMenu
   presets, load any (or all) active MO2 packs directly into the Conflict Resolver,
   and scan enabled modded .esm/.esp/.esl plugins straight from virtual Data\.
-- 1-click "Save Pack to MO2 / Data" (writes BOM-free presets + README.txt into
-  Data\SFSE\Plugins\OSFIdentity\Packs\<PackName>\ with overwrite protection)
-  and 1-click / auto-loaded live OSF Identity.log inspection.
-- Click "Finish & Unlock MO2" in the browser bar when done to close the helper
-  immediately and unlock MO2.
+- 1-click direct save (creates an enabled MO2 mod with the native plugin, or
+  writes BOM-free files to Data\SFSE\Plugins\OSFIdentity\Packs\<PackName>\ under
+  USVFS, with overwrite protection) and live OSF Identity.log inspection.
 
 
 3. Local-PC Windows Helper (osf-pack-maker.ps1 / .cmd)
