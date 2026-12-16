@@ -60,7 +60,7 @@ pwsh -NoProfile -File .\tools\bench.ps1 -Quick -BuildProfile
 
 This remains offline. `-BuildProfile` also builds `build/identity-profile/OSF Identity.dll`, tests the writer with nested spans and a second thread, and records the DLL hash and median cost of an empty scope in `profile-build.json`. That calibration includes timing and writing an entry in an isolated process. It cannot account for in-game cache pressure or contention. Keep this DLL private. The release packaging path uses a separate target.
 
-Only when a live test is requested, follow the [runtime prerequisites](../README.md#runtime-verification) and submit through the desktop watcher. Verify the printed hash against `profile-build.json`. The following example uses the downloaded presets, makes a named save, quicksave and autosave, and runs all fallback, removal and uninstall checks across 11 sessions. Omit `-AllSaveTypes` for the five-session named-save run. Use `Smoke` for the bundled inputs without Nexus downloads.
+Only when a live test is requested, follow the [runtime prerequisites](TESTING.md) and submit through the desktop watcher. Verify the printed hash against `profile-build.json`. The following example uses the downloaded presets, makes a named save, quicksave and autosave, and runs all fallback, removal and uninstall checks across 11 sessions. Omit `-AllSaveTypes` for the five-session named-save run. Use `Smoke` for the bundled inputs without Nexus downloads.
 
 ```powershell
 $submit = '..\OSF Test Harness\Submit-StarfieldTest.ps1'
@@ -82,7 +82,7 @@ To compare two complete private runs offline, point the scorer at their artifact
 python -B .\tools\runtime\performance.py $after --baseline $before --output .\build\profiling\live-comparison
 ```
 
-Live deltas require matching machine, game version, seed save, preset, pack hashes, observer and save options. They are descriptive because the game controls actor order and scheduling. Repeat observations across several launches. Confirm any proposed optimization with the ordinary release package and the [release appearance test](../README.md#runtime-verification).
+Live deltas require matching machine, game version, seed save, preset, pack hashes, observer and save options. They are descriptive because the game controls actor order and scheduling. Repeat observations across several launches. Confirm any proposed optimization with the ordinary release package and the [release appearance test](TESTING.md).
 
 ### Comparing scheduling changes
 
@@ -123,7 +123,7 @@ For ordinary profiling builds, a successful check leads directly to finalization
 
 ## Neon Core frame times
 
-Run from the repository root. The default command tests the scorer offline. For an authorized live comparison use the [runtime prerequisites](../README.md#runtime-verification), a verified observer, the Stella and Hana downloads, and the [release ZIP](../README.md#release-and-save-types) matching the local releasedbg DLL.
+Run from the repository root. The default command tests the scorer offline. For an authorized live comparison use the [runtime prerequisites](TESTING.md), a verified observer, the Stella and Hana downloads, and the [release ZIP](TESTING.md#release-and-save-types) matching the local releasedbg DLL.
 
 ```powershell
 pwsh -NoProfile -File .\tools\bench-city.ps1
