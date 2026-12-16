@@ -153,6 +153,29 @@ Both control snapshots are compared with the original baseline. Rescore
 the control from its own artifact directory with
 `python .\runtime\compare.py .\appearances --control`.
 
+## Testing a real pack
+
+`-PackPortraits` runs up to 16 CharGenMenu presets for `Starfield.esm` NPCs
+along with the mods they need. Put them in a private folder:
+
+```text
+MyPack/
+  presets/00005983.json    # one file per NPC, named by FormID
+  data/                    # plugins, archives and loose meshes or textures
+```
+
+```powershell
+& $submit -Action script -ScriptPath (Resolve-Path '.\tools\test-runtime.ps1').Path `
+    -ScriptArgs @('-PackPortraits',$folder,'-ReleasePackage',$zip,'-SkipBuild') -TimeoutSeconds 1200
+```
+
+The dependencies load in both sessions. The first has no Identity, and the
+second adds Identity and the presets. Every preset must win, and each live
+face must match its file, including sliders added by other mods. Compare
+the `baseline-*.png` and `active-*.png` pairs by eye. To rescore from the run
+folder, use `python .\runtime\portraits.py .`. Keep other authors' presets and
+captures local.
+
 ## Optional Sarah tests with Stella and Hana
 
 Keep the original [Stella](https://www.nexusmods.com/starfield/mods/12925)

@@ -75,7 +75,7 @@ function Start-TestGame {
     $script:Session = @{sessionId=$CaptureName; pid=[int]$env:IDENTITY_FAKE_PID; processStartFileTime=$CaptureName; gameVersion='mock'}
     $script:currentPhase = $Phase
     $count = @(Get-ChildItem -LiteralPath $pluginsDir -Recurse -File | Where-Object Extension -in @('.json','.npc')).Count
-    $activeCount = if ($StarWarsPortraits) { 4 } elseif ($SarahPreset -eq 'Smoke') { 11 } else { 12 }
+    $activeCount = if ($portraits) { $portraitTargets.Count } elseif ($SarahPreset -eq 'Smoke') { 11 } else { 12 }
     if ($count -ne @{baseline=0;active=$activeCount;fallback=1;removed=0;uninstalled=0;control=0;controlReload=0}[$Phase]) { throw "Wrong $Phase payload count $count" }
     if ($Phase -eq 'fallback' -and !(Test-Path "$pluginsDir\OSFIdentity\Packs\$fallbackPack\Starfield.esm\00005983.*")) {
         throw 'Expected Sarah fallback missing'
@@ -96,17 +96,17 @@ function Stop-TestGame {
     $script:Session=$null
 }
 function Invoke-ConsoleCommand($Text) {
-    if ($StarWarsPortraits -and $Text -match '^player\.placeatme ([0-9A-F]{8}) 1 1$') {
+    if ($portraits -and $Text -match '^player\.placeatme ([0-9A-F]{8}) 1 1$') {
         $target = $Matches[1]
         [IO.File]::WriteAllText("$HarnessRoot\phase", "$script:currentPhase-$target")
         if ($script:currentPhase -eq 'baseline') { return }
         $actor = 'FF' + $target.Substring(2)
         $runtime = 'FF1' + $target.Substring(3)
         $path = "$script:ArtifactRoot\OSF Identity.log"
-        Add-Content $path "face-texture publication barrier cleared for base=0x$target pack='starwars-test'"
+        Add-Content $path "face-texture publication barrier cleared for base=0x$target pack='$portraitPack'"
         Add-Content $path "leveled actor inherited preset: ref=0x$actor configuredBase=0x$target runtimeBase=0x$runtime"
         if ($script:mode -eq 'wrong-ref') { $actor = 'FF000001' }
-        Add-Content $path "refreshed actor ref=0x$actor base=0x$runtime pack='starwars-test'"
+        Add-Content $path "refreshed actor ref=0x$actor base=0x$runtime pack='$portraitPack'"
         if ($script:mode -ne 'no-material') { Add-Content $path "queued face material ref=0x$actor configuredBase=0x$target layers=4" }
     }
     if ($Lifecycle -and $script:currentPhase -eq 'active') {
@@ -137,7 +137,7 @@ function Invoke-ConsoleCommand($Text) {
     if ($Text -eq 'save osfidentitytest' -and $script:mode -eq 'lost-face-flag') {
         [IO.File]::WriteAllText("$HarnessRoot\phase", 'after-save')
     }
-    if ($StarWarsPortraits -and $Text -eq 'coc CityNewAtlantisLodgeInt') {
+    if ($portraits -and $Text -eq 'coc CityNewAtlantisLodgeInt') {
         if ($script:mode -ne 'missed-lodge') { $script:cell=0x6BB29 }
         return
     }

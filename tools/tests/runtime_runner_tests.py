@@ -169,6 +169,79 @@ class RunnerTests(unittest.TestCase):
                           "Ardus-Kaine": "000124AD", "Davits-Draven": "0029A8EB"})
         self.assertEqual(report["saveCleanup"], "removed")
 
+    def setup_pack(self):
+        """Two third-party style presets plus a plugin, archive and loose slider file."""
+        pack = self.root / "pack"
+        (pack / "presets").mkdir(parents=True)
+        meshes = pack / "data/meshes/actors"
+        meshes.mkdir(parents=True)
+        (meshes / "sliders.txt").write_text("{}")
+        for name in ("Hair.esm", "Hair - Main.ba2"):
+            (pack / "data" / name).write_text(name)
+        channels = "rgba"
+        for target in ("00005983", "000143A0"):
+            path = REPO / f"fixtures/osf-identity/Packs/lovely-companions/Starfield.esm/{target}.json"
+            shutil.copy(path, pack / "presets")
+            preset = json.loads(path.read_bytes())
+            for phase in ("baseline", "active"):
+                face = original()
+                if phase == "active":
+                    face.update(
+                        generatedFace=True, faceSource=0, hairSource=preset["HeadParts"][0],
+                        headParts=[int(p.split("|")[1], 16) for p in preset["HeadParts"]],
+                        eyes=preset["EyeColor"], hairColor=preset["HairColor"], brows=preset["EyebrowColor"],
+                        skinTone=preset["SkinTone"], teeth=preset["Teeth"], jewelry=preset["JewelryColor"],
+                        facialColor=preset["FacialHairColor"],
+                        weights=[preset["Weight"][k] for k in ("Thin", "Muscular", "Heavy")],
+                        body=preset.get("BodyMorphRegionValues", []), shapes=preset["ShapeBlendData"],
+                        bones=dict(preset["AdditionalSliders"]), groups=preset["Morphs"],
+                        layers=[dict(category=v["Group"], name=v["Name"], type=v["Type"], texture=v["Texture"],
+                                     intensity=round(v["Intensity"] * 128), color=[v["Color"][c] for c in channels])
+                                for v in preset["HeadPartData"]])
+                actor = dict(ref=int("FF" + target[2:], 16), base=int(target, 16), loaded=True, scale=100, appearance=face)
+                self.snapshots[f"{phase}-{target}"] = dict(actors={f"{target}/FF{target[2:]}": actor})
+        self.pack_log(2)
+        return str(pack)
+
+    def pack_log(self, winning, extra=""):
+        (self.root / "active.log").write_text(
+            f"[PackScanner] preset selection overview: {winning} valid, {winning} winning, 0 shadowed\n{extra}"
+            "startup scan complete; overlay runtime armed\n")
+
+    def test_pack_portraits(self):
+        pack = self.setup_pack()
+        report = self.run_mock("normal", 0, "-PackPortraits", pack, "-ReleasePackage", self.release_package())
+        self.assertEqual({v["template"] for v in report["portraits"].values()}, {"00005983", "000143A0"})
+        self.assertIn("2 vanilla and replacement pairs", report["message"])
+        self.assertEqual({d["relative"] for d in json.loads((self.root / "out/dependencies.json").read_bytes())},
+                         {"Hair.esm", "Hair - Main.ba2", r"meshes\actors\sliders.txt"})
+        plugins = next((self.root / "mo/profiles").glob("OSF Identity Testing*/plugins.txt"))
+        self.assertEqual(plugins.read_text().split(), ["*Hair.esm"])
+        self.assertEqual(report["saveCleanup"], "removed")
+
+    def test_pack_portraits_fail_if_one_added_slider_is_lost(self):
+        pack = self.setup_pack()
+        face = self.snapshots["active-00005983"]["actors"]["00005983/FF005983"]["appearance"]
+        lost = max(face["bones"], key=int)
+        self.assertGreater(int(lost), 89)  # Not in the base game.
+        del face["bones"][lost]
+        self.run_mock("normal", 1, "-PackPortraits", pack, "-ReleasePackage", self.release_package())
+        result = json.loads((self.root / "out/portrait-comparison.json").read_bytes())
+        self.assertEqual([list(row["differences"]) for row in result.values() if row["differences"]], [[f"bones.{lost}"]])
+
+    def test_pack_portraits_fail_if_a_preset_is_rejected(self):
+        pack = self.setup_pack()
+        self.pack_log(1, "[PackScanner] preset rejected: code='bone_slider_not_found'\n")
+        report = self.run_mock("normal", 1, "-PackPortraits", pack, "-ReleasePackage", self.release_package())
+        self.assertIn("No preset was rejected", report["message"])
+
+    def test_pack_portraits_refuse_other_plugins(self):
+        pack = self.setup_pack()
+        (Path(pack) / "data/SFSE/Plugins").mkdir(parents=True)
+        (Path(pack) / "data/SFSE/Plugins/Other.dll").touch()
+        report = self.run_mock("normal", 2, "-PackPortraits", pack)
+        self.assertIn("Unexpected dependency file", report["message"])
+
     def test_portraits_reject_unrelated_refresh(self):
         self.setup_portraits()
         report = self.run_mock("wrong-ref", 1, "-StarWarsPortraits")

@@ -5,8 +5,69 @@ $portraitTargets = [ordered]@{
     '000124AD' = 'Ardus-Kaine'
     '0029A8EB' = 'Davits-Draven'
 }
+$portraitPack = 'starwars-test'
+$portraitExtension = '.npc'
+$portraitData = @()
+
+# A private folder holding one pack: presets\<FormID>.json for Starfield.esm NPCs, and
+# data\ with the plugins, archives and loose meshes or textures those presets require.
+function Initialize-PackPortraits([string]$Folder) {
+    $root = (Resolve-Path -LiteralPath $Folder).Path
+    $script:portraitPack = 'portrait-pack'
+    $script:portraitExtension = '.json'
+    $names = @{}
+    $catalog = Join-Path $repoRoot 'tools\pack-maker\catalog.json'
+    if (Test-Path -LiteralPath $catalog) {
+        foreach ($npc in (Read-JsonFile $catalog).npcs) {
+            if ($npc.p -eq 'Starfield.esm') { $names[$npc.id] = $npc.e }
+        }
+    }
+    $script:portraitTargets = [ordered]@{}
+    foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'presets') -File | Sort-Object Name) {
+        if ($file.Name -cnotmatch '^00[0-9A-F]{6}\.json$') { throw "[blocked] Unexpected preset name: $($file.Name)" }
+        $id = $file.BaseName
+        $portraitTargets[$id] = if ($names[$id] -match '^\w+$') { $names[$id] } else { $id }
+    }
+    if ($portraitTargets.Count -notin 1..16) { throw '[blocked] Pack portraits need 1 to 16 presets.' }
+    $data = Join-Path $root 'data'
+    if (Test-Path -LiteralPath $data) {
+        $script:portraitData = @(foreach ($file in Get-ChildItem -LiteralPath $data -Recurse -File) {
+            $relative = [IO.Path]::GetRelativePath($data, $file.FullName)
+            # Never stage another SFSE plugin or script with the pack.
+            if ($relative -notmatch '^([^\\]+\.(esm|ba2)|(meshes|textures)\\.+\.(txt|nif|mesh|morph|dds))$') {
+                throw "[blocked] Unexpected dependency file: $relative"
+            }
+            @{source=$file.FullName; relative=$relative; sha256=(Get-FileHash -LiteralPath $file.FullName).Hash}
+        })
+    }
+}
+
+# Both sessions use the same dependencies, so only the preset changes between them.
+function Add-PortraitDependencies {
+    $plugins = Join-Path $script:ProfileRoot 'plugins.txt'
+    foreach ($file in $portraitData) {
+        $dest = Assert-ChildPath $stagedModDir (Join-Path $stagedModDir $file.relative)
+        $null = [IO.Directory]::CreateDirectory((Split-Path $dest -Parent))
+        [IO.File]::Copy($file.source, $dest, $false)
+        Assert-Test ((Get-FileHash -LiteralPath $dest).Hash -ceq $file.sha256) "Verified private $($file.relative)"
+        if ($file.relative -notlike '*.esm') { continue }
+        if ((Test-Path -LiteralPath $plugins) -and (Select-String -LiteralPath $plugins -SimpleMatch $file.relative -Quiet)) {
+            throw "[blocked] $($file.relative) is already listed in the source profile."
+        }
+        [IO.File]::AppendAllText($plugins, "`r`n*$($file.relative)`r`n")
+    }
+    Write-JsonFile (Join-Path $script:Run.path 'dependencies.json') @($portraitData)
+}
 
 function Copy-IdentityPortraits([string]$Root) {
+    if ($PackPortraits) {
+        $dest = Join-Path $Root "$portraitPack\Starfield.esm"
+        $null = [IO.Directory]::CreateDirectory($dest)
+        foreach ($id in $portraitTargets.Keys) {
+            [IO.File]::Copy((Join-Path $PackPortraits "presets\$id.json"), (Join-Path $dest "$id.json"))
+        }
+        return
+    }
     $relative = 'starwars-test\Starfield.esm'
     $src = Join-Path $script:ModRoot "OSF Identity - Star Wars Test\SFSE\Plugins\OSFIdentity\Packs\$relative"
     $dest = Join-Path $Root $relative
@@ -47,7 +108,7 @@ function Copy-IdentityPortraits([string]$Root) {
 function Find-IdentityPortrait([string]$Text, [string]$Id) {
     # A leveled spawn refreshes a generated base. Pair it with the exact
     # configured template and reference before moving the actor.
-    $pattern = "refreshed actor ref=0x(FF[0-9A-F]{6}) base=0x([0-9A-F]{8}) pack='starwars-test'"
+    $pattern = "refreshed actor ref=0x(FF[0-9A-F]{6}) base=0x([0-9A-F]{8}) pack='$portraitPack'"
     foreach ($m in [regex]::Matches($Text, $pattern)) {
         $actor = $m.Groups[1].Value
         $base = $m.Groups[2].Value
@@ -59,7 +120,7 @@ function Find-IdentityPortrait([string]$Text, [string]$Id) {
 }
 
 function Read-PortraitActor([string]$Id) {
-    $snapshot = Read-IdentitySnapshot 0x29A8EB
+    $snapshot = Read-IdentitySnapshot 0x29A8EB ([string[]]@($portraitTargets.Keys))
     $keys = @($snapshot.actors.Keys | Where-Object { $_ -like "$Id/*" })
     if ($keys.Count -gt 1) { throw "[blocked] Ambiguous portrait target $Id" }
     if (!$keys.Count) { return }
@@ -80,8 +141,13 @@ function Invoke-PortraitSession([string]$Phase) {
         Assert-IdentityLog $startup
         if (!$ReleasePackage) {
             foreach ($id in $portraitTargets.Keys) {
-                Assert-Test ($startup.Contains("preset winner: base=0x$id target Starfield.esm:$id pack='starwars-test' preset='$id.npc'")) "Selected $id"
+                Assert-Test ($startup.Contains("preset winner: base=0x$id target Starfield.esm:$id pack='$portraitPack' preset='$id$portraitExtension'")) "Selected $id"
             }
+        }
+        if ($PackPortraits) {
+            $n = $portraitTargets.Count
+            Assert-Test (!$startup.Contains('[PackScanner] preset rejected')) 'No preset was rejected'
+            Assert-Test ($startup.Contains("preset selection overview: $n valid, $n winning, 0 shadowed")) "Selected all $n presets"
         }
     }
     if ($LodgePortraits) {
@@ -126,7 +192,7 @@ function Invoke-PortraitSession([string]$Phase) {
             $null = Wait-Observed "Fresh actor and completed textures for $name" {
                 $text = Read-SharedText $log
                 Assert-IdentityLog $text
-                if ($text.StartsWith($before) -and $text.Contains("face-texture publication barrier cleared for base=0x$id pack='starwars-test'")) {
+                if ($text.StartsWith($before) -and $text.Contains("face-texture publication barrier cleared for base=0x$id pack='$portraitPack'")) {
                     Find-IdentityPortrait $text.Substring($before.Length) $id
                 }
             } { param($sample) $sample -and $sample.ref -ceq $ref -and $sample.base -ceq $base } 25
@@ -207,5 +273,5 @@ function Invoke-IdentityPortraits {
     if (!$json -or $code -notin 0,1) { throw '[blocked] Incomplete portrait comparison.' }
     $comparison = $json -join [Environment]::NewLine | ConvertFrom-Json -AsHashtable
     Write-JsonFile (Join-Path $script:Run.path 'portrait-comparison.json') $comparison
-    Assert-Test ($code -eq 0) 'Matched skin tones, face layers, shape values, hair and eyes' $comparison
+    Assert-Test ($code -eq 0) 'Live faces matched the preset values' $comparison
 }

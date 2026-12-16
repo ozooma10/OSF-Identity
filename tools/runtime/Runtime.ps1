@@ -135,9 +135,12 @@ function Read-IdentitySnapshot([int]$TemplateID=0x124AD, [string[]]$Targets) {
             if ($view.Capacity -ne 1MB -or $view.ReadInt32(0) -notin @(0,3)) { throw '[blocked] Observer unavailable.' }
             $deadline = [Environment]::TickCount64 + 5000
             $view.Write(4, $TemplateID)
-            if (!$TemplateID) {
-                if ($Targets.Count -ne 16) { throw '[blocked] Missing mixed crowd targets.' }
-                for ($i=0; $i -lt 16; $i++) { $view.Write(16+4*$i, [Convert]::ToInt32($Targets[$i],16)) }
+            if (!$TemplateID -and $Targets.Count -ne 16) { throw '[blocked] Missing mixed crowd targets.' }
+            if ($Targets) {
+                if ($Targets.Count -gt 16) { throw '[blocked] The observer accepts 16 targets.' }
+                for ($i=0; $i -lt 16; $i++) {
+                    $view.Write(16+4*$i, $(if ($i -lt $Targets.Count) { [Convert]::ToInt32($Targets[$i],16) } else { 0 }))
+                }
             }
             $view.Write(8, [long]$deadline)
             [Threading.Thread]::MemoryBarrier()

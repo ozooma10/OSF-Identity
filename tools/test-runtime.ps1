@@ -9,6 +9,7 @@ param(
     [string]$ReleasePackage,
     [string]$CompatibilityMaster,
     [switch]$StarWarsPortraits,
+    [string]$PackPortraits,
     [switch]$LodgePortraits,
     [ValidateSet('Blake','Tint')][string]$DavitsSkinControl,
     [ValidateSet('Off','Empty','Vanilla','On','ScaleEmpty','ScaleActive','ScaleTrace', IgnoreCase=$false)][string]$CityFrames,
@@ -106,7 +107,7 @@ function Add-HighContrastAvmLayers([string]$SourcePath, [string]$DestPath) {
 
 function Stage-IdentityPacks([string]$PacksRoot) {
     [IO.Directory]::CreateDirectory($PacksRoot) | Out-Null
-    if ($StarWarsPortraits) {
+    if ($portraits) {
         Copy-IdentityPortraits $PacksRoot
         return
     }
@@ -186,7 +187,8 @@ $TranslationRegistration = $false
 . (Join-Path $PSScriptRoot 'runtime\Performance.ps1')
 . (Join-Path $PSScriptRoot 'runtime\City.ps1')
 . (Join-Path $PSScriptRoot 'runtime\Compatibility.ps1')
-if ($StarWarsPortraits) { . (Join-Path $PSScriptRoot 'runtime\Portraits.ps1') }
+$portraits = $StarWarsPortraits -or $PackPortraits
+if ($portraits) { . (Join-Path $PSScriptRoot 'runtime\Portraits.ps1') }
 
 $saveOwner = $null
 $script:SaveRoot = $null
@@ -218,15 +220,17 @@ try {
     $script:Run.lifecycleRequested = [bool]$Lifecycle
     $optimized = [bool]($ReleasePackage -or $ProfileHash)
     $scale = $CityFrames -like 'Scale*'
-    if ($LodgePortraits -and (!$StarWarsPortraits -or $DavitsSkinControl)) {
-        throw '[blocked] Lodge portraits require StarWarsPortraits with the normal presets.'
+    if ($PackPortraits -and $StarWarsPortraits) { throw '[blocked] Choose one portrait pack.' }
+    if ($LodgePortraits -and (!$portraits -or $DavitsSkinControl)) {
+        throw '[blocked] Lodge portraits require StarWarsPortraits or PackPortraits with the normal presets.'
     }
     if ($DavitsSkinControl -and !$StarWarsPortraits) { throw '[blocked] Skin control requires StarWarsPortraits.' }
-    if ($StarWarsPortraits) {
+    if ($portraits) {
         if ($CompatibilityMaster -or $CityFrames -or $ControlForRun -or $ProfileHash -or
             $SarahPreset -ne 'Smoke' -or $Lifecycle -or $AllSaveTypes -or $SkipRevertCheck) {
             throw '[blocked] Portraits require a standalone debug or release session.'
         }
+        if ($PackPortraits) { Initialize-PackPortraits $PackPortraits }
         $script:Run.revertRequested = $false
     }
     if ($CompatibilityMaster) {
@@ -357,6 +361,7 @@ try {
     }
     Copy-Tree $autoLoadSource $stagedModDir
     if ($HanaAssets) { Add-IdentityHairAssets $HanaAssets $hairFiles }
+    if ($PackPortraits) { Add-PortraitDependencies }
 
     $pluginsDir = Join-Path $stagedModDir 'SFSE\Plugins'
     [IO.Directory]::CreateDirectory($pluginsDir) | Out-Null
@@ -391,6 +396,11 @@ try {
         Set-IniValue (Join-Path $script:ProfileRoot $iniName) 'General' 'sLocalSavePath' $saveRelPath
     }
     Set-IniValue (Join-Path $script:ProfileRoot 'StarfieldCustom.ini') 'Camera' 'bDisableAutoVanityMode' '1'
+    if ($PackPortraits) {
+        # Loose dependency files must override the game's archives.
+        Set-IniValue (Join-Path $script:ProfileRoot 'StarfieldCustom.ini') 'Archive' 'bInvalidateOlderFiles' '1'
+        Set-IniValue (Join-Path $script:ProfileRoot 'StarfieldCustom.ini') 'Archive' 'sResourceDataDirsFinal' ''
+    }
     $prefsIni = Join-Path $script:ProfileRoot 'StarfieldPrefs.ini'
     foreach ($key in @('bSaveOnPause', 'bSaveOnTravel', 'bSaveOnWait', 'bSaveOnRest')) {
         Set-IniValue $prefsIni 'GamePlay' $key '0'
@@ -409,7 +419,7 @@ try {
         [IO.Directory]::CreateDirectory((Join-Path $script:FixtureRoot 'settings-values')) | Out-Null
     }
 
-    if ($StarWarsPortraits) {
+    if ($portraits) {
         Invoke-IdentityPortraits
     } elseif ($CompatibilityMaster) {
         Invoke-IdentityCompatibility
@@ -661,10 +671,10 @@ try {
         }
     }
 
-    if ($StarWarsPortraits) {
+    if ($portraits) {
         $outcome = 'passed'
         $message = if ($DavitsSkinControl) { "Captured Davits ($DavitsSkinControl control) and three unchanged presets. Inspect the PNGs." }
-            else { 'Four vanilla and replacement pairs captured. Live face values matched the presets. Review PNGs for visual quality.' }
+            else { "$($portraitTargets.Count) vanilla and replacement pairs captured. Live face values matched the presets. Review PNGs for visual quality." }
     } elseif ($CompatibilityMaster) {
         $outcome = 'passed'
         $message = 'Verified small and medium masters, custom race and replacement semantics.'

@@ -1,12 +1,14 @@
-"""Replay the paired portrait captures against the four staged CharGenMenu exports."""
+"""Replay the paired portrait captures against the staged presets."""
 import json
 import math
 from pathlib import Path
 import sys
 
 if __package__:
+    from . import nexus
     from .compare import digest, require, validate_appearance
 else:
+    import nexus
     from compare import digest, require, validate_appearance
 
 
@@ -32,12 +34,25 @@ def compare_face(preset, before, after):
                 layerCounts=[len(before["layers"]), len(after["layers"])])
 
 
+def compare_pack(preset, template, before, after, base):
+    """Check every value of a CharGenMenu JSON, including sliders added by other mods."""
+    differences = nexus.compare_preset(preset, after, face_source=0 if base == template else template)
+    changed = sorted(k for k in before if before[k] != after[k])
+    return dict(checks=dict(preset=not differences, changed=bool(set(changed) - {"faceSource", "generatedFace"})),
+                differences=differences, changed=changed)
+
+
 def score(folder):
     def read(relative):
         return json.loads((folder / relative).read_text(encoding="utf-8-sig"))
 
     phases = ("baseline", "active")
     records = [read(f"appearances/{phase}-portraits.json") for phase in phases]
+    targets = TARGETS
+    pack = folder / "packs/portrait-pack/Starfield.esm"
+    if pack.is_dir():
+        targets = {name: row["template"] for name, row in records[0]["actors"].items()}
+        require(targets and sorted(targets.values()) == sorted(p.stem for p in pack.iterdir()), "Wrong portrait targets")
     a, b = (r["session"] for r in records)
     require(a["run"] == b["run"] and a["session"] != b["session"] and a["processStart"] != b["processStart"]
             and not a["identity"] and digest(b["identity"]) and
@@ -45,10 +60,10 @@ def score(folder):
     require(records[0]["cell"] == records[1]["cell"] != 0 and all(
         abs(records[0]["position"][k] - records[1]["position"][k]) < 0.01 for k in "xyz"), "Different scene")
     for phase, record in zip(phases, records):
-        require(record["session"]["phase"] == phase and record["actors"].keys() == TARGETS.keys(),
+        require(record["session"]["phase"] == phase and record["actors"].keys() == targets.keys(),
                 f"Incomplete {phase}")
     result = {}
-    for name, target in TARGETS.items():
+    for name, target in targets.items():
         faces = []
         for record in records:
             row = record["actors"][name]
@@ -58,6 +73,10 @@ def score(folder):
                     f"Wrong actor for {name}")
             validate_appearance(actor["appearance"], name)
             faces.append(actor["appearance"])
+        if pack.is_dir():
+            result[name] = compare_pack(read(f"packs/portrait-pack/Starfield.esm/{target}.json"), int(target, 16),
+                                        *faces, records[1]["actors"][name]["observed"]["base"])
+            continue
         preset = read(f"packs/starwars-test/Starfield.esm/{target}.npc")
         result[name] = compare_face(preset, *faces)
     return result

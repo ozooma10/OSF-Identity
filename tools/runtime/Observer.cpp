@@ -210,9 +210,8 @@ namespace IdentityObserver
         return refs;
     }
 
-    // The four portraits include direct NPCs and generated leveled bases.
-    // Identify the latter by their template even with Identity absent.
-    constexpr std::array<ID, 4> portraitTargets{ 0x124A4, 0x124B8, 0x124AD, 0x29A8EB };
+    // Portraits include direct NPCs and generated leveled bases. The runner lists
+    // the templates. Identify a generated base by its template even with Identity absent.
     constexpr ID portraitRequest = 0x29A8EB;
 
     Snapshot Observe(ID templateID)
@@ -259,6 +258,30 @@ namespace IdentityObserver
             }
             return snapshot;
         }
+        using Original = RE::TESBoundObject* (*)(RE::ExtraDataList*);
+        static REL::Relocation<Original> original{ REL::ID(44957) };
+        std::array<ID, 16> targets{};
+        if (!templateID || templateID == portraitRequest) std::memcpy(targets.data(), box->data, sizeof(targets));
+        if (templateID == portraitRequest) {
+            for (auto id : CreatedActors(*cell)) {
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
+                if (!actor || actor->parentCell != cell) continue;
+                const auto object = actor->GetBaseObject();
+                auto* npc = object ? object->As<RE::TESNPC>() : nullptr;
+                if (!npc) continue;
+                auto source = npc->GetFormID();
+                if (npc->IsCreated()) {
+                    if (!actor->extraDataList) continue;
+                    auto* form = original(actor->extraDataList.get());
+                    if (!form) continue;
+                    source = form->GetFormID();
+                }
+                if (std::ranges::find(targets, source) == targets.end()) continue;
+                if (snapshot.actors.size() >= targets.size()) throw std::runtime_error("Too many portrait actors");
+                snapshot.actors.emplace(std::format("{:08X}/{:08X}", source, id), Sample(*actor, *npc));
+            }
+            return snapshot;
+        }
         if (auto* fault = RE::TESForm::LookupByID<RE::TESNPC>(0x124A4))
             snapshot.timeoutBaseGenerated = (fault->actorData.actorBaseFlags.underlying() & 0x8000U) != 0;
         for (const auto& [name, id] : { std::pair{ "sarah", 0x5986U }, { "andreja", 0x59A9U } }) {
@@ -274,30 +297,6 @@ namespace IdentityObserver
                 snapshot.actors.emplace(name, ActorSample{ 0, id, 0, false, ReadAppearance(*npc) });
         }
 
-        using Original = RE::TESBoundObject* (*)(RE::ExtraDataList*);
-        static REL::Relocation<Original> original{ REL::ID(44957) };
-        if (templateID == portraitRequest) {
-            for (auto id : CreatedActors(*cell)) {
-                auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
-                if (!actor || actor->parentCell != cell) continue;
-                const auto object = actor->GetBaseObject();
-                auto* npc = object ? object->As<RE::TESNPC>() : nullptr;
-                if (!npc) continue;
-                auto source = npc->GetFormID();
-                if (npc->IsCreated()) {
-                    if (!actor->extraDataList) continue;
-                    auto* form = original(actor->extraDataList.get());
-                    if (!form) continue;
-                    source = form->GetFormID();
-                }
-                if (std::ranges::find(portraitTargets, source) == portraitTargets.end()) continue;
-                if (snapshot.actors.size() >= 16) throw std::runtime_error("Too many portrait actors");
-                snapshot.actors.emplace(std::format("{:08X}/{:08X}", source, id), Sample(*actor, *npc));
-            }
-            return snapshot;
-        }
-        std::array<ID, 16> targets{};
-        if (!templateID) std::memcpy(targets.data(), box->data, sizeof(targets));
         for (auto id : CreatedActors(*cell)) {
             auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
             if (!actor || actor->parentCell != cell || !actor->extraDataList) continue;
