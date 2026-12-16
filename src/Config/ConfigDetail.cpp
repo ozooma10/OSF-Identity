@@ -45,8 +45,9 @@ namespace Config::Detail
             !std::ranges::all_of(a_name, [](const unsigned char a_ch) { return a_ch >= 0x20 && a_ch != 0x7F; })) {
             return false;
         }
-        const auto folded = Util::FoldASCII(a_name);
-        return folded.ends_with(".esm") || folded.ends_with(".esp") || folded.ends_with(".esl");
+        return Util::EndsWithASCIIFolded(a_name, ".esm") ||
+               Util::EndsWithASCIIFolded(a_name, ".esp") ||
+               Util::EndsWithASCIIFolded(a_name, ".esl");
     }
 
     bool ParseLocalFormID(const std::string_view a_text, std::uint32_t& a_out)
@@ -63,16 +64,36 @@ namespace Config::Detail
         return true;
     }
 
-    std::optional<PresetSourceFormat> PresetFormatFromExtension(const std::filesystem::path& a_path)
+    std::optional<PresetSourceFormat> PresetFormatFromFilename(const std::string_view a_filename) noexcept
     {
-        const auto extension = Util::FoldASCII(a_path.extension().string());
-        if (extension == ".npc") {
+        if (Util::EndsWithASCIIFolded(a_filename, ".npc")) {
             return PresetSourceFormat::kCkNpc;
         }
-        if (extension == ".json") {
+        if (Util::EndsWithASCIIFolded(a_filename, ".json")) {
             return PresetSourceFormat::kCharGenJson;
         }
         return std::nullopt;
+    }
+
+    std::optional<PresetSourceFormat> PresetFormatFromExtension(const std::filesystem::path& a_path)
+    {
+#ifdef _WIN32
+        const auto& native = a_path.native();
+        const auto dot = native.rfind(L'.');
+        if (dot == std::wstring::npos) {
+            return std::nullopt;
+        }
+        const auto* ext = native.c_str() + dot;
+        if (::_wcsicmp(ext, L".npc") == 0) {
+            return PresetSourceFormat::kCkNpc;
+        }
+        if (::_wcsicmp(ext, L".json") == 0) {
+            return PresetSourceFormat::kCharGenJson;
+        }
+        return std::nullopt;
+#else
+        return PresetFormatFromFilename(a_path.filename().string());
+#endif
     }
 
     bool ValidatePresetFile(const std::filesystem::path& a_packPath, const std::filesystem::path& a_candidatePath, std::filesystem::path& a_out, std::string& a_error)

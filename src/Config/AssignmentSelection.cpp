@@ -3,65 +3,84 @@
 #include "Util/String.h"
 
 #include <algorithm>
-#include <map>
+#include <array>
 
 namespace Config
 {
     namespace
     {
-        [[nodiscard]] bool IdentityLess(const ResolvedAssignmentIdentity& a_left, const ResolvedAssignmentIdentity& a_right)
+        [[nodiscard]] bool IdentityLess(const ResolvedAssignmentIdentity& a_left, const ResolvedAssignmentIdentity& a_right) noexcept
         {
-            const auto leftPack = Util::FoldASCII(a_left.packID);
-            const auto rightPack = Util::FoldASCII(a_right.packID);
-            if (leftPack != rightPack) {
-                return leftPack < rightPack;
+            if (const int cmp = Util::CompareASCIIFolded(a_left.packID, a_right.packID); cmp != 0) {
+                return cmp < 0;
             }
             if (a_left.packID != a_right.packID) {
                 return a_left.packID < a_right.packID;
             }
 
-            const auto leftPlugin = Util::FoldASCII(a_left.plugin);
-            const auto rightPlugin = Util::FoldASCII(a_right.plugin);
-            if (leftPlugin != rightPlugin) {
-                return leftPlugin < rightPlugin;
+            if (const int cmp = Util::CompareASCIIFolded(a_left.plugin, a_right.plugin); cmp != 0) {
+                return cmp < 0;
             }
             if (a_left.plugin != a_right.plugin) {
                 return a_left.plugin < a_right.plugin;
             }
             return a_left.localFormID < a_right.localFormID;
         }
+
+        struct CandidateKey
+        {
+            std::uint32_t baseFormID;
+            std::size_t index;
+        };
     }
 
     AssignmentSelectionResult SelectAlphabeticalAssignments(const std::span<const ResolvedAssignmentIdentity> a_candidates)
     {
-        std::map<std::uint32_t, std::vector<std::size_t>> groups;
-        for (std::size_t i = 0; i < a_candidates.size(); ++i) {
-            groups[a_candidates[i].baseFormID].push_back(i);
+        AssignmentSelectionResult result;
+        const auto count = a_candidates.size();
+        if (count == 0) {
+            return result;
         }
 
-        AssignmentSelectionResult result;
-        result.winnerIndices.reserve(groups.size());
-        result.winnerForCandidate.resize(a_candidates.size());
+        constexpr std::size_t kStackCapacity = 64;
+        std::array<CandidateKey, kStackCapacity> stackBuffer;
+        std::vector<CandidateKey> heapBuffer;
+        std::span<CandidateKey> keys;
+        if (count <= kStackCapacity) {
+            keys = std::span<CandidateKey>{ stackBuffer.data(), count };
+        } else {
+            heapBuffer.resize(count);
+            keys = heapBuffer;
+        }
 
-        for (auto& [baseFormID, indices] : groups) {
-            static_cast<void>(baseFormID);
-            std::ranges::sort(indices, [&](const auto a_left, const auto a_right) {
-                const auto& left = a_candidates[a_left];
-                const auto& right = a_candidates[a_right];
-                if (IdentityLess(left, right)) {
-                    return true;
-                }
-                if (IdentityLess(right, left)) {
-                    return false;
-                }
-                return a_left < a_right;
-            });
+        for (std::size_t i = 0; i < count; ++i) {
+            keys[i] = CandidateKey{ a_candidates[i].baseFormID, i };
+        }
 
-            const auto winner = indices.front();
-            result.winnerIndices.push_back(winner);
-            for (const auto index : indices) {
-                result.winnerForCandidate[index] = winner;
+        std::ranges::sort(keys, [](const CandidateKey& a_left, const CandidateKey& a_right) noexcept {
+            return a_left.baseFormID != a_right.baseFormID
+                ? a_left.baseFormID < a_right.baseFormID
+                : a_left.index < a_right.index;
+        });
+
+        result.winnerForCandidate.resize(count);
+        result.winnerIndices.reserve(count);
+
+        for (std::size_t groupStart = 0; groupStart < count;) {
+            const auto baseFormID = keys[groupStart].baseFormID;
+            std::size_t winner = keys[groupStart].index;
+            std::size_t groupEnd = groupStart + 1;
+            for (; groupEnd < count && keys[groupEnd].baseFormID == baseFormID; ++groupEnd) {
+                const auto index = keys[groupEnd].index;
+                if (IdentityLess(a_candidates[index], a_candidates[winner])) {
+                    winner = index;
+                }
             }
+            result.winnerIndices.push_back(winner);
+            for (std::size_t k = groupStart; k < groupEnd; ++k) {
+                result.winnerForCandidate[keys[k].index] = winner;
+            }
+            groupStart = groupEnd;
         }
         return result;
     }

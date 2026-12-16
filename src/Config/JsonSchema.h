@@ -2,12 +2,47 @@
 
 #include <glaze/glaze.hpp>
 
-#include <map>
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
 
 // schema for CK .npc and CharGenMenu v2 .json preset files
 // member names match JSON keys exactly
 namespace Config::Schema
 {
+    // Contiguous associative container satisfying glz::readable_map_t without
+    // per-entry tree-node heap allocations, while preserving last-key-wins semantics
+    // and allowing keys to be moved out during normalization.
+    template <class T>
+    struct FlatObject
+    {
+        using key_type = std::string;
+        using mapped_type = T;
+        using value_type = std::pair<std::string, T>;
+
+        std::vector<value_type> entries;
+
+        T& operator[](const std::string& a_key)
+        {
+            for (auto& [key, val] : entries) {
+                if (key.size() == a_key.size() && key == a_key) {
+                    return val;
+                }
+            }
+            return entries.emplace_back(a_key, T{}).second;
+        }
+
+        auto begin() noexcept { return entries.begin(); }
+        auto end() noexcept { return entries.end(); }
+        auto begin() const noexcept { return entries.begin(); }
+        auto end() const noexcept { return entries.end(); }
+        [[nodiscard]] std::size_t size() const noexcept { return entries.size(); }
+        [[nodiscard]] bool empty() const noexcept { return entries.empty(); }
+    };
+
+    static_assert(glz::readable_map_t<FlatObject<double>>);
+
     struct Weights
     {
         double x{ 0.0 };
@@ -117,7 +152,7 @@ namespace Config::Schema
 
     struct CharGenJsonPreset
     {
-        std::map<std::string, double> AdditionalSliders;
+        FlatObject<double> AdditionalSliders;
         std::optional<std::vector<double>> BodyMorphRegionValues;
         std::vector<std::string> Dependencies;
         std::string EyeColor;
@@ -128,11 +163,11 @@ namespace Config::Schema
         std::vector<CharGenHeadPartData> HeadPartData;
         std::vector<std::string> HeadParts;
         std::string JewelryColor;
-        std::map<std::string, std::map<std::string, double>> Morphs;
+        FlatObject<FlatObject<double>> Morphs;
         std::string Name;
         std::int64_t Pronoun{ 0 };
         std::string Race;
-        std::map<std::string, double> ShapeBlendData;
+        FlatObject<double> ShapeBlendData;
         std::int64_t SkinTone{ 0 };
         std::string Teeth;
         std::int64_t Version{ 0 };

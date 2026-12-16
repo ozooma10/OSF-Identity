@@ -16,5 +16,7 @@ namespace Config::Detail
 
     [[nodiscard]] std::optional<PresetSourceFormat> PresetFormatFromExtension(const std::filesystem::path& a_path);
 
+    [[nodiscard]] std::optional<PresetSourceFormat> PresetFormatFromFilename(std::string_view a_filename) noexcept;
+
     [[nodiscard]] bool ValidatePresetFile(const std::filesystem::path& a_packPath, const std::filesystem::path& a_candidatePath, std::filesystem::path& a_out, std::string& a_error);
 }

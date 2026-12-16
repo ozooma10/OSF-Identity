@@ -3,16 +3,26 @@
 #include "JsonSchema.h"
 #include "Util/String.h"
 
+#ifdef _WIN32
+#    ifndef NOMINMAX
+#        define NOMINMAX
+#    endif
+#    ifndef WIN32_LEAN_AND_MEAN
+#        define WIN32_LEAN_AND_MEAN
+#    endif
+#    include <Windows.h>
+#else
+#    include <fstream>
+#    include <system_error>
+#endif
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <fstream>
 #include <format>
 #include <limits>
 #include <ranges>
 #include <string>
-#include <system_error>
-#include <unordered_set>
 #include <utility>
 
 namespace Config
@@ -106,46 +116,90 @@ namespace Config
             return true;
         }
 
-        bool ReadStringArray(const std::vector<std::string>& a_items, std::vector<std::string>& a_out, Validator& a_validator, const std::string_view a_context)
+        bool IsValidTexturePath(const std::string_view a_raw) noexcept
+        {
+            constexpr std::string_view kPrefix = "textures/";
+            constexpr std::string_view kSuffix = ".dds";
+            const auto len = a_raw.size();
+            if (len < kPrefix.size() + kSuffix.size()) {
+                return false;
+            }
+            const auto norm = [](const char a_ch) noexcept -> char {
+                return a_ch == '\\' ? '/' : Util::ToLowerASCII(a_ch);
+            };
+            for (std::size_t i = 0; i < kPrefix.size(); ++i) {
+                if (norm(a_raw[i]) != kPrefix[i]) {
+                    return false;
+                }
+            }
+            for (std::size_t i = 0; i < kSuffix.size(); ++i) {
+                if (norm(a_raw[len - kSuffix.size() + i]) != kSuffix[i]) {
+                    return false;
+                }
+            }
+            for (std::size_t i = 0; i < len; ++i) {
+                const char c = norm(a_raw[i]);
+                if (c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+                    return false;
+                }
+                if (c == '/' && i + 1 < len) {
+                    const char next = norm(a_raw[i + 1]);
+                    if (next == '/') {
+                        return false;
+                    }
+                    if (next == '.') {
+                        if (i + 2 < len && norm(a_raw[i + 2]) == '/') {
+                            return false;
+                        }
+                        if (i + 3 < len && norm(a_raw[i + 2]) == '.' && norm(a_raw[i + 3]) == '/') {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+
+        bool ReadStringArray(std::vector<std::string>&& a_items, std::vector<std::string>& a_out, Validator& a_validator, const std::string_view a_context)
         {
             for (const auto& item : a_items) {
                 if (!a_validator.Str(item, a_context)) {
                     return false;
                 }
             }
-            a_out = a_items;
+            a_out = std::move(a_items);
             return true;
         }
 
-        bool ReadNamedMorphs(const std::vector<Schema::NamedMorph>& a_items, std::vector<PresetNamedMorph>& a_out, Validator& a_validator)
+        bool ReadNamedMorphs(std::vector<Schema::NamedMorph>&& a_items, std::vector<PresetNamedMorph>& a_out, Validator& a_validator)
         {
             a_out.reserve(a_items.size());
-            for (const auto& item : a_items) {
+            for (auto& item : a_items) {
                 if (!a_validator.Str(item.Name, "facial morph name", false) ||
                     !a_validator.Bounded(item.Value, 0.0, 1.0, "facial morph value")) {
                     return false;
                 }
-                a_out.push_back(PresetNamedMorph{ .name = item.Name, .value = item.Value });
+                a_out.push_back(PresetNamedMorph{ .name = std::move(item.Name), .value = item.Value });
             }
             return true;
         }
 
-        bool ReadBoneRegions(const std::vector<Schema::BoneRegion>& a_items, std::vector<PresetBoneRegion>& a_out, Validator& a_validator)
+        bool ReadBoneRegions(std::vector<Schema::BoneRegion>&& a_items, std::vector<PresetBoneRegion>& a_out, Validator& a_validator)
         {
             a_out.reserve(a_items.size());
-            for (const auto& item : a_items) {
+            for (auto& item : a_items) {
                 if (!a_validator.RuntimeID(item.RegionID, "RegionID")) {
                     return false;
                 }
                 PresetBoneRegion decoded;
                 decoded.regionID = DecodeRuntimeID(item.RegionID);
                 decoded.sliders.reserve(item.SlidersA.size());
-                for (const auto& slider : item.SlidersA) {
+                for (auto& slider : item.SlidersA) {
                     if (!a_validator.Str(slider.GroupName, "slider group") || !a_validator.RuntimeID(slider.ID, "slider ID") || !a_validator.Bounded(slider.Value, -1.0, 1.0, "bone slider value")) {
                         return false;
                     }
                     decoded.sliders.push_back(PresetBoneSlider{
-                        .groupName = slider.GroupName,
+                        .groupName = std::move(slider.GroupName),
                         .id = DecodeRuntimeID(slider.ID),
                         .value = slider.Value });
                 }
@@ -154,10 +208,10 @@ namespace Config
             return true;
         }
 
-        bool ReadTintLayers(const std::vector<Schema::TintLayer>& a_items, std::vector<PresetTintLayer>& a_out, Validator& a_validator, const bool a_charGenMenu)
+        bool ReadTintLayers(std::vector<Schema::TintLayer>&& a_items, std::vector<PresetTintLayer>& a_out, Validator& a_validator, const bool a_charGenMenu)
         {
             a_out.reserve(a_items.size());
-            for (const auto& item : a_items) {
+            for (auto& item : a_items) {
                 if (!a_validator.Str(item.Name, "tint layer name", false) ||
                     !a_validator.Str(item.ModulationValue.Value, "tint layer ModulationValue") ||
                     !a_validator.Str(item.Value.Value, "tint layer Value") ||
@@ -166,9 +220,9 @@ namespace Config
                 }
 
                 PresetTintLayer decoded{
-                    .name = item.Name,
-                    .value = item.Value.Value,
-                    .modulationValue = item.ModulationValue.Value,
+                    .name = std::move(item.Name),
+                    .value = std::move(item.Value.Value),
+                    .modulationValue = std::move(item.ModulationValue.Value),
                     .customColor = std::nullopt,
                     .materialType = std::nullopt,
                     .texturePath = std::nullopt };
@@ -204,22 +258,18 @@ namespace Config
             return true;
         }
 
-        bool ReadCharGenTintLayers(const std::vector<Schema::CharGenHeadPartData>& a_items, std::vector<PresetTintLayer>& a_out, Validator& a_validator)
+        bool ReadCharGenTintLayers(std::vector<Schema::CharGenHeadPartData>&& a_items, std::vector<PresetTintLayer>& a_out, Validator& a_validator)
         {
             a_out.reserve(a_items.size());
-            for (const auto& item : a_items) {
-                if (!a_validator.Str(item.Group, "HeadPartData.Group", false) || !a_validator.Str(item.Name, "HeadPartData.Name", false) || !a_validator.Str(item.Texture, "HeadPartData.Texture", false) || 
-                !a_validator.Bounded(item.Intensity, 0.0, 1.0, "HeadPartData.Intensity") || item.Type < 1 || item.Type > 2) {
+            for (auto& item : a_items) {
+                if (!a_validator.Str(item.Group, "HeadPartData.Group", false) || !a_validator.Str(item.Name, "HeadPartData.Name", false) || !a_validator.Str(item.Texture, "HeadPartData.Texture", false) ||
+                    !a_validator.Bounded(item.Intensity, 0.0, 1.0, "HeadPartData.Intensity") || item.Type < 1 || item.Type > 2) {
                     if (item.Type < 1 || item.Type > 2) {
                         a_validator.Fail("unsupported_value", "HeadPartData.Type must be 1 (simple) or 2 (complex)");
                     }
                     return false;
                 }
-                auto path = Util::FoldASCII(item.Texture);
-                std::ranges::replace(path, '\\', '/');
-                if (!path.starts_with("textures/") || !path.ends_with(".dds") ||
-                    path.find_first_of(":*?\"<>|") != std::string::npos || path.contains("/../") ||
-                    path.contains("/./") || path.contains("//")) {
+                if (!IsValidTexturePath(item.Texture)) {
                     return a_validator.Fail("invalid_texture_path", "HeadPartData.Texture must be a relative textures/ DDS path");
                 }
                 if (!a_validator.Index(item.Color.r, 255, "HeadPartData.Color.r") || !a_validator.Index(item.Color.g, 255, "HeadPartData.Color.g") || !a_validator.Index(item.Color.b, 255, "HeadPartData.Color.b") ||
@@ -234,8 +284,8 @@ namespace Config
                 }
 
                 a_out.push_back(PresetTintLayer{
-                    .name = item.Group,
-                    .value = item.Name,
+                    .name = std::move(item.Group),
+                    .value = std::move(item.Name),
                     .modulationValue = {},
                     .customColor = PresetCustomColor{
                         .red = static_cast<std::uint8_t>(item.Color.r),
@@ -243,7 +293,7 @@ namespace Config
                         .blue = static_cast<std::uint8_t>(item.Color.b),
                         .rough = static_cast<std::uint8_t>(item.Color.a) },
                     .materialType = static_cast<std::uint32_t>(item.Type),
-                    .texturePath = item.Texture,
+                    .texturePath = std::move(item.Texture),
                     .packedIntensity = static_cast<std::uint32_t>(packed) });
             }
             return true;
@@ -284,14 +334,14 @@ namespace Config
             return result;
         }
 
-        preset.browHairColor = document.BrowHairColor;
-        preset.eyeColor = document.EyeColor;
-        preset.facialHairColor = document.FacialHairColor;
-        preset.hairColor = document.HairColor;
-        preset.jewelryColor = document.JewelryColor;
-        preset.npcFormEditorID = document.NPCFormEditorID;
-        preset.raceFormID = document.RaceFormID;
-        preset.teethCustomization = document.TeethCustomization;
+        preset.browHairColor = std::move(document.BrowHairColor);
+        preset.eyeColor = std::move(document.EyeColor);
+        preset.facialHairColor = std::move(document.FacialHairColor);
+        preset.hairColor = std::move(document.HairColor);
+        preset.jewelryColor = std::move(document.JewelryColor);
+        preset.npcFormEditorID = std::move(document.NPCFormEditorID);
+        preset.raceFormID = std::move(document.RaceFormID);
+        preset.teethCustomization = std::move(document.TeethCustomization);
         preset.skinTone = static_cast<std::uint8_t>(static_cast<std::uint32_t>(document.SkinTone));
 
         if (document.Sex == "Female") {
@@ -307,13 +357,12 @@ namespace Config
             validator.Fail("count_out_of_range", "BodyMorphRegionValuesA must be empty or contain exactly five values for CK 1.16.244");
             return result;
         }
-        preset.bodyMorphRegionValues.reserve(document.BodyMorphRegionValuesA.size());
         for (const auto value : document.BodyMorphRegionValuesA) {
             if (!validator.Bounded(value, 0.0, 1.0, "body morph region value")) {
                 return result;
             }
-            preset.bodyMorphRegionValues.push_back(value);
         }
+        preset.bodyMorphRegionValues = std::move(document.BodyMorphRegionValuesA);
 
         if (!validator.Bounded(document.MorphWeights.x, 0.0, 1.0, "MorphWeights.x") ||
             !validator.Bounded(document.MorphWeights.y, 0.0, 1.0, "MorphWeights.y") ||
@@ -324,11 +373,11 @@ namespace Config
                                                   .y = document.MorphWeights.y,
                                                   .z = document.MorphWeights.z };
 
-        if (!ReadStringArray(document.MiscHeadPartsA, preset.miscHeadParts, validator, "MiscHeadPartsA") ||
-            !ReadStringArray(document.UniqueHeadPartsA, preset.uniqueHeadParts, validator,  "UniqueHeadPartsA") ||
-            !ReadNamedMorphs(document.FacialMorphSliderDataA, preset.facialMorphSliders, validator) ||
-            !ReadBoneRegions(document.FacialBoneRegionDataA, preset.facialBoneRegions, validator) ||
-            !ReadTintLayers(document.PostBlendFaceCustomization.LayersA, preset.postBlendLayers, validator, isCharGenMenu)) {
+        if (!ReadStringArray(std::move(document.MiscHeadPartsA), preset.miscHeadParts, validator, "MiscHeadPartsA") ||
+            !ReadStringArray(std::move(document.UniqueHeadPartsA), preset.uniqueHeadParts, validator, "UniqueHeadPartsA") ||
+            !ReadNamedMorphs(std::move(document.FacialMorphSliderDataA), preset.facialMorphSliders, validator) ||
+            !ReadBoneRegions(std::move(document.FacialBoneRegionDataA), preset.facialBoneRegions, validator) ||
+            !ReadTintLayers(std::move(document.PostBlendFaceCustomization.LayersA), preset.postBlendLayers, validator, isCharGenMenu)) {
             return result;
         }
 
@@ -389,12 +438,12 @@ namespace Config
         AppearancePreset preset;
         preset.sourceFormat = PresetSourceFormat::kCharGenJson;
         preset.skinTone = static_cast<std::uint8_t>(document.SkinTone);
-        preset.browHairColor = document.EyebrowColor;
-        preset.eyeColor = document.EyeColor;
-        preset.facialHairColor = document.FacialHairColor;
-        preset.hairColor = document.HairColor;
-        preset.jewelryColor = document.JewelryColor;
-        preset.teethCustomization = document.Teeth;
+        preset.browHairColor = std::move(document.EyebrowColor);
+        preset.eyeColor = std::move(document.EyeColor);
+        preset.facialHairColor = std::move(document.FacialHairColor);
+        preset.hairColor = std::move(document.HairColor);
+        preset.jewelryColor = std::move(document.JewelryColor);
+        preset.teethCustomization = std::move(document.Teeth);
 
         if (document.Gender == "Female") {
             preset.sex = PresetSex::kFemale;
@@ -409,43 +458,52 @@ namespace Config
             validator.Fail("missing_dependency", "Dependencies must contain every plugin referenced by the preset");
             return result;
         }
-        std::unordered_set<std::string> dependencyKeys;
+        const auto hasDependency = [&](const std::string_view a_plugin) noexcept {
+            for (const auto& existing : preset.requiredPlugins) {
+                if (Util::EqualsASCIIFolded(existing, a_plugin)) {
+                    return true;
+                }
+            }
+            return false;
+        };
         preset.requiredPlugins.reserve(document.Dependencies.size());
-        for (const auto& plugin : document.Dependencies) {
+        for (auto& plugin : document.Dependencies) {
             if (!Detail::IsPluginName(plugin)) {
                 validator.Fail("invalid_plugin_name", "Dependencies contains an invalid plugin filename");
                 return result;
             }
-            if (!dependencyKeys.insert(Util::FoldASCII(plugin)).second) {
+            if (hasDependency(plugin)) {
                 validator.Fail("duplicate_dependency", "Dependencies contains the same plugin more than once");
                 return result;
             }
-            preset.requiredPlugins.push_back(plugin);
+            preset.requiredPlugins.push_back(std::move(plugin));
         }
 
         PresetFormReference race;
         if (!ReadFormReference(document.Race, race, validator, "Race")) {
             return result;
         }
-        if (!dependencyKeys.contains(Util::FoldASCII(race.plugin))) {
+        if (!hasDependency(race.plugin)) {
             validator.Fail("missing_dependency", "Race references a plugin absent from Dependencies");
             return result;
         }
         preset.raceForm = std::move(race);
 
-        std::unordered_set<std::string> headPartKeys;
         preset.headPartForms.reserve(document.HeadParts.size());
         for (std::size_t i = 0; i < document.HeadParts.size(); ++i) {
             PresetFormReference reference;
             if (!ReadFormReference(document.HeadParts[i], reference, validator, std::format("HeadParts[{}]", i))) {
                 return result;
             }
-            if (!dependencyKeys.contains(Util::FoldASCII(reference.plugin))) {
+            if (!hasDependency(reference.plugin)) {
                 validator.Fail("missing_dependency", std::format("HeadParts[{}] references a plugin absent from Dependencies", i));
                 return result;
             }
-            const auto key = Util::FoldASCII(reference.plugin) + ":" + std::to_string(reference.localFormID);
-            if (!headPartKeys.insert(key).second) {
+            const bool duplicate = std::ranges::any_of(preset.headPartForms, [&](const PresetFormReference& a_existing) noexcept {
+                return a_existing.localFormID == reference.localFormID &&
+                       Util::EqualsASCIIFolded(a_existing.plugin, reference.plugin);
+            });
+            if (duplicate) {
                 validator.Fail("duplicate_headpart", "HeadParts contains the same form more than once");
                 return result;
             }
@@ -457,13 +515,12 @@ namespace Config
             return result;
         }
         if (document.BodyMorphRegionValues) {
-            preset.bodyMorphRegionValues.reserve(document.BodyMorphRegionValues->size());
             for (const auto value : *document.BodyMorphRegionValues) {
                 if (!validator.Bounded(value, 0.0, 1.0, "body morph region value")) {
                     return result;
                 }
-                preset.bodyMorphRegionValues.push_back(value);
             }
+            preset.bodyMorphRegionValues = std::move(*document.BodyMorphRegionValues);
         }
 
         if (!validator.Bounded(document.Weight.Thin, 0.0, 1.0, "Weight.Thin") ||
@@ -477,16 +534,16 @@ namespace Config
             .z = document.Weight.Heavy };
 
         preset.facialMorphSliders.reserve(document.ShapeBlendData.size());
-        for (const auto& [name, value] : document.ShapeBlendData) {
+        for (auto& [name, value] : document.ShapeBlendData) {
             if (!validator.Str(name, "ShapeBlendData name", false) ||
                 !validator.Bounded(value, 0.0, 1.0, "ShapeBlendData value")) {
                 return result;
             }
-            preset.facialMorphSliders.push_back(PresetNamedMorph{ .name = name, .value = value });
+            preset.facialMorphSliders.push_back(PresetNamedMorph{ .name = std::move(name), .value = value });
         }
 
         preset.facialBoneRegions.reserve(document.Morphs.size() + (document.AdditionalSliders.empty() ? 0u : 1u));
-        for (const auto& [regionText, sliders] : document.Morphs) {
+        for (auto& [regionText, sliders] : document.Morphs) {
             std::uint32_t regionID = 0;
             if (!ParseDecimalID(regionText, regionID)) {
                 validator.Fail("invalid_integer", "Morphs region keys must be unsigned decimal 32-bit IDs");
@@ -494,12 +551,12 @@ namespace Config
             }
             PresetBoneRegion region{ .regionID = regionID, .sliders = {} };
             region.sliders.reserve(sliders.size());
-            for (const auto& [groupName, value] : sliders) {
+            for (auto& [groupName, value] : sliders) {
                 if (!validator.Str(groupName, "Morphs group name", false) ||
                     !validator.Bounded(value, -1.0, 1.0, "Morphs value")) {
                     return result;
                 }
-                region.sliders.push_back(PresetBoneSlider{ .groupName = groupName, .id = 0, .value = value });
+                region.sliders.push_back(PresetBoneSlider{ .groupName = std::move(groupName), .id = 0, .value = value });
             }
             preset.facialBoneRegions.push_back(std::move(region));
         }
@@ -521,7 +578,7 @@ namespace Config
             preset.facialBoneRegions.push_back(std::move(directSliders));
         }
 
-        if (!ReadCharGenTintLayers(document.HeadPartData, preset.postBlendLayers, validator)) {
+        if (!ReadCharGenTintLayers(std::move(document.HeadPartData), preset.postBlendLayers, validator)) {
             return result;
         }
 
@@ -556,6 +613,49 @@ namespace Config
             return result;
         }
 
+        std::string bytes;
+#ifdef _WIN32
+        const HANDLE handle = ::CreateFileW(
+            a_path.c_str(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+            nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            result.issues.push_back({ a_path, 0, "read_failed", "could not open preset file" });
+            return result;
+        }
+        struct HandleCloser { HANDLE h; ~HandleCloser() noexcept { ::CloseHandle(h); } } closer{ handle };
+
+        LARGE_INTEGER fileSize{};
+        if (!::GetFileSizeEx(handle, &fileSize) || fileSize.QuadPart <= 0 ||
+            static_cast<std::uintmax_t>(fileSize.QuadPart) > kMaxPresetBytes) {
+            result.issues.push_back({ a_path, 0, "invalid_size", "preset is empty or exceeds the 32 MiB safety limit" });
+            return result;
+        }
+
+        bool readOK = true;
+        bytes.resize_and_overwrite(static_cast<std::size_t>(fileSize.QuadPart),
+            [&](char* a_buffer, const std::size_t a_count) noexcept -> std::size_t {
+                std::size_t offset = 0;
+                while (offset < a_count) {
+                    const auto chunk = static_cast<DWORD>(std::min<std::size_t>(a_count - offset, 0x40000000u));
+                    DWORD readBytes = 0;
+                    if (!::ReadFile(handle, a_buffer + offset, chunk, &readBytes, nullptr) || readBytes == 0) {
+                        readOK = false;
+                        return offset;
+                    }
+                    offset += readBytes;
+                }
+                return offset;
+            });
+        if (!readOK) {
+            result.issues.push_back({ a_path, 0, "read_failed", "could not read the complete preset file" });
+            return result;
+        }
+#else
         std::error_code ec;
         const auto size = std::filesystem::file_size(a_path, ec);
         if (ec || size == 0 || size > kMaxPresetBytes) {
@@ -563,12 +663,13 @@ namespace Config
             return result;
         }
 
-        std::string bytes(static_cast<std::size_t>(size), '\0');
+        bytes.resize(static_cast<std::size_t>(size));
         std::ifstream stream{ a_path, std::ios::binary };
         if (!stream.is_open() || !stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
             result.issues.push_back({ a_path, 0, "read_failed", "could not read the complete preset file" });
             return result;
         }
+#endif
         return *sourceFormat == PresetSourceFormat::kCkNpc ? ParseCkPreset(bytes, a_path) : ParseCharGenJsonPreset(bytes, a_path);
     }
 }
