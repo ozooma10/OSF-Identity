@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -478,6 +482,210 @@ process.stdout.write(JSON.stringify(files));
                     check=False,
                 )
                 self.assertNotEqual(proc_drop.returncode, 0, f".cmd drop should preserve failure exit code: {proc_drop.stdout}\n{proc_drop.stderr}")
+
+    def test_mo2_live_bridge_server(self) -> None:
+        ps_script = PACK_MAKER_DIR / "osf-pack-maker.ps1"
+        shells = [s for s in ("pwsh", "powershell.exe") if shutil.which(s)]
+        if not shells:
+            self.skipTest("PowerShell not available")
+
+        sarah_bytes = SARAH_JSON.read_bytes()
+
+        def http_req(url: str, method: str = "GET", headers: dict[str, str] | None = None, body: bytes | None = None) -> tuple[int, bytes]:
+            req = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    return resp.status, resp.read()
+            except urllib.error.HTTPError as exc:
+                try:
+                    return exc.code, exc.read()
+                finally:
+                    exc.close()
+
+        with tempfile.TemporaryDirectory(prefix="osf-pack-bridge-") as tmp:
+            tmp_path = Path(tmp)
+            for idx, sh in enumerate(shells):
+                env_root = tmp_path / f"bridge_{idx}"
+                fake_data = env_root / "Data"
+                (fake_data / "SFSE" / "Plugins" / "CharGenMenu" / "Presets").mkdir(parents=True)
+                (fake_data / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm").mkdir(parents=True)
+                (fake_data / "Textures" / "actors" / "human" / "faces" / "chargen" / "postblenddetails" / "lipstick1").mkdir(parents=True)
+                (fake_data / "Strings").mkdir(parents=True)
+
+                (fake_data / "SFSE" / "Plugins" / "OSF Identity.dll").write_bytes(b"MZ")
+                (fake_data / "SFSE" / "Plugins" / "CharGenMenu.dll").write_bytes(b"MZ")
+                (fake_data / "Starfield.esm").write_bytes(b"TES4")
+                (fake_data / "EnabledHair.esm").write_bytes(b"TES4_ENABLED_MOD")
+                (fake_data / "Strings" / "EnabledHair_en.strings").write_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00")
+                (fake_data / "DisabledMod.esm").write_bytes(b"TES4_DISABLED_MOD")
+                (fake_data / "Textures" / "actors" / "human" / "faces" / "chargen" / "postblenddetails" / "lipstick1" / "present_custom.dds").write_bytes(b"DDS ")
+                (fake_data / "SFSE" / "Plugins" / "CharGenMenu" / "Presets" / "MyCharGen.json").write_bytes(sarah_bytes)
+                (fake_data / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm" / "00005983.json").write_bytes(sarah_bytes)
+
+                plugins_txt = env_root / "Plugins.txt"
+                plugins_txt.write_text("# Starfield Plugins\n*EnabledHair.esm\nDisabledMod.esm\n", encoding="utf-8")
+                fake_log = env_root / "OSF Identity.log"
+                fake_log.write_text("[08:28:12.499] [1] [I] OSF Identity v1.0.0.0\n[08:28:13.000] [1] [I] [PackScanner] startup scan complete; overlay runtime armed\n", encoding="utf-8")
+
+                proc = subprocess.Popen(
+                    [
+                        sh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script),
+                        "-Serve", "-NoBrowser",
+                        "-GameDataPath", str(fake_data),
+                        "-PluginsTxtPath", str(plugins_txt),
+                        "-LogPath", str(fake_log),
+                    ],
+                    cwd=str(REPO_ROOT),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                try:
+                    ready_url = None
+                    assert proc.stdout is not None
+                    for _ in range(40):
+                        line = proc.stdout.readline()
+                        if not line:
+                            break
+                        m = re.search(r"\[OSF-BRIDGE-READY\] url=(http://127\.0\.0\.1:\d+/\?token=[0-9a-f]+)", line)
+                        if m:
+                            ready_url = m.group(1)
+                            break
+                    if ready_url is None:
+                        err_out = proc.stderr.read() if proc.stderr else ""
+                        self.fail(f"{sh} bridge failed to start: {err_out}")
+                    base_url, token = ready_url.split("/?token=")
+                    auth = {"X-OSF-Token": token}
+
+                    # 1. HTML served on GET /; auth + origin checks enforced on /api/*
+                    code, html_body = http_req(base_url + "/")
+                    self.assertEqual(code, 200)
+                    self.assertIn(b"OSF Identity", html_body)
+
+                    code, _ = http_req(base_url + "/api/status")
+                    self.assertEqual(code, 403, f"{sh}: missing token must be rejected")
+
+                    code, _ = http_req(base_url + "/api/status", headers={**auth, "Origin": "https://evil.example"})
+                    self.assertEqual(code, 403, f"{sh}: cross-origin header must be rejected")
+
+                    # 2. Live status snapshot
+                    code, body = http_req(base_url + "/api/status", headers=auth)
+                    self.assertEqual(code, 200, body.decode("utf-8", "replace"))
+                    st = json.loads(body.decode("utf-8"))
+                    self.assertTrue(st["ok"])
+                    self.assertTrue(st["osfIdentityInstalled"])
+                    self.assertTrue(st["pluginsTxtFound"])
+                    self.assertEqual(st["enabledPluginCount"], 2)  # Starfield.esm + EnabledHair.esm
+                    self.assertEqual(st["disabledPluginCount"], 1)  # DisabledMod.esm
+                    self.assertEqual(len(st["activePacks"]), 1)
+                    self.assertEqual(st["activePacks"][0]["packName"], "00_Existing_Sarah")
+                    self.assertTrue(st["logAvailable"])
+                    mod_map = {m["name"]: m for m in st["moddedPlugins"]}
+                    self.assertEqual(mod_map["EnabledHair.esm"]["status"], "enabled")
+                    self.assertTrue(mod_map["EnabledHair.esm"]["hasStrings"])
+                    self.assertEqual(mod_map["DisabledMod.esm"]["status"], "disabled")
+
+                    # 3. Live asset & active-pack conflict check
+                    check_payload = json.dumps({
+                        "packName": "My_Sarah_Pack",
+                        "plugins": ["Starfield.esm", "EnabledHair.esm", "DisabledMod.esm", "MissingMod.esm"],
+                        "textures": [
+                            "textures/actors/human/faces/chargen/postblenddetails/lipstick1/present_custom.dds",
+                            "textures/actors/human/faces/chargen/postblenddetails/lipstick1/missing_custom.dds",
+                        ],
+                        "targets": [{"plugin": "Starfield.esm", "localFormId": "00005983"}],
+                    }).encode("utf-8")
+                    code, body = http_req(base_url + "/api/check-assets", method="POST", headers={**auth, "Content-Type": "application/json"}, body=check_payload)
+                    self.assertEqual(code, 200, body.decode("utf-8", "replace"))
+                    chk = json.loads(body.decode("utf-8"))
+                    p_status = {x["plugin"]: x["status"] for x in chk["plugins"]}
+                    self.assertEqual(p_status, {
+                        "Starfield.esm": "enabled",
+                        "EnabledHair.esm": "enabled",
+                        "DisabledMod.esm": "disabled",
+                        "MissingMod.esm": "missing",
+                    })
+                    t_status = {x["texture"]: x["status"] for x in chk["textures"]}
+                    self.assertEqual(t_status["textures/actors/human/faces/chargen/postblenddetails/lipstick1/present_custom.dds"], "found_loose")
+                    self.assertEqual(t_status["textures/actors/human/faces/chargen/postblenddetails/lipstick1/missing_custom.dds"], "not_found_loose")
+                    self.assertEqual(chk["targets"][0]["shadowedBy"], "00_Existing_Sarah")
+
+                    # Higher-priority pack beats 00_Existing_Sarah
+                    beat_payload = json.dumps({
+                        "packName": "00_AAA_Override",
+                        "plugins": [],
+                        "textures": [],
+                        "targets": [{"plugin": "Starfield.esm", "localFormId": "00005983"}],
+                    }).encode("utf-8")
+                    code, body = http_req(base_url + "/api/check-assets", method="POST", headers={**auth, "Content-Type": "application/json"}, body=beat_payload)
+                    self.assertEqual(code, 200)
+                    beat_chk = json.loads(body.decode("utf-8"))
+                    self.assertEqual(beat_chk["targets"][0]["shadowedBy"], "")
+                    self.assertEqual(beat_chk["targets"][0]["beatsPacks"], ["00_Existing_Sarah"])
+
+                    # 4. Presets, pack files, plugins, log, and traversal rejection
+                    code, body = http_req(base_url + "/api/preset-file?source=data&name=MyCharGen.json", headers=auth)
+                    self.assertEqual(code, 200)
+                    self.assertEqual(body, sarah_bytes)
+                    code, _ = http_req(base_url + "/api/preset-file?source=data&name=../evil.json", headers=auth)
+                    self.assertEqual(code, 400)
+
+                    code, body = http_req(base_url + "/api/pack-file?pack=00_Existing_Sarah&plugin=Starfield.esm&file=00005983.json", headers=auth)
+                    self.assertEqual(code, 200)
+                    self.assertEqual(body, sarah_bytes)
+
+                    code, body = http_req(base_url + "/api/plugin-file?name=EnabledHair.esm", headers=auth)
+                    self.assertEqual(code, 200)
+                    self.assertEqual(body, b"TES4_ENABLED_MOD")
+
+                    code, body = http_req(base_url + "/api/log", headers=auth)
+                    self.assertEqual(code, 200)
+                    self.assertIn("overlay runtime armed", json.loads(body.decode("utf-8"))["text"])
+
+                    # 5. Direct save-pack (BOM-free + C++ parser check + 409 overwrite guard + disallowed entry rejection)
+                    bad_save = json.dumps({
+                        "packName": "Bad_Pack",
+                        "files": [{"relPath": "evil.dll", "base64": base64.b64encode(b"MZ").decode("ascii")}],
+                    }).encode("utf-8")
+                    code, _ = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=bad_save)
+                    self.assertEqual(code, 400)
+
+                    good_save = json.dumps({
+                        "packName": "Saved_Live_Pack",
+                        "overwrite": False,
+                        "files": [
+                            {"relPath": "Starfield.esm/00005983.json", "base64": base64.b64encode(sarah_bytes).decode("ascii")},
+                            {"relPath": "README.txt", "base64": base64.b64encode(b"Saved from live bridge\n").decode("ascii")},
+                        ],
+                    }).encode("utf-8")
+                    code, body = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=good_save)
+                    self.assertEqual(code, 200, body.decode("utf-8", "replace"))
+                    saved_preset = fake_data / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Saved_Live_Pack" / "Starfield.esm" / "00005983.json"
+                    self.assertTrue(saved_preset.exists())
+                    self.assertEqual(saved_preset.read_bytes(), sarah_bytes, f"{sh} must preserve exact BOM-free preset bytes")
+
+                    if idx == 0 and PRESET_TEST_EXE.exists():
+                        cpp_proc = subprocess.run([str(PRESET_TEST_EXE), str(saved_preset)], cwd=str(REPO_ROOT), capture_output=True, text=True, check=False)
+                        self.assertEqual(cpp_proc.returncode, 0, cpp_proc.stdout + cpp_proc.stderr)
+
+                    # Re-saving without overwrite must return 409 Conflict
+                    code, body = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=good_save)
+                    self.assertEqual(code, 409)
+                    self.assertTrue(json.loads(body.decode("utf-8"))["alreadyExists"])
+
+                    # 6. Clean shutdown
+                    code, _ = http_req(base_url + "/api/shutdown", method="POST", headers=auth)
+                    self.assertEqual(code, 200)
+                    rc = proc.wait(timeout=10)
+                    self.assertEqual(rc, 0, f"{sh} bridge did not exit cleanly after /api/shutdown")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    if proc.stdout:
+                        proc.stdout.close()
+                    if proc.stderr:
+                        proc.stderr.close()
 
 
 if __name__ == "__main__":

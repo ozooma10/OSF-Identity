@@ -4,18 +4,16 @@ set "SCRIPT_DIR=%~dp0"
 set "PS_SCRIPT=%SCRIPT_DIR%osf-pack-maker.ps1"
 set "HTML_FILE=%SCRIPT_DIR%OSF-Identity-Pack-Maker.html"
 
-if "%~1"=="" (
-    if exist "%HTML_FILE%" (
-        start "" "%HTML_FILE%"
-        exit /b 0
-    )
-)
-
 where pwsh >nul 2>nul
 if %ERRORLEVEL%==0 (
     set "PS_EXE=pwsh"
 ) else (
     set "PS_EXE=powershell.exe"
+)
+
+if "%~1"=="" (
+    "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" -AutoLaunch
+    exit /b %ERRORLEVEL%
 )
 
 rem Drag-and-drop smart routing when a file path (not starting with '-') is passed:

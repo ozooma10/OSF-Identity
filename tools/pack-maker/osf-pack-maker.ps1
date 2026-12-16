@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     OSF Identity Local-PC Helper for Windows.
 
@@ -40,6 +40,10 @@
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [switch]$Open,
+    [switch]$AutoLaunch,
+    [switch]$Serve,
+    [int]$Port = 0,
+    [switch]$NoBrowser,
     [switch]$Menu,
     [switch]$FindPresets,
     [switch]$Explore,
@@ -48,6 +52,7 @@ param(
     [switch]$CheckConflicts,
     [string]$ModsPath = '',
     [string]$GameDataPath = '',
+    [string]$PluginsTxtPath = '',
     [string]$PacksPath = '',
     [string]$InstallZip = '',
     [switch]$Force,
@@ -80,7 +85,38 @@ function Get-DefaultGameDataPath {
     }
     $steamDefault = 'C:\Program Files (x86)\Steam\steamapps\common\Starfield\Data'
     if (Test-Path -LiteralPath $steamDefault -PathType Container) { return $steamDefault }
+    foreach ($regPath in @(
+        'HKLM:\SOFTWARE\WOW6432Node\Bethesda Softworks\Starfield',
+        'HKLM:\SOFTWARE\Bethesda Softworks\Starfield'
+    )) {
+        try {
+            $props = Get-ItemProperty -LiteralPath $regPath -ErrorAction Stop
+            $instProp = $props.PSObject.Properties['Installed Path']
+            if ($null -ne $instProp -and $instProp.Value) {
+                $cand = Join-Path ([string]$instProp.Value) 'Data'
+                if (Test-Path -LiteralPath $cand -PathType Container) { return $cand }
+            }
+        } catch { }
+    }
     return ''
+}
+
+function Get-DefaultPluginsTxtPath {
+    if ($PluginsTxtPath) { return [IO.Path]::GetFullPath($PluginsTxtPath) }
+    if ($env:LOCALAPPDATA) {
+        return Join-Path $env:LOCALAPPDATA 'Starfield\Plugins.txt'
+    }
+    return ''
+}
+
+function Test-RunningUnderUsvfs {
+    try {
+        $proc = [System.Diagnostics.Process]::GetCurrentProcess()
+        foreach ($mod in $proc.Modules) {
+            if ($mod.ModuleName -match '^usvfs_') { return $true }
+        }
+    } catch { }
+    return $false
 }
 
 function Get-EffectiveModsPath {
@@ -806,31 +842,791 @@ function Invoke-OpenPackMaker {
 }
 
 # ---------------------------------------------------------------------------
+# Live MO2 / USVFS Loopback Bridge Server (-Serve / auto-detected under MO2)
+# ---------------------------------------------------------------------------
+
+$officialImplicitMasters = [Collections.Generic.HashSet[string]]::new(
+    [string[]]@(
+        'Starfield.esm',
+        'Constellation.esm',
+        'OldMars.esm',
+        'BlueprintShips-Starfield.esm',
+        'SFBGS003.esm',
+        'SFBGS004.esm',
+        'SFBGS006.esm',
+        'SFBGS007.esm',
+        'SFBGS008.esm',
+        'SFBGS00D.esm',
+        'SFBGS050.esm',
+        'ShatteredSpace.esm'
+    ),
+    [StringComparer]::OrdinalIgnoreCase
+)
+
+function Compare-PackIdOrdinal {
+    param([string]$Left, [string]$Right)
+    $c = [StringComparer]::Ordinal.Compare((Fold-Ascii $Left), (Fold-Ascii $Right))
+    if ($c -ne 0) { return $c }
+    return [StringComparer]::Ordinal.Compare($Left, $Right)
+}
+
+function Get-LiveEnvironmentSnapshot {
+    $dataDir = Get-DefaultGameDataPath
+    $pluginsPath = Get-DefaultPluginsTxtPath
+    $logFile = if ($LogPath) {
+        [IO.Path]::GetFullPath($LogPath)
+    } else {
+        Join-Path (Get-StarfieldDocumentsDir) 'SFSE\Logs\OSF Identity.log'
+    }
+    $usvfs = Test-RunningUnderUsvfs
+
+    # 1. Read Plugins.txt (virtualized per-profile by MO2 under USVFS)
+    $pluginsTxtFound = $false
+    $enabledInList = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $disabledInList = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $loadOrderIndex = @{}
+    if ($pluginsPath -and (Test-Path -LiteralPath $pluginsPath -PathType Leaf)) {
+        $pluginsTxtFound = $true
+        $orderIdx = 0
+        foreach ($rawLine in (Get-Content -LiteralPath $pluginsPath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+            $line = ([string]$rawLine).Trim()
+            if (-not $line -or $line.StartsWith('#')) { continue }
+            $isEnabled = $line.StartsWith('*')
+            $pName = if ($isEnabled) { $line.Substring(1).Trim() } else { $line }
+            if (-not (Test-PluginName $pName)) { continue }
+            $key = Fold-Ascii $pName
+            if (-not $loadOrderIndex.ContainsKey($key)) {
+                $loadOrderIndex[$key] = $orderIdx
+                $orderIdx++
+            }
+            if ($isEnabled) {
+                [void]$enabledInList.Add($pName)
+                [void]$disabledInList.Remove($pName)
+            } else {
+                if (-not $enabledInList.Contains($pName)) {
+                    [void]$disabledInList.Add($pName)
+                }
+            }
+        }
+    }
+
+    # 2. Scan plugins actually present in virtualized Data\
+    $pluginStatusByKey = @{}
+    $pluginCanonicalName = @{}
+    $moddedPlugins = [Collections.Generic.List[object]]::new()
+    $enabledCount = 0
+    $disabledCount = 0
+    $osfIdentityInstalled = $false
+    $charGenMenuInstalled = $false
+
+    if ($dataDir -and (Test-Path -LiteralPath $dataDir -PathType Container)) {
+        $osfIdentityInstalled = Test-Path -LiteralPath (Join-Path $dataDir 'SFSE\Plugins\OSF Identity.dll') -PathType Leaf
+        $charGenMenuInstalled = Test-Path -LiteralPath (Join-Path $dataDir 'SFSE\Plugins\CharGenMenu.dll') -PathType Leaf
+
+        $stringsDir = Join-Path $dataDir 'Strings'
+        $dataPlugins = @(Get-ChildItem -LiteralPath $dataDir -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension.ToLowerInvariant() -in @('.esm', '.esp', '.esl') } |
+            Sort-Object Name)
+
+        foreach ($pf in $dataPlugins) {
+            $pName = $pf.Name
+            $key = Fold-Ascii $pName
+            $isOfficial = $officialImplicitMasters.Contains($pName)
+            $status = if ($enabledInList.Contains($pName)) {
+                'enabled'
+            } elseif ($isOfficial -and -not $disabledInList.Contains($pName)) {
+                'enabled'
+            } elseif (-not $pluginsTxtFound -and $isOfficial) {
+                'enabled'
+            } else {
+                'disabled'
+            }
+            $pluginStatusByKey[$key] = $status
+            $pluginCanonicalName[$key] = $pName
+            if ($status -eq 'enabled') { $enabledCount++ } else { $disabledCount++ }
+
+            if (-not $isOfficial) {
+                $stem = [IO.Path]::GetFileNameWithoutExtension($pName)
+                $hasStrings = $false
+                if (Test-Path -LiteralPath $stringsDir -PathType Container) {
+                    $hasStrings = Test-Path -LiteralPath (Join-Path $stringsDir "${stem}_en.strings") -PathType Leaf
+                }
+                $moddedPlugins.Add([PSCustomObject]@{
+                    name       = $pName
+                    status     = $status
+                    sizeBytes  = [int64]$pf.Length
+                    hasStrings = $hasStrings
+                })
+            }
+        }
+    }
+
+    # 3. Scan active packs in virtualized Data\SFSE\Plugins\OSFIdentity\Packs\
+    $activePacks = [Collections.Generic.List[object]]::new()
+    $activeTargetsMap = @{} # "foldedplugin:HEX8" -> List[packName]
+    if ($dataDir) {
+        $packsRoot = Join-Path $dataDir 'SFSE\Plugins\OSFIdentity\Packs'
+        if (Test-Path -LiteralPath $packsRoot -PathType Container) {
+            foreach ($packDir in (Get-ChildItem -LiteralPath $packsRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+                $packId = $packDir.Name
+                if (-not (Test-SafePackName $packId)) { continue }
+                $packFiles = [Collections.Generic.List[object]]::new()
+                foreach ($pluginDir in (Get-ChildItem -LiteralPath $packDir.FullName -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+                    if (-not (Test-PluginName $pluginDir.Name)) { continue }
+                    foreach ($f in (Get-ChildItem -LiteralPath $pluginDir.FullName -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+                        $ext = $f.Extension.ToLowerInvariant()
+                        if ($ext -ne '.json' -and $ext -ne '.npc') { continue }
+                        $fid = Parse-LocalFormId $f.BaseName
+                        if ($null -eq $fid -or $fid -eq 0) { continue }
+                        $hex = $fid.ToString('X8')
+                        $tKey = "$(Fold-Ascii $pluginDir.Name):$hex"
+                        if (-not $activeTargetsMap.ContainsKey($tKey)) {
+                            $activeTargetsMap[$tKey] = [Collections.Generic.List[string]]::new()
+                        }
+                        if (-not $activeTargetsMap[$tKey].Contains($packId)) {
+                            $activeTargetsMap[$tKey].Add($packId)
+                        }
+                        $packFiles.Add([PSCustomObject]@{
+                            plugin      = $pluginDir.Name
+                            localFormId = $hex
+                            fileName    = $f.Name
+                        })
+                    }
+                }
+                if ($packFiles.Count -gt 0) {
+                    $activePacks.Add([PSCustomObject]@{
+                        packName    = $packId
+                        presetCount = $packFiles.Count
+                        files       = [object[]]@($packFiles)
+                    })
+                }
+            }
+        }
+    }
+
+    # 4. Scan CharGenMenu Presets (Data\ and Documents\)
+    $presetList = [Collections.Generic.List[object]]::new()
+    $presetSources = @()
+    if ($dataDir) {
+        $presetSources += [PSCustomObject]@{ Id = 'data'; Label = 'Active Data (MO2)'; Dir = (Join-Path $dataDir 'SFSE\Plugins\CharGenMenu\Presets') }
+    }
+    $docsPresetDir = Join-Path (Get-StarfieldDocumentsDir) 'Data\SFSE\Plugins\CharGenMenu\Presets'
+    if ($docsPresetDir -and (-not $dataDir -or ([IO.Path]::GetFullPath($docsPresetDir) -ine [IO.Path]::GetFullPath((Join-Path $dataDir 'SFSE\Plugins\CharGenMenu\Presets'))))) {
+        $presetSources += [PSCustomObject]@{ Id = 'docs'; Label = 'Documents (My Games)'; Dir = $docsPresetDir }
+    }
+    foreach ($src in $presetSources) {
+        if (-not (Test-Path -LiteralPath $src.Dir -PathType Container)) { continue }
+        $files = @(Get-ChildItem -LiteralPath $src.Dir -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension.ToLowerInvariant() -in @('.json', '.npc') } |
+            Sort-Object LastWriteTime -Descending)
+        foreach ($f in $files) {
+            $presetList.Add([PSCustomObject]@{
+                name        = $f.Name
+                source      = $src.Id
+                sourceLabel = $src.Label
+                sizeBytes   = [int64]$f.Length
+                modified    = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm')
+            })
+        }
+    }
+
+    return [PSCustomObject]@{
+        usvfsDetected        = $usvfs
+        dataDir              = $dataDir
+        pluginsTxtPath       = $pluginsPath
+        pluginsTxtFound      = $pluginsTxtFound
+        logPath              = $logFile
+        logAvailable         = [bool]($logFile -and (Test-Path -LiteralPath $logFile -PathType Leaf))
+        osfIdentityInstalled = $osfIdentityInstalled
+        charGenMenuInstalled = $charGenMenuInstalled
+        enabledPluginCount   = $enabledCount
+        disabledPluginCount  = $disabledCount
+        pluginStatusByKey    = $pluginStatusByKey
+        moddedPlugins        = [object[]]@($moddedPlugins)
+        activePacks          = [object[]]@($activePacks)
+        activeTargetsMap     = $activeTargetsMap
+        presets              = [object[]]@($presetList)
+        docsPresetDir        = $docsPresetDir
+    }
+}
+
+function Parse-QueryString {
+    param([string]$Query)
+    $map = @{}
+    if ([string]::IsNullOrEmpty($Query)) { return $map }
+    $trimmed = $Query.TrimStart('?')
+    foreach ($pair in ($trimmed -split '&')) {
+        if (-not $pair) { continue }
+        $eq = $pair.IndexOf('=')
+        if ($eq -lt 0) {
+            $k = [System.Uri]::UnescapeDataString($pair.Replace('+', ' '))
+            $map[$k] = ''
+        } else {
+            $k = [System.Uri]::UnescapeDataString($pair.Substring(0, $eq).Replace('+', ' '))
+            $v = [System.Uri]::UnescapeDataString($pair.Substring($eq + 1).Replace('+', ' '))
+            $map[$k] = $v
+        }
+    }
+    return $map
+}
+
+function Read-HttpRequest {
+    param([System.Net.Sockets.NetworkStream]$Stream)
+    $headerBytes = [Collections.Generic.List[byte]]::new()
+    $buf = New-Object byte[] 4096
+    $headerEnd = -1
+    $leftover = New-Object byte[] 0
+    $maxHeaderBytes = 32768
+
+    while ($headerEnd -lt 0) {
+        $n = $Stream.Read($buf, 0, $buf.Length)
+        if ($n -le 0) { return $null }
+        for ($i = 0; $i -lt $n; $i++) { $headerBytes.Add($buf[$i]) }
+        if ($headerBytes.Count -gt $maxHeaderBytes) { throw 'HTTP headers too large' }
+        $arr = $headerBytes.ToArray()
+        for ($i = 0; $i -le ($arr.Length - 4); $i++) {
+            if ($arr[$i] -eq 13 -and $arr[$i + 1] -eq 10 -and $arr[$i + 2] -eq 13 -and $arr[$i + 3] -eq 10) {
+                $headerEnd = $i
+                $remLen = $arr.Length - ($i + 4)
+                if ($remLen -gt 0) {
+                    $leftover = New-Object byte[] $remLen
+                    [Array]::Copy($arr, $i + 4, $leftover, 0, $remLen)
+                }
+                break
+            }
+        }
+    }
+
+    $headerText = [System.Text.Encoding]::ASCII.GetString($headerBytes.ToArray(), 0, $headerEnd)
+    $lines = $headerText -split "`r`n"
+    if ($lines.Count -lt 1) { return $null }
+    $reqParts = $lines[0] -split ' '
+    if ($reqParts.Count -lt 2) { return $null }
+    $method = $reqParts[0].ToUpperInvariant()
+    $rawTarget = $reqParts[1]
+    $qIdx = $rawTarget.IndexOf('?')
+    $reqPath = if ($qIdx -ge 0) { $rawTarget.Substring(0, $qIdx) } else { $rawTarget }
+    $reqQuery = if ($qIdx -ge 0) { $rawTarget.Substring($qIdx + 1) } else { '' }
+
+    $headers = [Collections.Hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        $colon = $lines[$i].IndexOf(':')
+        if ($colon -gt 0) {
+            $hk = $lines[$i].Substring(0, $colon).Trim()
+            $hv = $lines[$i].Substring($colon + 1).Trim()
+            $headers[$hk] = $hv
+        }
+    }
+
+    $contentLen = 0
+    if ($headers.ContainsKey('Content-Length')) {
+        if (-not [int]::TryParse([string]$headers['Content-Length'], [ref]$contentLen) -or $contentLen -lt 0 -or $contentLen -gt 67108864) {
+            throw 'Invalid Content-Length'
+        }
+    }
+
+    $bodyBytes = New-Object byte[] $contentLen
+    $copied = 0
+    if ($contentLen -gt 0) {
+        if ($leftover.Length -gt 0) {
+            $take = [Math]::Min($leftover.Length, $contentLen)
+            [Array]::Copy($leftover, 0, $bodyBytes, 0, $take)
+            $copied = $take
+        }
+        while ($copied -lt $contentLen) {
+            $n = $Stream.Read($bodyBytes, $copied, $contentLen - $copied)
+            if ($n -le 0) { break }
+            $copied += $n
+        }
+    }
+
+    return [PSCustomObject]@{
+        Method  = $method
+        Path    = $reqPath
+        Query   = Parse-QueryString $reqQuery
+        Headers = $headers
+        Body    = $bodyBytes
+    }
+}
+
+function Write-HttpResponse {
+    param(
+        [System.Net.Sockets.NetworkStream]$Stream,
+        [int]$StatusCode,
+        [string]$StatusText,
+        [string]$ContentType,
+        [byte[]]$BodyBytes
+    )
+    if ($null -eq $BodyBytes) { $BodyBytes = New-Object byte[] 0 }
+    $hdr = "HTTP/1.1 $StatusCode $StatusText`r`n" +
+           "Content-Type: $ContentType`r`n" +
+           "Content-Length: $($BodyBytes.Length)`r`n" +
+           "Cache-Control: no-store`r`n" +
+           "X-Content-Type-Options: nosniff`r`n" +
+           "Connection: close`r`n`r`n"
+    $hdrBytes = [System.Text.Encoding]::ASCII.GetBytes($hdr)
+    $Stream.Write($hdrBytes, 0, $hdrBytes.Length)
+    if ($BodyBytes.Length -gt 0) {
+        $Stream.Write($BodyBytes, 0, $BodyBytes.Length)
+    }
+    $Stream.Flush()
+}
+
+function Write-JsonResponse {
+    param(
+        [System.Net.Sockets.NetworkStream]$Stream,
+        [int]$StatusCode,
+        [string]$StatusText,
+        [object]$Payload
+    )
+    $json = $Payload | ConvertTo-Json -Depth 8 -Compress
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+    Write-HttpResponse -Stream $Stream -StatusCode $StatusCode -StatusText $StatusText -ContentType 'application/json; charset=utf-8' -BodyBytes $bytes
+}
+
+function Invoke-LiveBridgeServer {
+    if (-not (Test-Path -LiteralPath $localHtml -PathType Leaf)) {
+        throw "OSF-Identity-Pack-Maker.html not found next to osf-pack-maker.ps1: $localHtml"
+    }
+
+    $tokenBytes = New-Object byte[] 16
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($tokenBytes) } finally { $rng.Dispose() }
+    $sessionToken = ([BitConverter]::ToString($tokenBytes) -replace '-', '').ToLowerInvariant()
+
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $Port)
+    $listener.Start()
+    $boundPort = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+    $allowedOrigin1 = "http://127.0.0.1:$boundPort"
+    $allowedOrigin2 = "http://localhost:$boundPort"
+    $launchUrl = "http://127.0.0.1:$boundPort/?token=$sessionToken"
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+    $initSnap = Get-LiveEnvironmentSnapshot
+    $modeTag = if ($initSnap.usvfsDetected) { 'MO2 USVFS Active' } else { 'Live Local Starfield Data' }
+
+    Write-Host '=== OSF Identity Pack Maker — Live Load-Order Bridge ===' -ForegroundColor Magenta
+    Write-Host "Mode:          $modeTag" -ForegroundColor Cyan
+    Write-Host "Data folder:   $(if ($initSnap.dataDir) { $initSnap.dataDir } else { '(not found - pass -GameDataPath)' })"
+    Write-Host "Plugins.txt:   $(if ($initSnap.pluginsTxtFound) { $initSnap.pluginsTxtPath } else { '(not found)' })"
+    Write-Host "Active stats:  $($initSnap.enabledPluginCount) enabled plugins, $($initSnap.activePacks.Count) active pack(s), $($initSnap.presets.Count) CharGenMenu preset(s)"
+    Write-Host "Press Ctrl+C or click 'Finish & Unlock MO2' in your browser to exit." -ForegroundColor DarkGray
+    Write-Host "[OSF-BRIDGE-READY] url=$launchUrl"
+
+    if (-not $NoBrowser) {
+        Start-Process -FilePath $launchUrl
+    }
+
+    $keepRunning = $true
+    try {
+        while ($keepRunning) {
+            if (-not $listener.Pending()) {
+                Start-Sleep -Milliseconds 25
+                continue
+            }
+            $client = $listener.AcceptTcpClient()
+            try {
+                $client.ReceiveTimeout = 15000
+                $client.SendTimeout = 15000
+                $stream = $client.GetStream()
+                $req = Read-HttpRequest -Stream $stream
+                if ($null -eq $req) { continue }
+
+                # Verify Origin header if present (blocks cross-origin browser tab requests)
+                if ($req.Headers.ContainsKey('Origin')) {
+                    $orig = [string]$req.Headers['Origin']
+                    if ($orig -ine $allowedOrigin1 -and $orig -ine $allowedOrigin2) {
+                        Write-JsonResponse -Stream $stream -StatusCode 403 -StatusText 'Forbidden' -Payload @{ ok = $false; error = 'Cross-origin request rejected.' }
+                        continue
+                    }
+                }
+
+                # Serve main HTML bundle on GET /
+                if ($req.Method -eq 'GET' -and ($req.Path -eq '/' -or $req.Path -eq '/index.html' -or $req.Path -eq '/OSF-Identity-Pack-Maker.html')) {
+                    $htmlBytes = [IO.File]::ReadAllBytes($localHtml)
+                    Write-HttpResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -ContentType 'text/html; charset=utf-8' -BodyBytes $htmlBytes
+                    continue
+                }
+
+                if ($req.Path -eq '/favicon.ico') {
+                    Write-HttpResponse -Stream $stream -StatusCode 204 -StatusText 'No Content' -ContentType 'image/x-icon' -BodyBytes (New-Object byte[] 0)
+                    continue
+                }
+
+                # All /api/* endpoints require exact per-session X-OSF-Token header
+                if (-not $req.Path.StartsWith('/api/')) {
+                    Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = 'Unknown route.' }
+                    continue
+                }
+                $hdrToken = if ($req.Headers.ContainsKey('X-OSF-Token')) { [string]$req.Headers['X-OSF-Token'] } else { '' }
+                if ($hdrToken -cne $sessionToken) {
+                    Write-JsonResponse -Stream $stream -StatusCode 403 -StatusText 'Forbidden' -Payload @{ ok = $false; error = 'Invalid or missing session token.' }
+                    continue
+                }
+
+                if ($req.Method -eq 'POST' -and $req.Path -eq '/api/shutdown') {
+                    Write-JsonResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -Payload @{ ok = $true; message = 'Bridge shutting down.' }
+                    $keepRunning = $false
+                    continue
+                }
+
+                if ($req.Method -eq 'GET' -and $req.Path -eq '/api/status') {
+                    $snap = Get-LiveEnvironmentSnapshot
+                    Write-JsonResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -Payload @{
+                        ok                   = $true
+                        usvfsDetected        = $snap.usvfsDetected
+                        modeLabel            = if ($snap.usvfsDetected) { 'MO2 Virtual Data Connected' } else { 'Live Starfield Data Connected' }
+                        gameDataPath         = $snap.dataDir
+                        pluginsTxtPath       = $snap.pluginsTxtPath
+                        pluginsTxtFound      = $snap.pluginsTxtFound
+                        osfIdentityInstalled = $snap.osfIdentityInstalled
+                        charGenMenuInstalled = $snap.charGenMenuInstalled
+                        enabledPluginCount   = $snap.enabledPluginCount
+                        disabledPluginCount  = $snap.disabledPluginCount
+                        moddedPlugins        = [object[]]@($snap.moddedPlugins)
+                        activePacks          = [object[]]@($snap.activePacks)
+                        charGenPresetCount   = $snap.presets.Count
+                        logAvailable         = $snap.logAvailable
+                    }
+                    continue
+                }
+
+                if ($req.Method -eq 'POST' -and $req.Path -eq '/api/check-assets') {
+                    $bodyText = [System.Text.Encoding]::UTF8.GetString($req.Body)
+                    $payload = if ($bodyText) { $bodyText | ConvertFrom-Json } else { $null }
+                    $snap = Get-LiveEnvironmentSnapshot
+
+                    $pluginResults = [Collections.Generic.List[object]]::new()
+                    $reqPlugins = @(if ($null -ne $payload -and $null -ne $payload.PSObject.Properties['plugins'] -and $null -ne $payload.plugins) { $payload.plugins })
+                    foreach ($p in $reqPlugins) {
+                        $pStr = [string]$p
+                        if (-not (Test-PluginName $pStr)) { continue }
+                        $k = Fold-Ascii $pStr
+                        $st = if ($snap.pluginStatusByKey.ContainsKey($k)) { $snap.pluginStatusByKey[$k] } else { 'missing' }
+                        $pluginResults.Add([PSCustomObject]@{ plugin = $pStr; status = $st })
+                    }
+
+                    $textureResults = [Collections.Generic.List[object]]::new()
+                    $reqTextures = @(if ($null -ne $payload -and $null -ne $payload.PSObject.Properties['textures'] -and $null -ne $payload.textures) { $payload.textures })
+                    foreach ($tex in $reqTextures) {
+                        $rawTex = [string]$tex
+                        $normTex = $rawTex.Replace('\', '/').TrimStart('/')
+                        $found = $false
+                        if ($snap.dataDir -and (Test-SafeArchiveRelativePath $normTex) -and (Fold-Ascii $normTex).StartsWith('textures/') -and (Fold-Ascii $normTex).EndsWith('.dds')) {
+                            $fullTex = Join-Path $snap.dataDir ($normTex -replace '/', '\')
+                            try {
+                                Assert-UnderPath -Path $fullTex -AllowedRoot $snap.dataDir -Label 'Starfield Data'
+                                $found = Test-Path -LiteralPath $fullTex -PathType Leaf
+                            } catch {
+                                $found = $false
+                            }
+                        }
+                        $textureResults.Add([PSCustomObject]@{
+                            texture = $rawTex
+                            status  = if ($found) { 'found_loose' } else { 'not_found_loose' }
+                        })
+                    }
+
+                    $packName = if ($null -ne $payload -and $null -ne $payload.PSObject.Properties['packName']) { [string]$payload.packName } else { '' }
+                    $targetResults = [Collections.Generic.List[object]]::new()
+                    $reqTargets = @(if ($null -ne $payload -and $null -ne $payload.PSObject.Properties['targets'] -and $null -ne $payload.targets) { $payload.targets })
+                    foreach ($t in $reqTargets) {
+                        if ($null -eq $t) { continue }
+                        $tp = [string]$t.plugin
+                        $tid = Parse-LocalFormId ([string]$t.localFormId)
+                        if (-not (Test-PluginName $tp) -or $null -eq $tid -or $tid -eq 0) { continue }
+                        $hex = $tid.ToString('X8')
+                        $tKey = "$(Fold-Ascii $tp):$hex"
+                        $otherPacks = [Collections.Generic.List[string]]::new()
+                        if ($snap.activeTargetsMap.ContainsKey($tKey)) {
+                            foreach ($ap in $snap.activeTargetsMap[$tKey]) {
+                                if (-not $packName -or $ap -cne $packName) {
+                                    $otherPacks.Add($ap)
+                                }
+                            }
+                        }
+                        $shadowedBy = ''
+                        $beats = [Collections.Generic.List[string]]::new()
+                        if ($otherPacks.Count -gt 0) {
+                            $sortedOthers = [Collections.Generic.List[string]]::new($otherPacks)
+                            $sortedOthers.Sort([Comparison[string]]{ param($a, $b) Compare-PackIdOrdinal $a $b })
+                            if ($packName) {
+                                foreach ($op in $sortedOthers) {
+                                    if ((Compare-PackIdOrdinal $op $packName) -lt 0) {
+                                        if (-not $shadowedBy) { $shadowedBy = $op }
+                                    } else {
+                                        $beats.Add($op)
+                                    }
+                                }
+                            } else {
+                                $shadowedBy = $sortedOthers[0]
+                            }
+                        }
+                        $targetResults.Add([PSCustomObject]@{
+                            targetKey     = $tKey
+                            plugin        = $tp
+                            localFormId   = $hex
+                            conflictPacks = [object[]]@($otherPacks)
+                            shadowedBy    = $shadowedBy
+                            beatsPacks    = [object[]]@($beats)
+                        })
+                    }
+
+                    Write-JsonResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -Payload @{
+                        ok       = $true
+                        plugins  = [object[]]@($pluginResults)
+                        textures = [object[]]@($textureResults)
+                        targets  = [object[]]@($targetResults)
+                    }
+                    continue
+                }
+
+                if ($req.Method -eq 'GET' -and $req.Path -eq '/api/presets') {
+                    $snap = Get-LiveEnvironmentSnapshot
+                    Write-JsonResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -Payload @{
+                        ok      = $true
+                        presets = [object[]]@($snap.presets)
+                    }
+                    continue
+                }
+
+                if ($req.Method -eq 'GET' -and $req.Path -eq '/api/preset-file') {
+                    $snap = Get-LiveEnvironmentSnapshot
+                    $srcId = if ($req.Query.ContainsKey('source')) { [string]$req.Query['source'] } else { 'data' }
+                    $fname = if ($req.Query.ContainsKey('name')) { [string]$req.Query['name'] } else { '' }
+                    if ([string]::IsNullOrWhiteSpace($fname) -or $fname -match '[<>:"/\\|?*\x00-\x1f\x7f]' -or $fname -eq '.' -or $fname -eq '..') {
+                        Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = 'Invalid preset filename.' }
+                        continue
+                    }
+                    $ext = [IO.Path]::GetExtension($fname).ToLowerInvariant()
+                    if ($ext -ne '.json' -and $ext -ne '.npc') {
+                        Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = 'Only .json and .npc presets may be read.' }
+                        continue
+                    }
+                    $baseDir = if ($srcId -eq 'docs') { $snap.docsPresetDir } elseif ($snap.dataDir) { Join-Path $snap.dataDir 'SFSE\Plugins\CharGenMenu\Presets' } else { '' }
+                    if (-not $baseDir -or -not (Test-Path -LiteralPath $baseDir -PathType Container)) {
+                        Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = 'Presets directory not found.' }
+                        continue
+                    }
+                    $fullFile = Join-Path $baseDir $fname
+                    Assert-UnderPath -Path $fullFile -AllowedRoot $baseDir -Label 'CharGenMenu Presets'
+                    if (-not (Test-Path -LiteralPath $fullFile -PathType Leaf)) {
+                        Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = 'Preset file not found.' }
+                        continue
+                    }
+                    $rawBytes = [IO.File]::ReadAllBytes($fullFile)
+                    Write-HttpResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -ContentType 'application/octet-stream' -BodyBytes $rawBytes
+                    continue
+                }
+
+                if ($req.Method -eq 'GET' -and $req.Path -eq '/api/pack-file') {
+                    $snap = Get-LiveEnvironmentSnapshot
+                    $pPack = if ($req.Query.ContainsKey('pack')) { [string]$req.Query['pack'] } else { '' }
+                    $pPlugin = if ($req.Query.ContainsKey('plugin')) { [string]$req.Query['plugin'] } else { '' }
+                    $pFile = if ($req.Query.ContainsKey('file')) { [string]$req.Query['file'] } else { '' }
+                    if (-not $snap.dataDir -or -not (Test-SafePackName $pPack) -or -not (Test-PluginName $pPlugin) -or $pFile -notmatch '^[0-9A-Fa-f]{1,8}\.(json|npc)$') {
+                        Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = 'Invalid pack preset path.' }
+                        continue
+                    }
+                    $packsRoot = Join-Path $snap.dataDir 'SFSE\Plugins\OSFIdentity\Packs'
+                    $fullFile = Join-Path (Join-Path (Join-Path $packsRoot $pPack) $pPlugin) $pFile
+                    Assert-UnderPath -Path $fullFile -AllowedRoot $packsRoot -Label 'OSFIdentity Packs'
+                    if (-not (Test-Path -LiteralPath $fullFile -PathType Leaf)) {
+                        Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = 'Pack preset file not found.' }
+                        continue
+                    }
+                    $rawBytes = [IO.File]::ReadAllBytes($fullFile)
+                    Write-HttpResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -ContentType 'application/octet-stream' -BodyBytes $rawBytes
+                    continue
+                }
+
+                if ($req.Method -eq 'GET' -and ($req.Path -eq '/api/plugin-file' -or $req.Path -eq '/api/plugin-strings')) {
+                    $snap = Get-LiveEnvironmentSnapshot
+                    $pName = if ($req.Query.ContainsKey('name')) { [string]$req.Query['name'] } else { '' }
+                    if (-not $snap.dataDir -or -not (Test-PluginName $pName)) {
+                        Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = 'Invalid plugin filename.' }
+                        continue
+                    }
+                    if ($req.Path -eq '/api/plugin-file') {
+                        $fullPlugin = Join-Path $snap.dataDir $pName
+                        Assert-UnderPath -Path $fullPlugin -AllowedRoot $snap.dataDir -Label 'Starfield Data'
+                        if (-not (Test-Path -LiteralPath $fullPlugin -PathType Leaf)) {
+                            Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = 'Plugin file not found in Data.' }
+                            continue
+                        }
+                        $fi = Get-Item -LiteralPath $fullPlugin
+                        if ($fi.Length -gt 67108864) {
+                            Write-JsonResponse -Stream $stream -StatusCode 413 -StatusText 'Payload Too Large' -Payload @{ ok = $false; error = 'Plugin exceeds 64 MiB browser scan limit.' }
+                            continue
+                        }
+                        $rawBytes = [IO.File]::ReadAllBytes($fullPlugin)
+                        Write-HttpResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -ContentType 'application/octet-stream' -BodyBytes $rawBytes
+                    } else {
+                        $stem = [IO.Path]::GetFileNameWithoutExtension($pName)
+                        $stringsRoot = Join-Path $snap.dataDir 'Strings'
+                        $fullStrings = Join-Path $stringsRoot "${stem}_en.strings"
+                        if (-not (Test-Path -LiteralPath $stringsRoot -PathType Container)) {
+                            Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = 'Strings file not found.' }
+                            continue
+                        }
+                        Assert-UnderPath -Path $fullStrings -AllowedRoot $stringsRoot -Label 'Starfield Strings'
+                        if (-not (Test-Path -LiteralPath $fullStrings -PathType Leaf)) {
+                            Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = 'Strings file not found.' }
+                            continue
+                        }
+                        $rawBytes = [IO.File]::ReadAllBytes($fullStrings)
+                        Write-HttpResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -ContentType 'application/octet-stream' -BodyBytes $rawBytes
+                    }
+                    continue
+                }
+
+                if ($req.Method -eq 'GET' -and $req.Path -eq '/api/log') {
+                    $snap = Get-LiveEnvironmentSnapshot
+                    if (-not $snap.logAvailable) {
+                        Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = "OSF Identity.log not found at $($snap.logPath)." }
+                        continue
+                    }
+                    $logText = Get-Content -LiteralPath $snap.logPath -Raw -Encoding UTF8
+                    Write-JsonResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -Payload @{
+                        ok   = $true
+                        path = $snap.logPath
+                        name = [IO.Path]::GetFileName($snap.logPath)
+                        text = [string]$logText
+                    }
+                    continue
+                }
+
+                if ($req.Method -eq 'POST' -and $req.Path -eq '/api/save-pack') {
+                    $snap = Get-LiveEnvironmentSnapshot
+                    if (-not $snap.dataDir -or -not (Test-Path -LiteralPath $snap.dataDir -PathType Container)) {
+                        Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = 'Starfield Data directory is not available.' }
+                        continue
+                    }
+                    $bodyText = [System.Text.Encoding]::UTF8.GetString($req.Body)
+                    $payload = $bodyText | ConvertFrom-Json
+                    $packName = if ($null -ne $payload.PSObject.Properties['packName']) { [string]$payload.packName } else { '' }
+                    $overwrite = [bool]($null -ne $payload.PSObject.Properties['overwrite'] -and $payload.overwrite)
+                    $files = @(if ($null -ne $payload.PSObject.Properties['files'] -and $null -ne $payload.files) { $payload.files })
+
+                    if (-not (Test-SafePackName $packName)) {
+                        Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = "Invalid pack folder name: $packName" }
+                        continue
+                    }
+                    if ($files.Count -eq 0) {
+                        Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = 'Pack has no files to save.' }
+                        continue
+                    }
+
+                    $packsRoot = Join-Path $snap.dataDir 'SFSE\Plugins\OSFIdentity\Packs'
+                    [void][IO.Directory]::CreateDirectory($packsRoot)
+                    $packDestDir = Join-Path $packsRoot $packName
+                    Assert-UnderPath -Path $packDestDir -AllowedRoot $packsRoot -Label 'OSFIdentity Packs'
+
+                    if ((Test-Path -LiteralPath $packDestDir) -and -not $overwrite) {
+                        Write-JsonResponse -Stream $stream -StatusCode 409 -StatusText 'Conflict' -Payload @{
+                            ok            = $false
+                            alreadyExists = $true
+                            error         = "Pack folder '$packName' already exists in Data\SFSE\Plugins\OSFIdentity\Packs\. Confirm overwrite to replace it."
+                        }
+                        continue
+                    }
+
+                    # Validate every entry BEFORE writing anything
+                    $validated = [Collections.Generic.List[object]]::new()
+                    $badEntry = ''
+                    foreach ($item in $files) {
+                        $relPath = ([string]$item.relPath).Replace('\', '/').TrimStart('/')
+                        if (-not (Test-SafeArchiveRelativePath $relPath)) {
+                            $badEntry = "Unsafe file path: $relPath"
+                            break
+                        }
+                        $isReadme = ($relPath -ceq 'README.txt')
+                        $isPreset = ($relPath -match '^([^/]+\.(?:esm|esp|esl))/([0-9A-Fa-f]{1,8})\.(json|npc)$') -and (Test-PluginName $Matches[1]) -and ($null -ne (Parse-LocalFormId $Matches[2]))
+                        if (-not $isReadme -and -not $isPreset) {
+                            $badEntry = "Disallowed pack entry: $relPath"
+                            break
+                        }
+                        $rawBytes = [Convert]::FromBase64String([string]$item.base64)
+                        if ($rawBytes.Length -eq 0 -or $rawBytes.Length -gt 33554432) {
+                            $badEntry = "Invalid file size for: $relPath"
+                            break
+                        }
+                        $destFile = Join-Path $packDestDir ($relPath -replace '/', '\')
+                        Assert-UnderPath -Path $destFile -AllowedRoot $packDestDir -Label 'target pack directory'
+                        $validated.Add([PSCustomObject]@{ DestPath = $destFile; Bytes = $rawBytes })
+                    }
+                    if ($badEntry) {
+                        Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = $badEntry }
+                        continue
+                    }
+
+                    if (Test-Path -LiteralPath $packDestDir) {
+                        Remove-Item -LiteralPath $packDestDir -Recurse -Force
+                    }
+                    [void][IO.Directory]::CreateDirectory($packDestDir)
+                    $packDestFull = [IO.Path]::GetFullPath($packDestDir).TrimEnd('\', '/')
+                    foreach ($v in $validated) {
+                        $parentDir = Split-Path -Path $v.DestPath -Parent
+                        if ($parentDir -and ([IO.Path]::GetFullPath($parentDir).TrimEnd('\', '/') -ine $packDestFull)) {
+                            Assert-UnderPath -Path $parentDir -AllowedRoot $packDestDir -Label 'target pack directory'
+                            [void][IO.Directory]::CreateDirectory($parentDir)
+                        }
+                        # Write raw UTF-8 bytes directly (no BOM on PS 5.1 or PS 7+)
+                        [IO.File]::WriteAllBytes($v.DestPath, $v.Bytes)
+                    }
+
+                    Write-JsonResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -Payload @{
+                        ok        = $true
+                        packName  = $packName
+                        destDir   = $packDestDir
+                        fileCount = $validated.Count
+                    }
+                    continue
+                }
+
+                Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = "Unknown API endpoint: $($req.Method) $($req.Path)" }
+            } catch {
+                try {
+                    Write-JsonResponse -Stream $client.GetStream() -StatusCode 500 -StatusText 'Internal Server Error' -Payload @{ ok = $false; error = $_.Exception.Message }
+                } catch { }
+            } finally {
+                try { $client.Close() } catch { }
+            }
+        }
+    } finally {
+        $listener.Stop()
+        Write-Host '[OSF-BRIDGE-STOPPED]' -ForegroundColor DarkGray
+    }
+}
+
+# ---------------------------------------------------------------------------
 # Entry point dispatch
 # ---------------------------------------------------------------------------
 
 if ($Menu) {
     Write-Host '=== OSF Identity Local-PC Helper ===' -ForegroundColor Magenta
-    Write-Host '  [1] Open visual Pack Maker in browser'
-    Write-Host '  [2] Find my CharGenMenu / CK presets on this PC'
-    Write-Host '  [3] Inspect OSF Identity.log for issues & shadowed packs'
-    Write-Host '  [4] Audit installed packs for alphabetical conflicts & missing mods'
-    Write-Host '  [5] Install a Pack Maker .zip into MO2 mods'
-    Write-Host '  [6] Extract .json/.npc presets from a Nexus .7z / .rar / .zip'
-    $choice = (Read-Host 'Choose 1-6').Trim()
+    Write-Host '  [1] Open visual Pack Maker in browser (offline)'
+    Write-Host '  [2] Launch Pack Maker connected to live MO2 / Starfield load order'
+    Write-Host '  [3] Find my CharGenMenu / CK presets on this PC'
+    Write-Host '  [4] Inspect OSF Identity.log for issues & shadowed packs'
+    Write-Host '  [5] Audit installed packs for alphabetical conflicts & missing mods'
+    Write-Host '  [6] Install a Pack Maker .zip into MO2 mods'
+    Write-Host '  [7] Extract .json/.npc presets from a Nexus .7z / .rar / .zip'
+    $choice = (Read-Host 'Choose 1-7').Trim()
     switch ($choice) {
         '1' { Invoke-OpenPackMaker }
-        '2' { [void](Invoke-FindPresets) }
-        '3' { Invoke-CheckLog }
-        '4' { [void](Invoke-CheckConflicts) }
-        '5' {
+        '2' { Invoke-LiveBridgeServer }
+        '3' { [void](Invoke-FindPresets) }
+        '4' { Invoke-CheckLog }
+        '5' { [void](Invoke-CheckConflicts) }
+        '6' {
             $z = (Read-Host 'Path to Pack Maker .zip').Trim('"', ' ')
             $m = Get-EffectiveModsPath
             if (-not $m) { $m = (Read-Host 'Path to MO2 mods folder').Trim('"', ' ') }
             $InstallZip = $z; $ModsPath = $m
             Invoke-InstallZip
         }
-        '6' {
+        '7' {
             $a = (Read-Host 'Path to .7z / .rar / .zip archive').Trim('"', ' ')
             $ExtractArchive = $a
             Invoke-ExtractArchive
@@ -840,6 +1636,15 @@ if ($Menu) {
     exit 0
 }
 
+if ($Serve) { Invoke-LiveBridgeServer; exit 0 }
+if ($AutoLaunch) {
+    if (Test-RunningUnderUsvfs) {
+        Invoke-LiveBridgeServer
+    } else {
+        Invoke-OpenPackMaker
+    }
+    exit 0
+}
 if ($FindPresets) { [void](Invoke-FindPresets); exit 0 }
 if ($CheckLog -or $LogPath) { Invoke-CheckLog; exit 0 }
 if ($CheckConflicts) { [void](Invoke-CheckConflicts); exit 0 }
