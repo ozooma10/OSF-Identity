@@ -13,11 +13,11 @@ The direction extends the established OSF NASA-punk mission-patch family:
   line, diamond endpoints, and the family ringed focus node.
 
 The visual is intentionally about appearance selection rather than security or
-surveillance. Its product line is:
+surveillance. The artwork carries the subtitle **Runtime NPC Appearance
+Framework**.
 
-> Drop-in appearances. Original records.
-
-The descriptive subtitle is **Runtime NPC Appearance Framework**.
+The page copy follows the main README: plain sentences that say what the mod
+does. Keep the wording of the two in step. Technical detail belongs in `docs/`.
 
 ## Contents
 
@@ -52,13 +52,26 @@ The SVGs are the editable sources of truth. The PNGs are rendered deliverables.
 
 ## Suggested Nexus metadata
 
-- **Title:** `OSF Identity - Runtime NPC Appearance Framework`
-- **Summary:** `Assign Creation Kit .npc or CharGenMenu .json presets to Starfield NPCs through drop-in appearance packs without patch plugins.`
+- **Title:** `OSF Identity - NPC Appearance Presets`
+- **Summary:** `Applies CharGenMenu and Creation Kit appearance presets to NPCs without a patch plugin or console commands. Presets aren't included, so you'll need an appearance pack or your own.`
 - **Main image:** `branding/osf-identity-patch.png`
 
-Before pasting `nexus-page.bbcode`, upload the header and six section PNGs to
-the Nexus gallery, then replace every `{{..._IMAGE_URL}}` token with its
-Nexus-hosted image URL. Preview the page once in desktop and narrow layouts.
+- **Main file:** `OSF-Identity-<version>.zip`
+- **Optional file:** `OSF-Identity-<version>-Pack-Maker.zip`
+
+## Before publishing
+
+The page copy describes launch day, so these must be true first:
+
+1. The showcase pack is published. Put its name and address in
+   `{{SHOWCASE_PACK_NAME}}` and `{{SHOWCASE_PACK_URL}}`.
+2. A before/after screenshot of that pack is uploaded for
+   `{{BEFORE_AFTER_IMAGE_URL}}`.
+3. The GitHub repository is public. The page links to its source, guides and
+   issue tracker.
+4. The header and six section PNGs are in the Nexus gallery, and every
+   `{{..._IMAGE_URL}}` token is replaced with its Nexus-hosted address.
+5. The page has been previewed in desktop and narrow layouts.
 
 ## Current Nexus event restriction
 
