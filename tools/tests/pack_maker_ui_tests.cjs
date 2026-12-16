@@ -201,6 +201,7 @@ async function run() {
 
     const pageErrors = [];
     const externalRequests = [];
+    let allowedBridgeOrigin = null;
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("DOM.enable");
@@ -211,8 +212,21 @@ async function run() {
     });
     cdp.on("Network.requestWillBeSent", p => {
       const url = p.request?.url || "";
-      if (/^https?:/i.test(url)) externalRequests.push(url);
+      if (/^https?:/i.test(url)) {
+        if (allowedBridgeOrigin && url.startsWith(allowedBridgeOrigin)) return;
+        externalRequests.push(url);
+      }
     });
+
+    async function waitForEval(expr, timeoutMs = 8000) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const val = await cdp.eval(expr);
+        if (val) return val;
+        await new Promise(r => setTimeout(r, 60));
+      }
+      throw new Error(`Timed out waiting for condition: ${expr}`);
+    }
 
     async function loadFreshPage() {
       const loadDone = new Promise(resolve => cdp.on("Page.loadEventFired", resolve));
@@ -779,6 +793,208 @@ async function run() {
     assert.match(afterDupAssign.cardsText, /Target: Noel/);
     console.log("PASS Multi-Pack Mix & Conflict Resolver, minimal 00_ override patch, and Duplicate preset to multiple NPCs");
 
+    assert.deepEqual(externalRequests, [], `Offline tests must make zero HTTP/HTTPS requests: ${externalRequests.join(", ")}`);
+
+    // 11. Live MO2 / USVFS Loopback Bridge end-to-end against real osf-pack-maker.ps1 -Serve -NoBrowser
+    const liveRoot = path.join(tmpDir, "live_mo2_env");
+    const liveData = path.join(liveRoot, "Data");
+    const livePluginsTxt = path.join(liveRoot, "Plugins.txt");
+    const liveLogPath = path.join(liveRoot, "OSF Identity.log");
+    const liveSfseDir = path.join(liveData, "SFSE", "Plugins");
+    const livePresetsDir = path.join(liveSfseDir, "CharGenMenu", "Presets");
+    const liveExistingPackDir = path.join(liveSfseDir, "OSFIdentity", "Packs", "00_Existing_Sarah", "Starfield.esm");
+    const liveTexRel = "textures/actors/human/faces/chargen/postblenddetails/lipstick1/live_custom_glam.dds";
+    const liveTexPath = path.join(liveData, ...liveTexRel.split("/"));
+
+    fs.mkdirSync(livePresetsDir, { recursive: true });
+    fs.mkdirSync(liveExistingPackDir, { recursive: true });
+    fs.mkdirSync(path.dirname(liveTexPath), { recursive: true });
+
+    fs.writeFileSync(path.join(liveData, "Starfield.esm"), Buffer.alloc(0));
+    fs.writeFileSync(path.join(liveData, "LyraFollower.esm"), buildMinimalSmallEsm());
+    fs.writeFileSync(path.join(liveData, "DisabledHair.esm"), Buffer.alloc(0));
+    fs.writeFileSync(path.join(liveSfseDir, "OSF Identity.dll"), Buffer.from("dll"));
+    fs.writeFileSync(liveTexPath, Buffer.from("DDS "));
+    fs.writeFileSync(livePluginsTxt, "*LyraFollower.esm\nDisabledHair.esm\n", "utf8");
+    fs.writeFileSync(path.join(liveExistingPackDir, "00005983.json"), sarahBytes);
+
+    const livePresetObj = JSON.parse(sarahBytes.toString("utf8"));
+    livePresetObj.Dependencies = ["Starfield.esm", "DisabledHair.esm", "MissingHair.esm"];
+    livePresetObj.HeadParts = [
+      ...livePresetObj.HeadParts.filter(hp => hp.toLowerCase().startsWith("starfield.esm|")),
+      "DisabledHair.esm|801",
+      "MissingHair.esm|802"
+    ];
+    livePresetObj.HeadPartData[0] = {
+      ...livePresetObj.HeadPartData[0],
+      Texture: liveTexRel
+    };
+    fs.writeFileSync(path.join(livePresetsDir, "LiveCharGen.json"), JSON.stringify(livePresetObj), "utf8");
+
+    fs.writeFileSync(liveLogPath, [
+      "[2026-12-16 12:00:00] [info] OSF Identity v0.1.0 loaded",
+      "[2026-12-16 12:00:01] [info] [PackScanner] preset selection overview: 2 valid, 1 winning, 1 shadowed",
+      "[2026-12-16 12:00:01] [warn] [PackScanner] preset loser: base=0x00005983 target Starfield.esm:00005983 pack='Z_Older_Sarah' preset='Z_Older_Sarah/Starfield.esm/00005983.json' is shadowed by alphabetically earlier pack='00_Existing_Sarah' preset='00_Existing_Sarah/Starfield.esm/00005983.json'",
+      "[2026-12-16 12:00:02] [info] [PackScanner] startup scan complete; overlay runtime armed"
+    ].join("\n"), "utf8");
+
+    const ps1Path = path.join(repoRoot, "tools", "pack-maker", "osf-pack-maker.ps1");
+    const bridgeChild = spawn("powershell.exe", [
+      "-NoProfile",
+      "-ExecutionPolicy", "Bypass",
+      "-File", ps1Path,
+      "-Serve",
+      "-NoBrowser",
+      "-GameDataPath", liveData,
+      "-PluginsTxtPath", livePluginsTxt,
+      "-LogPath", liveLogPath
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+
+    try {
+      const bridgeUrl = await new Promise((resolve, reject) => {
+        let outBuf = "";
+        let errBuf = "";
+        const timer = setTimeout(() => reject(new Error(`Bridge startup timeout. stdout=${outBuf} stderr=${errBuf}`)), 15000);
+        bridgeChild.stdout.on("data", chunk => {
+          outBuf += chunk.toString("utf8");
+          const m = outBuf.match(/\[OSF-BRIDGE-READY\]\s+url=(http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]+)/i);
+          if (m) {
+            clearTimeout(timer);
+            resolve(m[1]);
+          }
+        });
+        bridgeChild.stderr.on("data", chunk => { errBuf += chunk.toString("utf8"); });
+        bridgeChild.once("exit", code => {
+          clearTimeout(timer);
+          reject(new Error(`Bridge exited early (${code}). stdout=${outBuf} stderr=${errBuf}`));
+        });
+      });
+
+      allowedBridgeOrigin = new URL(bridgeUrl).origin;
+      const liveLoadDone = new Promise(resolve => cdp.on("Page.loadEventFired", resolve));
+      await cdp.send("Page.navigate", { url: bridgeUrl });
+      await liveLoadDone;
+
+      await waitForEval("Boolean(document.querySelector('#mo2-bridge-bar [data-mo2-osf-installed=\"true\"]'))");
+
+      const liveBarCheck = await cdp.eval(`(() => ({
+        search: window.location.search,
+        badge: document.getElementById('mode-env-badge').textContent,
+        barText: document.getElementById('mo2-bridge-bar').innerText,
+        saveBtnHidden: document.getElementById('save-to-mo2-btn').classList.contains('hidden')
+      }))()`);
+      assert.equal(liveBarCheck.search, "", "Session token must be stripped from browser URL");
+      assert.match(liveBarCheck.badge, /Live/);
+      assert.match(liveBarCheck.barText, /OSF Identity\.dll ✓/);
+      assert.match(liveBarCheck.barText, /2 enabled plugins/);
+      assert.match(liveBarCheck.barText, /1 disabled/);
+      assert.match(liveBarCheck.barText, /1 active pack/);
+      assert.match(liveBarCheck.barText, /1 CharGen preset/);
+      assert.equal(liveBarCheck.saveBtnHidden, false);
+
+      // Open CharGen Presets drawer & add LiveCharGen.json
+      await cdp.eval("document.getElementById('mo2-toggle-presets-btn').click()");
+      await waitForEval("Boolean(document.querySelector('[data-mo2-add-preset=\"LiveCharGen.json\"]'))");
+      await cdp.eval("document.querySelector('[data-mo2-add-preset=\"LiveCharGen.json\"]').click()");
+      await waitForEval("document.querySelectorAll('.preset-card').length === 1");
+
+      // Assign Sarah Morgan -> verify live plugin/texture badges AND active MO2 conflict banner
+      await cdp.eval(`(() => {
+        const chip = [...document.querySelectorAll('.quick-chips .chip')].find(c => c.textContent === 'Sarah Morgan');
+        chip.click();
+      })()`);
+      await waitForEval("Boolean(document.querySelector('[data-live-plugin=\"MissingHair.esm\"]') && document.querySelector('[data-live-target-conflict=\"shadowed\"]'))");
+
+      const liveCardAudit = await cdp.eval(`(() => ({
+        disabledPill: document.querySelector('[data-live-plugin="DisabledHair.esm"]')?.textContent || '',
+        missingPill: document.querySelector('[data-live-plugin="MissingHair.esm"]')?.textContent || '',
+        texPill: document.querySelector('[data-live-texture]')?.textContent || '',
+        conflictBanner: document.querySelector('[data-live-target-conflict="shadowed"]')?.innerText || '',
+        sidebarAudit: document.getElementById('pack-audit').innerText
+      }))()`);
+      assert.match(liveCardAudit.disabledPill, /Disabled in Plugins\.txt/);
+      assert.match(liveCardAudit.missingPill, /Missing in MO2/);
+      assert.match(liveCardAudit.texPill, /Found in Data\\/);
+      assert.match(liveCardAudit.conflictBanner, /Active MO2 conflict: "00_Existing_Sarah" already targets Sarah Morgan/);
+      assert.match(liveCardAudit.sidebarAudit, /Disabled in Plugins\.txt/);
+      assert.match(liveCardAudit.sidebarAudit, /Missing in MO2/);
+      assert.match(liveCardAudit.sidebarAudit, /1\/1 found loose in Data\\/);
+
+      // Scan LyraFollower.esm straight from MO2 virtual Data
+      await cdp.eval(`(() => {
+        const sel = document.getElementById('mo2-plugin-select');
+        sel.value = 'LyraFollower.esm';
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        document.getElementById('mo2-scan-plugin-btn').click();
+      })()`);
+      await waitForEval("document.getElementById('scanned-plugins').innerText.includes('LyraFollower.esm')");
+      assert.match(await cdp.eval("document.getElementById('scanned-plugins').innerText"), /LyraFollower\.esm \(1 NPCs/);
+
+      // Save Pack to MO2 / Data + test 409 inline overwrite confirmation
+      await cdp.eval(`(() => {
+        const inp = document.getElementById('pack-name');
+        inp.value = '00_Live_Saved_Pack';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await cdp.eval("document.getElementById('save-to-mo2-btn').click()");
+      await waitForEval("!document.getElementById('save-to-mo2-btn').disabled && document.getElementById('next-steps-host').innerText.includes('Saved \"00_Live_Saved_Pack\" to Data')");
+
+      const savedPresetFile = path.join(liveSfseDir, "OSFIdentity", "Packs", "00_Live_Saved_Pack", "Starfield.esm", "00005983.json");
+      const savedReadmeFile = path.join(liveSfseDir, "OSFIdentity", "Packs", "00_Live_Saved_Pack", "README.txt");
+      assert.ok(fs.existsSync(savedPresetFile), "Saved preset file must exist in virtual Data");
+      assert.ok(fs.existsSync(savedReadmeFile), "Saved README.txt must exist in virtual Data");
+      const savedBuf = fs.readFileSync(savedPresetFile);
+      assert.equal(savedBuf[0] === 0xef && savedBuf[1] === 0xbb && savedBuf[2] === 0xbf, false, "Saved preset must not contain a UTF-8 BOM");
+
+      // Second save triggers 409 overwrite confirmation, then confirm succeeds
+      await cdp.eval("document.getElementById('save-to-mo2-btn').click()");
+      await waitForEval("Boolean(document.getElementById('confirm-mo2-overwrite-btn'))");
+      await cdp.eval("document.getElementById('confirm-mo2-overwrite-btn').click()");
+      await waitForEval("!document.getElementById('confirm-mo2-overwrite-btn')");
+
+      // Open Active MO2 Packs drawer -> verify both packs + Load All button
+      await cdp.eval("document.getElementById('mo2-toggle-packs-btn').click()");
+      await waitForEval("Boolean(document.getElementById('mo2-load-all-packs-btn'))");
+      const packsDrawerText = await cdp.eval("document.getElementById('mo2-drawer-packs').innerText");
+      assert.match(packsDrawerText, /00_Existing_Sarah/);
+      assert.match(packsDrawerText, /00_Live_Saved_Pack/);
+
+      // Responsive overflow check with MO2 bar + drawer open
+      for (const width of [1440, 820, 375]) {
+        await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 500 });
+        const overflow = await cdp.eval("document.documentElement.scrollWidth > window.innerWidth");
+        assert.equal(overflow, false, `Horizontal overflow with MO2 bridge bar & drawer open at ${width}px`);
+      }
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
+      // Switch to Log Inspector -> auto-loads live OSF Identity.log
+      await cdp.eval("document.getElementById('tab-log').click()");
+      await waitForEval("document.getElementById('log-results').innerText.includes('00_Existing_Sarah')");
+      const liveLogText = await cdp.eval("document.getElementById('log-results').innerText");
+      assert.match(liveLogText, /Z_Older_Sarah/);
+      assert.match(liveLogText, /00_Existing_Sarah/);
+
+      // Click Finish & Unlock MO2 -> bridge process exits cleanly with code 0 & UI disconnects
+      await cdp.eval("document.getElementById('tab-builder').click()");
+      const bridgeExitPromise = new Promise((resolve, reject) => {
+        if (bridgeChild.exitCode !== null) return resolve(bridgeChild.exitCode);
+        const t = setTimeout(() => reject(new Error("Bridge process did not exit after Finish & Unlock MO2")), 6000);
+        bridgeChild.once("exit", code => { clearTimeout(t); resolve(code); });
+      });
+      await cdp.eval("document.getElementById('mo2-shutdown-btn').click()");
+      await waitForEval("Boolean(document.querySelector('#mo2-bridge-bar.disconnected'))");
+      const bridgeExitCode = await bridgeExitPromise;
+      assert.equal(bridgeExitCode, 0, `Expected bridge process exit code 0, got ${bridgeExitCode}`);
+      assert.equal(await cdp.eval("document.getElementById('save-to-mo2-btn').classList.contains('hidden')"), true);
+      console.log("PASS Live MO2 / USVFS bridge end-to-end (live checks, plugin scan, direct Data save, overwrite confirm, live log, unlock)");
+    } finally {
+      allowedBridgeOrigin = null;
+      if (bridgeChild.exitCode === null) {
+        try { bridgeChild.kill(); } catch (_e) {}
+      }
+    }
+
+    assert.deepEqual(externalRequests, [], `Unexpected external HTTP/HTTPS requests: ${externalRequests.join(", ")}`);
     assert.deepEqual(pageErrors, [], `Uncaught page errors: ${pageErrors.join("; ")}`);
     console.log("PASS headless browser UI verification complete");
   } finally {

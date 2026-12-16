@@ -22,9 +22,11 @@
           <button type="button" id="tab-builder" class="mode-tab active" role="tab" aria-selected="true">Pack Builder</button>
           <button type="button" id="tab-log" class="mode-tab" role="tab" aria-selected="false">Log Inspector</button>
         </nav>
-        <span class="offline-badge">100% Local · Works Offline</span>
+        <span id="mode-env-badge" class="offline-badge">100% Local · Works Offline</span>
       </div>
     </header>
+
+    <div id="mo2-bridge-host"></div>
 
     <!-- VIEW 1: PACK BUILDER -->
     <div id="view-builder" class="layout">
@@ -66,6 +68,7 @@
               </div>
               <button type="button" id="scan-plugin-btn" class="btn btn-sm">Scan Mod Plugin…</button>
             </div>
+            <div id="mo2-plugin-select-host"></div>
             <div id="scanned-plugins" class="plugin-list"></div>
           </div>
         </div>
@@ -132,6 +135,8 @@
           </details>
 
           <div class="action-stack" style="margin-top:15px;">
+            <button type="button" id="save-to-mo2-btn" class="btn btn-primary btn-lg hidden" disabled>Save Pack to MO2 / Data</button>
+            <div id="save-mo2-confirm-host"></div>
             <button type="button" id="download-btn" class="btn btn-primary btn-lg" disabled>Download MO2 / Vortex Pack (.zip)</button>
             <button type="button" id="copy-bbcode-btn" class="btn" disabled>Copy Nexus BBCode (Requirements &amp; NPCs)</button>
           </div>
@@ -170,6 +175,7 @@
           <p class="dropzone-sub">Found at <code>Documents\My Games\Starfield\SFSE\Logs\OSF Identity.log</code> — analyzed locally in your browser.</p>
         </div>
         <div class="dropzone-actions">
+          <button type="button" id="log-load-live-btn" class="btn btn-primary hidden">Load Live OSF Identity.log</button>
           <button type="button" id="log-browse-btn" class="btn btn-primary">Choose Log File…</button>
           <button type="button" id="log-clear-btn" class="btn btn-ghost">Clear</button>
         </div>
@@ -197,6 +203,7 @@
   <script>__EDITOR_JS__</script>
   <script>__FOMOD_JS__</script>
   <script>__MIXER_JS__</script>
+  <script>__BRIDGE_JS__</script>
   <script>__ZIP_JS__</script>
   <script>__ESM_JS__</script>
   <script>__LOG_INSPECTOR_JS__</script>

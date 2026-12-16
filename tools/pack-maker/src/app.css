@@ -1335,6 +1335,136 @@ details.advanced summary {
   color: var(--steel);
 }
 
+/* Live MO2 / USVFS Bridge Bar & Drawers */
+.offline-badge.live {
+  color: var(--ok);
+  background: var(--ok-bg);
+  border-color: var(--ok-line);
+}
+
+.mo2-bar {
+  margin-bottom: 16px;
+  padding: 12px 15px;
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, rgba(110, 231, 183, 0.09), rgba(149, 112, 209, 0.09));
+  border: 1px solid var(--ok-line);
+}
+
+.mo2-bar.disconnected {
+  background: var(--warn-bg);
+  border-color: var(--warn-line);
+}
+
+.mo2-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mo2-bar-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.mo2-bar-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13.8px;
+  font-weight: 650;
+  color: var(--ok);
+}
+
+.mo2-bar.disconnected .mo2-bar-title {
+  color: var(--warn);
+}
+
+.mo2-bar-path {
+  font: 11.4px/1.3 var(--mono);
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+
+.mo2-bar-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mo2-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mo2-drawer {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(110, 231, 183, 0.22);
+}
+
+.mo2-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-size: 12.6px;
+  font-weight: 600;
+  color: var(--steel);
+}
+
+.mo2-drawer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.mo2-drawer-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  font-size: 12.4px;
+}
+
+.mo2-plugin-select-row {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mo2-plugin-select-row select.input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.live-dep-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+
 .checklist {
   list-style: none;
   margin: 0;

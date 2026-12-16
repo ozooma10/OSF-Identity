@@ -47,13 +47,45 @@ Built for Nexus pack authors and players alike:
   skipped presets.
 
 
-2. Local-PC Windows Helper (osf-pack-maker.ps1 / .cmd)
+2. Running Inside Mod Organizer 2 (Live Load-Order Bridge)
+----------------------------------------------------------
+Add OSF-Identity-Pack-Maker.cmd as an MO2 Executable (no arguments needed):
+  1. In MO2, open Modify Executables -> Add from file... -> select
+     OSF-Identity-Pack-Maker.cmd.
+  2. Click Run in MO2. Because MO2 runs it inside USVFS, the helper
+     automatically starts a private 127.0.0.1 loopback bridge and opens
+     OSF-Identity-Pack-Maker.html connected directly to your active MO2 profile.
+
+You can also run live checks outside MO2 (e.g. Vortex or manual Data installs):
+  .\osf-pack-maker.ps1 -Serve
+
+When connected to your live load order, Pack Maker unlocks:
+- Live plugin & texture verification: every required .esm/.esp/.esl is checked
+  against your active Plugins.txt + virtual Data\ (Enabled / Disabled / Missing),
+  and custom loose .dds face textures are verified in Data\Textures\.
+- Live active-pack conflict warnings: warns immediately if another enabled pack
+  in Data\SFSE\Plugins\OSFIdentity\Packs\ already targets the same NPC and beats
+  your pack name alphabetically (with a 1-click "Use 00_ priority" fix).
+- Direct browsing without hunting folders: browse & add exported CharGenMenu
+  presets, load any (or all) active MO2 packs directly into the Conflict Resolver,
+  and scan enabled modded .esm/.esp/.esl plugins straight from virtual Data\.
+- 1-click "Save Pack to MO2 / Data" (writes BOM-free presets + README.txt into
+  Data\SFSE\Plugins\OSFIdentity\Packs\<PackName>\ with overwrite protection)
+  and 1-click / auto-loaded live OSF Identity.log inspection.
+- Click "Finish & Unlock MO2" in the browser bar when done to close the helper
+  immediately and unlock MO2.
+
+
+3. Local-PC Windows Helper (osf-pack-maker.ps1 / .cmd)
 ------------------------------------------------------
 Works on built-in Windows PowerShell 5.1 and PowerShell 7+. Handles local PC
 tasks the browser sandbox cannot touch:
 
   Interactive toolbox menu:
     .\osf-pack-maker.ps1 -Menu
+
+  Launch Pack Maker connected to live MO2 / Starfield load order:
+    .\osf-pack-maker.ps1 -Serve
 
   Find your exported CharGenMenu / CK presets across Documents, Data, & MO2:
     .\osf-pack-maker.ps1 -FindPresets
@@ -75,4 +107,5 @@ Drag & drop onto OSF-Identity-Pack-Maker.cmd:
 - Drag OSF Identity.log   -> instant log diagnosis
 - Drag a Nexus .7z / .rar -> extracts .json/.npc presets beside the archive
 - Drag a Pack Maker .zip  -> installs into MO2 (when XSE_SF_MODS_PATH is set)
-- Double-click directly   -> opens OSF-Identity-Pack-Maker.html in your browser
+- Run via MO2 Executable  -> auto-detects USVFS and starts the live MO2 bridge
+- Double-click outside MO2 -> opens offline OSF-Identity-Pack-Maker.html in your browser

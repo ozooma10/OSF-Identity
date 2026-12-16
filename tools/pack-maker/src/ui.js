@@ -2,7 +2,7 @@
 (function (root) {
   "use strict";
 
-  const { validator, editor, fomod, mixer, zip, esm, logInspector } = root.OSFPackMaker;
+  const { validator, editor, fomod, mixer, bridge, zip, esm, logInspector } = root.OSFPackMaker;
   const CATALOG = JSON.parse(document.getElementById("osf-catalog-data").textContent);
 
   const GROUP_LABEL = {
@@ -68,7 +68,17 @@
     lastBuilt: null,
     busy: false,
     logFileName: "",
-    logReport: null
+    logReport: null,
+    liveStatus: null,
+    liveDrawer: null,
+    livePresets: [],
+    liveCheck: { plugins: {}, textures: {}, targets: {} },
+    liveCheckSeq: 0,
+    liveCheckSig: "",
+    liveCheckTimer: null,
+    pendingMo2Overwrite: null,
+    selectedMo2Plugin: "",
+    liveLogLoadedOnce: false
   };
 
   const $ = id => document.getElementById(id);
@@ -105,6 +115,10 @@
     $("tab-builder").setAttribute("aria-selected", String(view === "builder"));
     $("tab-log").classList.toggle("active", view === "log");
     $("tab-log").setAttribute("aria-selected", String(view === "log"));
+    if (view === "log" && bridge && bridge.isActive() && state.liveStatus && state.liveStatus.logAvailable && !state.logReport && !state.liveLogLoadedOnce) {
+      state.liveLogLoadedOnce = true;
+      loadLiveLogFromBridge(true);
+    }
   }
 
   function getAllNpcs() {
@@ -2208,21 +2222,53 @@
       );
 
       if (meta.thirdPartyDeps && meta.thirdPartyDeps.length > 0) {
+        const depLivePills = [];
+        if (bridge && bridge.isActive()) {
+          for (const dep of meta.thirdPartyDeps) {
+            const badge = getLivePluginBadge(dep);
+            if (badge) {
+              depLivePills.push(el("span", {
+                className: `pill ${badge.cls}`,
+                "data-live-plugin": dep,
+                "data-live-status": state.liveCheck.plugins[validator.foldAscii(dep)] || "",
+                text: `${dep}: ${badge.text}`
+              }));
+            }
+          }
+        }
         card.appendChild(
           el("div", { className: "banner warn" },
             el("strong", { text: "Requires mod plugins: " }),
             el("code", { text: meta.thirdPartyDeps.join(", ") }),
-            " — Enable these in MO2/Vortex and list them on Nexus, or OSF Identity will skip this preset."
+            " — Enable these in MO2/Vortex and list them on Nexus, or OSF Identity will skip this preset.",
+            depLivePills.length > 0 ? el("div", { className: "live-dep-pills" }, ...depLivePills) : null
           )
         );
       }
 
       if (meta.customTextures && meta.customTextures.length > 0) {
+        const texLivePills = [];
+        if (bridge && bridge.isActive()) {
+          for (const tex of meta.customTextures) {
+            const badge = getLiveTextureBadge(tex);
+            if (badge) {
+              const baseName = String(tex).split(/[\\/]/).pop() || tex;
+              texLivePills.push(el("span", {
+                className: `pill ${badge.cls}`,
+                title: tex,
+                "data-live-texture": tex,
+                "data-live-status": state.liveCheck.textures[normalizeTexKey(tex)] || "",
+                text: `${baseName}: ${badge.text}`
+              }));
+            }
+          }
+        }
         card.appendChild(
           el("div", { className: "banner warn" },
             el("strong", { text: `Custom face texture${meta.customTextures.length === 1 ? "" : "s"} (${meta.customTextures.length}): ` }),
             el("code", { text: meta.customTextures.join(", ") }),
-            " — Not in vanilla Starfield; list the skin/makeup texture mod as a Nexus requirement."
+            " — Not in vanilla Starfield; list the skin/makeup texture mod as a Nexus requirement.",
+            texLivePills.length > 0 ? el("div", { className: "live-dep-pills" }, ...texLivePills) : null
           )
         );
       }
@@ -2337,6 +2383,59 @@
       }
       if (isDuplicate) {
         card.appendChild(el("div", { className: "banner err", text: "Duplicate target: another preset in this pack already targets the same NPC." }));
+      }
+
+      if (bridge && bridge.isActive() && slot.target) {
+        const t = slot.target;
+        const targetPlugStatus = state.liveCheck.plugins[validator.foldAscii(t.plugin)];
+        if (targetPlugStatus === "disabled" || targetPlugStatus === "missing") {
+          card.appendChild(el("div", {
+            className: `banner ${targetPlugStatus === "missing" ? "err" : "warn"}`,
+            "data-live-target-plugin-status": targetPlugStatus,
+            text: targetPlugStatus === "missing"
+              ? `Target plugin "${t.plugin}" is missing in your active MO2 / Data folder.`
+              : `Target plugin "${t.plugin}" is installed but currently disabled in Plugins.txt.`
+          }));
+        }
+        const liveT = getLiveTargetConflict(t);
+        const npcDisplay = t.name || `${t.plugin}:${t.localFormId}`;
+        if (liveT && liveT.shadowedBy) {
+          const canUse00 = !/^00_/i.test(state.packName || "");
+          card.appendChild(
+            el("div", { className: "banner warn", "data-live-target-conflict": "shadowed" },
+              el("div", { className: "banner-row" },
+                el("div", { className: "banner-text" },
+                  el("strong", { text: "Active MO2 conflict: " }),
+                  `"${liveT.shadowedBy}" already targets ${npcDisplay} and beats "${state.packName || "(unnamed)"}" alphabetically.`
+                ),
+                canUse00 ? el("div", { className: "banner-actions" },
+                  el("button", {
+                    type: "button",
+                    className: "btn btn-sm btn-primary",
+                    "data-live-use-00": String(slot.id),
+                    onClick: () => {
+                      state.priority = "high";
+                      state.packName = applyPriorityPrefix(state.packName || "My_Identity_Pack", "high");
+                      state.packNameDirty = true;
+                      state.pendingMo2Overwrite = null;
+                      state.lastBuilt = null;
+                      const input = $("pack-name");
+                      if (input) input.value = state.packName;
+                      setToast("ok", `Set pack folder to "${state.packName}" (00_ personal override priority).`);
+                      render();
+                    }
+                  }, "Use 00_ priority")
+                ) : null
+              )
+            )
+          );
+        } else if (liveT && liveT.beatsPacks && liveT.beatsPacks.length > 0) {
+          card.appendChild(
+            el("div", { className: "banner info", "data-live-target-conflict": "beats" },
+              `✓ Active MO2 load order: "${state.packName}" overrides ${liveT.beatsPacks.join(", ")} for ${npcDisplay}.`
+            )
+          );
+        }
       }
 
       host.appendChild(card);
@@ -2463,13 +2562,57 @@
           const attrText = validator.formatNpcAttribution(req.npcs, audit.totalEntries);
           const isSoloInMulti = audit.totalEntries > 1 && req.npcs.length === 1;
           const isFilterActive = Boolean(state.rosterDepFilter && state.rosterDepFilter.key === req.key);
+
+          let liveAuditPill = null;
+          if (bridge && bridge.isActive()) {
+            if (req.key.startsWith("plugin:") || req.key.startsWith("target:") || req.key.startsWith("texdlc:")) {
+              const badge = getLivePluginBadge(req.label);
+              if (badge) {
+                liveAuditPill = el("span", {
+                  className: `pill ${badge.cls}`,
+                  style: "margin-top:4px;",
+                  "data-audit-live-key": req.key,
+                  text: badge.text
+                });
+              }
+            } else if (req.key === "custom_textures") {
+              const texSet = new Set();
+              for (const s of evalState.validSlots) {
+                for (const t of (s.validation.meta.customTextures || [])) texSet.add(normalizeTexKey(t));
+              }
+              if (texSet.size > 0) {
+                let foundN = 0;
+                let checkedN = 0;
+                for (const tk of texSet) {
+                  const st = state.liveCheck.textures[tk];
+                  if (st) {
+                    checkedN++;
+                    if (st === "found_loose") foundN++;
+                  }
+                }
+                if (checkedN > 0) {
+                  const allFound = foundN === checkedN;
+                  liveAuditPill = el("span", {
+                    className: `pill ${allFound ? "ok" : "warn"}`,
+                    style: "margin-top:4px;",
+                    "data-audit-live-key": req.key,
+                    text: allFound
+                      ? `✓ ${foundN}/${checkedN} found loose in Data\\`
+                      : `⚠ ${foundN}/${checkedN} found loose in Data\\`
+                  });
+                }
+              }
+            }
+          }
+
           return el("div", { className: "audit-req-row", "data-audit-req-key": req.key },
             el("div", { className: "audit-req-main" },
               el("div", { className: "audit-req-title", text: `${req.label} (${req.role})` }),
               attrText ? el("div", {
                 className: `audit-req-attr${isSoloInMulti ? " is-solo" : ""}`,
                 text: `Used by: ${attrText}`
-              }) : null
+              }) : null,
+              liveAuditPill
             ),
             state.slots.length >= 2 ? el("button", {
               type: "button",
@@ -2585,7 +2728,46 @@
             : "Optional: adds a MO2 / Vortex FOMOD wizard so players can choose which NPCs to install by name.");
     }
 
+    const liveActive = Boolean(bridge && bridge.isActive());
+    const saveMo2Btn = $("save-to-mo2-btn");
+    const saveMo2ConfirmHost = $("save-mo2-confirm-host");
+    if (saveMo2Btn) {
+      saveMo2Btn.classList.toggle("hidden", !liveActive);
+      saveMo2Btn.disabled = !liveActive || !evalState.ready || state.busy;
+      saveMo2Btn.textContent = state.busy
+        ? "Saving…"
+        : (evalState.ready ? `Save "${state.packName}" to MO2 / Data` : "Save Pack to MO2 / Data");
+    }
+    if (saveMo2ConfirmHost) {
+      saveMo2ConfirmHost.replaceChildren();
+      if (liveActive && state.pendingMo2Overwrite && state.pendingMo2Overwrite === state.packName && evalState.ready) {
+        saveMo2ConfirmHost.appendChild(
+          el("div", { className: "banner warn", id: "mo2-overwrite-confirm" },
+            el("div", { className: "banner-row" },
+              el("span", { className: "banner-text", text: `Pack "${state.packName}" already exists in Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\.` }),
+              el("div", { className: "banner-actions" },
+                el("button", {
+                  type: "button",
+                  id: "confirm-mo2-overwrite-btn",
+                  className: "btn btn-sm btn-primary",
+                  disabled: state.busy,
+                  onClick: () => savePackToMo2(true)
+                }, "Confirm Overwrite"),
+                el("button", {
+                  type: "button",
+                  id: "cancel-mo2-overwrite-btn",
+                  className: "btn btn-sm btn-ghost",
+                  onClick: () => { state.pendingMo2Overwrite = null; renderSidebar(); }
+                }, "Cancel")
+              )
+            )
+          )
+        );
+      }
+    }
+
     const dlBtn = $("download-btn");
+    dlBtn.classList.toggle("btn-primary", !liveActive);
     dlBtn.disabled = !evalState.ready || state.busy;
     dlBtn.textContent = state.busy
       ? "Building ZIP…"
@@ -2625,21 +2807,42 @@
     const nextHost = $("next-steps-host");
     nextHost.replaceChildren();
     if (state.lastBuilt) {
-      nextHost.appendChild(
-        el("div", { className: "next-steps", role: "status" },
-          el("h3", { text: `✓ ${state.lastBuilt.fileName} is ready` }),
-          el("ol", null,
-            el("li", null,
-              el("strong", { text: "Test in MO2 / Vortex: " }),
-              state.lastBuilt.includeFomod
-                ? "Install the ZIP — MO2/Vortex will open the per-NPC FOMOD selector automatically (all NPCs pre-checked)."
-                : "Install the ZIP and enable it alongside OSF Identity and any listed mods."
-            ),
-            el("li", null, el("strong", { text: "Restart Starfield: " }), "Fully quit and relaunch through SFSE to verify in game."),
-            el("li", null, el("strong", { text: "Publish or edit later: " }), "Upload the ZIP straight to Nexus—or drop it back here anytime to edit.")
+      if (state.lastBuilt.savedToMo2) {
+        nextHost.appendChild(
+          el("div", { className: "next-steps", role: "status" },
+            el("h3", { text: `✓ Saved "${state.lastBuilt.packName}" to Data` }),
+            el("ol", null,
+              el("li", null,
+                el("strong", { text: "Written to: " }),
+                el("code", { text: state.lastBuilt.destDir || `Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\${state.lastBuilt.packName}` })
+              ),
+              el("li", null,
+                el("strong", { text: state.lastBuilt.usvfsDetected ? "Organize in MO2: " : "Ready in Starfield: " }),
+                state.lastBuilt.usvfsDetected
+                  ? "New files written under MO2 land in Overwrite (or update the owning mod). Right-click Overwrite → Create Mod in MO2 to keep packs separated."
+                  : "Pack is already in place inside your Starfield Data folder."
+              ),
+              el("li", null, el("strong", { text: "Finish & launch: " }), "Click 'Finish & Unlock MO2' above, then launch Starfield through SFSE.")
+            )
           )
-        )
-      );
+        );
+      } else {
+        nextHost.appendChild(
+          el("div", { className: "next-steps", role: "status" },
+            el("h3", { text: `✓ ${state.lastBuilt.fileName} is ready` }),
+            el("ol", null,
+              el("li", null,
+                el("strong", { text: "Test in MO2 / Vortex: " }),
+                state.lastBuilt.includeFomod
+                  ? "Install the ZIP — MO2/Vortex will open the per-NPC FOMOD selector automatically (all NPCs pre-checked)."
+                  : "Install the ZIP and enable it alongside OSF Identity and any listed mods."
+              ),
+              el("li", null, el("strong", { text: "Restart Starfield: " }), "Fully quit and relaunch through SFSE to verify in game."),
+              el("li", null, el("strong", { text: "Publish or edit later: " }), "Upload the ZIP straight to Nexus—or drop it back here anytime to edit.")
+            )
+          )
+        );
+      }
     }
   }
 
@@ -2779,11 +2982,584 @@
     }
   }
 
+  // --- Live MO2 / USVFS Load-Order Bridge ---
+  function normalizeTexKey(tex) {
+    return validator.foldAscii(String(tex || "").replace(/\\/g, "/").replace(/^\/+/, ""));
+  }
+
+  function targetLiveKey(plugin, localFormId) {
+    const parsed = validator.parseLocalFormId(localFormId);
+    if (parsed === null) return "";
+    return `${validator.foldAscii(plugin)}:${validator.formatLocalFormId(parsed)}`;
+  }
+
+  function getLivePluginBadge(pluginName) {
+    if (!bridge || !bridge.isActive()) return null;
+    const st = state.liveCheck.plugins[validator.foldAscii(pluginName)];
+    return st ? bridge.summarizePluginStatus(st) : null;
+  }
+
+  function getLiveTextureBadge(texPath) {
+    if (!bridge || !bridge.isActive()) return null;
+    const st = state.liveCheck.textures[normalizeTexKey(texPath)];
+    return st ? bridge.summarizeTextureStatus(st) : null;
+  }
+
+  function getLiveTargetConflict(target) {
+    if (!bridge || !bridge.isActive() || !target) return null;
+    const key = targetLiveKey(target.plugin, target.localFormId);
+    return key ? (state.liveCheck.targets[key] || null) : null;
+  }
+
+  function updateEnvBadge() {
+    const badge = $("mode-env-badge");
+    if (!badge || !bridge) return;
+    if (bridge.isActive()) {
+      badge.className = "offline-badge live";
+      badge.textContent = (state.liveStatus && state.liveStatus.usvfsDetected)
+        ? "MO2 Virtual Data · Live"
+        : "Live Starfield Data";
+    } else if (bridge.wasConnected() && bridge.isDisconnected()) {
+      badge.className = "offline-badge";
+      badge.textContent = "MO2 Bridge Closed · Offline Mode";
+    }
+    const liveLogBtn = $("log-load-live-btn");
+    const browseLogBtn = $("log-browse-btn");
+    const showLiveLog = Boolean(bridge.isActive() && state.liveStatus && state.liveStatus.logAvailable);
+    if (liveLogBtn) liveLogBtn.classList.toggle("hidden", !showLiveLog);
+    if (browseLogBtn) browseLogBtn.classList.toggle("btn-primary", !showLiveLog);
+  }
+
+  function collectLiveAssetRequest() {
+    const plugins = new Map();
+    const textures = new Map();
+    const targets = new Map();
+
+    for (const s of state.slots) {
+      if (!s.validation || !s.validation.ok) continue;
+      const meta = s.validation.meta;
+      for (const dep of (meta.thirdPartyDeps || [])) {
+        const k = validator.foldAscii(dep);
+        if (!plugins.has(k)) plugins.set(k, dep);
+      }
+      for (const dlc of (meta.textureDlcPlugins || [])) {
+        const k = validator.foldAscii(dlc);
+        if (!plugins.has(k)) plugins.set(k, dlc);
+      }
+      for (const tex of (meta.customTextures || [])) {
+        const k = normalizeTexKey(tex);
+        if (!textures.has(k)) textures.set(k, tex);
+      }
+      if (s.target && s.target.plugin) {
+        const pk = validator.foldAscii(s.target.plugin);
+        if (!plugins.has(pk)) plugins.set(pk, s.target.plugin);
+        const tk = targetLiveKey(s.target.plugin, s.target.localFormId);
+        if (tk && !targets.has(tk)) {
+          targets.set(tk, {
+            plugin: s.target.plugin,
+            localFormId: validator.formatLocalFormId(validator.parseLocalFormId(s.target.localFormId))
+          });
+        }
+      }
+    }
+
+    return {
+      packName: state.packName || "",
+      plugins: [...plugins.values()],
+      textures: [...textures.values()],
+      targets: [...targets.values()]
+    };
+  }
+
+  async function runLiveAssetCheckNow(force) {
+    if (!bridge || !bridge.isActive()) return;
+    const req = collectLiveAssetRequest();
+    const sig = JSON.stringify(req);
+    if (!force && sig === state.liveCheckSig) return;
+    state.liveCheckSig = sig;
+
+    if (req.plugins.length === 0 && req.textures.length === 0 && req.targets.length === 0) {
+      const hadAny = (
+        Object.keys(state.liveCheck.plugins).length > 0 ||
+        Object.keys(state.liveCheck.textures).length > 0 ||
+        Object.keys(state.liveCheck.targets).length > 0
+      );
+      state.liveCheck = { plugins: {}, textures: {}, targets: {} };
+      if (hadAny) {
+        renderCardsList();
+        renderSidebar();
+      }
+      return;
+    }
+
+    const seq = ++state.liveCheckSeq;
+    try {
+      const res = await bridge.checkAssets(req);
+      if (seq !== state.liveCheckSeq || !bridge.isActive()) return;
+      const pluginsMap = {};
+      for (const p of (res.plugins || [])) {
+        pluginsMap[validator.foldAscii(p.plugin)] = p.status;
+      }
+      const texturesMap = {};
+      for (const t of (res.textures || [])) {
+        texturesMap[normalizeTexKey(t.texture)] = t.status;
+      }
+      const targetsMap = {};
+      for (const tg of (res.targets || [])) {
+        targetsMap[tg.targetKey] = tg;
+      }
+      state.liveCheck = { plugins: pluginsMap, textures: texturesMap, targets: targetsMap };
+
+      const activeEl = document.activeElement;
+      const insideCards = Boolean(activeEl && activeEl.closest && activeEl.closest("#preset-cards"));
+      if (!insideCards) {
+        renderCardsList();
+      }
+      renderSidebar();
+    } catch (_e) {
+      // Transient error or bridge closed; leave existing badges alone
+    }
+  }
+
+  function scheduleLiveAssetCheck(force) {
+    if (!bridge || !bridge.isActive()) return;
+    if (state.liveCheckTimer) clearTimeout(state.liveCheckTimer);
+    state.liveCheckTimer = setTimeout(() => {
+      state.liveCheckTimer = null;
+      runLiveAssetCheckNow(Boolean(force));
+    }, force ? 0 : 60);
+  }
+
+  async function initLiveBridge() {
+    if (!bridge || !bridge.isActive()) return;
+    updateEnvBadge();
+    renderMo2BridgeBar();
+    try {
+      const [status, presets] = await Promise.all([bridge.getStatus(), bridge.listPresets()]);
+      if (!bridge.isActive()) return;
+      state.liveStatus = status;
+      state.livePresets = presets || [];
+      updateEnvBadge();
+      renderMo2BridgeBar();
+      renderMo2PluginSelect();
+      renderSidebar();
+      await runLiveAssetCheckNow(true);
+    } catch (e) {
+      setToast("err", `Could not reach MO2 live bridge: ${e.message}`);
+    }
+  }
+
+  async function refreshLiveBridge() {
+    if (!bridge || !bridge.isActive()) return;
+    try {
+      const [status, presets] = await Promise.all([bridge.getStatus(), bridge.listPresets()]);
+      if (!bridge.isActive()) return;
+      state.liveStatus = status;
+      state.livePresets = presets || [];
+      state.liveCheckSig = "";
+      updateEnvBadge();
+      renderMo2BridgeBar();
+      renderMo2PluginSelect();
+      await runLiveAssetCheckNow(true);
+      setToast("ok", `Refreshed live load order (${status.enabledPluginCount} enabled plugins, ${(status.activePacks || []).length} active pack(s)).`);
+    } catch (e) {
+      setToast("err", `Could not refresh live load order: ${e.message}`);
+    }
+  }
+
+  async function importPresetFromBridge(presetItem) {
+    if (!bridge || !bridge.isActive()) return;
+    try {
+      const bytes = await bridge.fetchPresetFile(presetItem.source, presetItem.name);
+      addPresetSlot(presetItem.name, bytes, presetItem.sourceLabel, null);
+      state.lastBuilt = null;
+      setToast("ok", `Loaded "${presetItem.name}" from ${presetItem.sourceLabel}.`);
+      render();
+    } catch (e) {
+      setToast("err", e.message);
+    }
+  }
+
+  async function importActivePackFromBridge(packInfo) {
+    if (!bridge || !bridge.isActive() || !packInfo) return;
+    try {
+      let count = 0;
+      for (const f of (packInfo.files || [])) {
+        const bytes = await bridge.fetchPackFile(packInfo.packName, f.plugin, f.fileName);
+        const ext = (f.fileName.split(".").pop() || "json").toLowerCase();
+        addPresetSlot(f.fileName, bytes, null, {
+          packName: packInfo.packName,
+          plugin: f.plugin,
+          localFormId: f.localFormId,
+          ext
+        });
+        count++;
+      }
+      state.lastBuilt = null;
+      setToast("ok", `Loaded active pack "${packInfo.packName}" (${count} preset${count === 1 ? "" : "s"}).`);
+      render();
+    } catch (e) {
+      setToast("err", e.message);
+    }
+  }
+
+  async function importAllActivePacksFromBridge() {
+    if (!bridge || !bridge.isActive() || !state.liveStatus) return;
+    const packs = state.liveStatus.activePacks || [];
+    if (packs.length === 0) return;
+    try {
+      let total = 0;
+      for (const packInfo of packs) {
+        for (const f of (packInfo.files || [])) {
+          const bytes = await bridge.fetchPackFile(packInfo.packName, f.plugin, f.fileName);
+          const ext = (f.fileName.split(".").pop() || "json").toLowerCase();
+          addPresetSlot(f.fileName, bytes, null, {
+            packName: packInfo.packName,
+            plugin: f.plugin,
+            localFormId: f.localFormId,
+            ext
+          });
+          total++;
+        }
+      }
+      state.lastBuilt = null;
+      setToast("ok", `Loaded ${packs.length} active MO2 packs (${total} presets) — resolve any overlapping NPCs below.`);
+      render();
+    } catch (e) {
+      setToast("err", e.message);
+    }
+  }
+
+  async function scanModPluginFromBridge(pluginName) {
+    if (!bridge || !bridge.isActive() || !pluginName) return;
+    try {
+      const bytes = await bridge.fetchPluginFile(pluginName);
+      let stringsMap = null;
+      const plugMeta = (state.liveStatus && state.liveStatus.moddedPlugins || []).find(p => p.name === pluginName);
+      if (!plugMeta || plugMeta.hasStrings) {
+        const strBytes = await bridge.fetchPluginStrings(pluginName);
+        if (strBytes && strBytes.byteLength > 0) {
+          const strBuf = strBytes.buffer.slice(strBytes.byteOffset, strBytes.byteOffset + strBytes.byteLength);
+          stringsMap = esm.parseStringsFile(strBuf);
+        }
+      }
+      const plugBuf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      const scanned = await esm.scanPluginBuffer(pluginName, plugBuf, { stringsMap });
+      addScannedPlugin(scanned);
+      setToast("ok", `Scanned "${scanned.plugin}" directly from MO2 (${scanned.npcs.length} modded NPC${scanned.npcs.length === 1 ? "" : "s"} added to picker).`);
+      render();
+    } catch (e) {
+      setToast("err", e.message);
+    }
+  }
+
+  async function loadLiveLogFromBridge(silentNotFound) {
+    if (!bridge || !bridge.isActive()) return;
+    try {
+      const res = await bridge.fetchLog();
+      state.logFileName = res.name || "OSF Identity.log";
+      $("log-paste").value = res.text || "";
+      state.logReport = logInspector.parseIdentityLog(res.text || "", CATALOG);
+      renderLogResults();
+    } catch (e) {
+      if (!silentNotFound) {
+        state.logReport = null;
+        $("log-results").replaceChildren(el("div", { className: "banner err", text: `Could not load live log: ${e.message}` }));
+      }
+    }
+  }
+
+  function buildLoosePackFiles(packName, slots) {
+    const files = [];
+    for (const s of slots) {
+      const fid = validator.formatLocalFormId(validator.parseLocalFormId(s.target.localFormId));
+      const ext = s.validation.meta.format;
+      files.push({ relPath: `${s.target.plugin}/${fid}.${ext}`, data: s.bytes });
+    }
+    const packedItems = slots.map(s => ({
+      sourceFileName: s.fileName,
+      meta: s.validation.meta,
+      inspection: s.inspection,
+      target: s.target
+    }));
+    const readme = validator.buildPackReadme(
+      packName,
+      packedItems,
+      { ...getAuthorMeta(), includeFomod: false }
+    );
+    files.push({ relPath: "README.txt", data: readme });
+    return files;
+  }
+
+  async function savePackToMo2(overwrite) {
+    const evalState = evaluatePackState();
+    if (!evalState.ready || state.busy || !bridge || !bridge.isActive()) return;
+
+    state.busy = true;
+    renderSidebar();
+    try {
+      const files = buildLoosePackFiles(state.packName, evalState.validSlots);
+      const res = await bridge.savePack(state.packName, files, Boolean(overwrite));
+      if (res.alreadyExists) {
+        state.pendingMo2Overwrite = state.packName;
+        setToast("warn", res.error || `Pack "${state.packName}" already exists. Click Confirm Overwrite to replace it.`);
+      } else if (res.ok) {
+        state.pendingMo2Overwrite = null;
+        try {
+          state.liveStatus = await bridge.getStatus();
+          state.liveCheckSig = "";
+        } catch (_e) {}
+        state.lastBuilt = {
+          fileName: state.packName,
+          packName: state.packName,
+          entryCount: res.fileCount,
+          npcCount: evalState.validSlots.length,
+          savedToMo2: true,
+          destDir: res.destDir,
+          usvfsDetected: Boolean(state.liveStatus && state.liveStatus.usvfsDetected)
+        };
+        setToast("ok", `Saved "${state.packName}" (${res.fileCount} files) straight to ${res.destDir}.`);
+      }
+    } catch (e) {
+      setToast("err", `Could not save pack to MO2 / Data: ${e.message}`);
+    } finally {
+      state.busy = false;
+      render();
+      if (bridge && bridge.isActive()) {
+        runLiveAssetCheckNow(true);
+      }
+    }
+  }
+
+  async function disconnectLiveBridge() {
+    if (!bridge || !bridge.isActive()) return;
+    await bridge.shutdown();
+    state.liveDrawer = null;
+    state.pendingMo2Overwrite = null;
+    state.liveCheck = { plugins: {}, textures: {}, targets: {} };
+    state.liveCheckSig = "";
+    updateEnvBadge();
+    setToast("ok", "Live bridge closed — MO2 is unlocked. You can close this tab or continue offline.");
+    render();
+  }
+
+  function renderMo2BridgeBar() {
+    const host = $("mo2-bridge-host");
+    if (!host) return;
+    host.replaceChildren();
+    if (!bridge || !bridge.wasConnected()) return;
+
+    if (bridge.isDisconnected()) {
+      host.appendChild(
+        el("div", { id: "mo2-bridge-bar", className: "mo2-bar disconnected", role: "status" },
+          el("div", { className: "mo2-bar-top" },
+            el("div", { className: "mo2-bar-info" },
+              el("div", { className: "mo2-bar-title", text: "MO2 Bridge Closed — MO2 is unlocked" }),
+              el("div", { className: "mo2-bar-path", text: "You can close this browser tab, or keep editing and export a .zip offline." })
+            )
+          )
+        )
+      );
+      return;
+    }
+
+    const st = state.liveStatus;
+    const activePacks = (st && st.activePacks) || [];
+    const presets = state.livePresets || [];
+
+    const pills = [];
+    if (st) {
+      pills.push(el("span", {
+        className: `pill ${st.osfIdentityInstalled ? "ok" : "err"}`,
+        "data-mo2-osf-installed": String(Boolean(st.osfIdentityInstalled)),
+        text: st.osfIdentityInstalled ? "OSF Identity.dll ✓" : "OSF Identity.dll missing"
+      }));
+      pills.push(el("span", { className: "pill ok", text: `${st.enabledPluginCount} enabled plugins` }));
+      if (st.disabledPluginCount > 0) {
+        pills.push(el("span", { className: "pill warn", text: `${st.disabledPluginCount} disabled` }));
+      }
+      if (!st.pluginsTxtFound) {
+        pills.push(el("span", { className: "pill warn", text: "Plugins.txt not found" }));
+      }
+      pills.push(el("span", { className: "pill accent", text: `${activePacks.length} active pack${activePacks.length === 1 ? "" : "s"}` }));
+      pills.push(el("span", { className: "pill", text: `${presets.length} CharGen preset${presets.length === 1 ? "" : "s"}` }));
+    } else {
+      pills.push(el("span", { className: "pill", text: "Scanning active load order…" }));
+    }
+
+    let drawerNode = null;
+    if (st && state.liveDrawer === "presets") {
+      const items = presets.length > 0
+        ? presets.map(p =>
+            el("div", { className: "mo2-drawer-item" },
+              el("div", { style: "display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;" },
+                el("strong", { style: "color:var(--steel);", text: p.name }),
+                el("span", { className: "pill", text: p.sourceLabel }),
+                el("span", { style: "font-size:11.5px;color:var(--muted);", text: `${p.modified} · ${formatBytes(p.sizeBytes)}` })
+              ),
+              el("button", {
+                type: "button",
+                className: "btn btn-sm btn-primary",
+                "data-mo2-add-preset": p.name,
+                onClick: () => importPresetFromBridge(p)
+              }, "+ Add")
+            )
+          )
+        : [el("div", { className: "inspector-empty", text: "No exported CharGenMenu .json or CK .npc presets found in Data\\SFSE\\Plugins\\CharGenMenu\\Presets\\ or Documents." })];
+
+      drawerNode = el("div", { id: "mo2-drawer-presets", className: "mo2-drawer" },
+        el("div", { className: "mo2-drawer-head" },
+          el("span", { text: `Exported CharGenMenu / CK Presets (${presets.length})` }),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            onClick: () => { state.liveDrawer = null; renderMo2BridgeBar(); }
+          }, "Close")
+        ),
+        el("div", { className: "mo2-drawer-list" }, ...items)
+      );
+    } else if (st && state.liveDrawer === "packs") {
+      const items = activePacks.length > 0
+        ? activePacks.map(pk =>
+            el("div", { className: "mo2-drawer-item" },
+              el("div", { style: "display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;" },
+                el("code", { style: "color:var(--steel);font-weight:600;", text: pk.packName }),
+                el("span", { className: "pill accent", text: `${pk.presetCount} preset${pk.presetCount === 1 ? "" : "s"}` })
+              ),
+              el("button", {
+                type: "button",
+                className: "btn btn-sm",
+                "data-mo2-load-pack": pk.packName,
+                onClick: () => importActivePackFromBridge(pk)
+              }, "Load Pack")
+            )
+          )
+        : [el("div", { className: "inspector-empty", text: "No active appearance packs found in Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\." })];
+
+      drawerNode = el("div", { id: "mo2-drawer-packs", className: "mo2-drawer" },
+        el("div", { className: "mo2-drawer-head" },
+          el("span", { text: `Active Packs in Virtual Data\\ (${activePacks.length})` }),
+          el("div", { className: "banner-actions" },
+            activePacks.length >= 2 ? el("button", {
+              type: "button",
+              id: "mo2-load-all-packs-btn",
+              className: "btn btn-sm btn-primary",
+              onClick: importAllActivePacksFromBridge
+            }, `Load All Active Packs (${activePacks.length})`) : null,
+            el("button", {
+              type: "button",
+              className: "btn btn-sm btn-ghost",
+              onClick: () => { state.liveDrawer = null; renderMo2BridgeBar(); }
+            }, "Close")
+          )
+        ),
+        el("div", { className: "mo2-drawer-list" }, ...items)
+      );
+    }
+
+    host.appendChild(
+      el("div", { id: "mo2-bridge-bar", className: "mo2-bar", role: "region", "aria-label": "MO2 Live Load-Order Bridge" },
+        el("div", { className: "mo2-bar-top" },
+          el("div", { className: "mo2-bar-info" },
+            el("div", { className: "mo2-bar-title" },
+              el("span", { text: st ? st.modeLabel : "Connecting to Live Starfield Data…" })
+            ),
+            st && st.gameDataPath ? el("div", { className: "mo2-bar-path", text: st.gameDataPath }) : null,
+            el("div", { className: "mo2-bar-pills" }, ...pills)
+          ),
+          el("div", { className: "mo2-bar-actions" },
+            el("button", {
+              type: "button",
+              id: "mo2-toggle-presets-btn",
+              className: `btn btn-sm${state.liveDrawer === "presets" ? " btn-primary" : ""}`,
+              disabled: !st,
+              onClick: () => {
+                state.liveDrawer = state.liveDrawer === "presets" ? null : "presets";
+                renderMo2BridgeBar();
+              }
+            }, `CharGen Presets (${presets.length})`),
+            el("button", {
+              type: "button",
+              id: "mo2-toggle-packs-btn",
+              className: `btn btn-sm${state.liveDrawer === "packs" ? " btn-primary" : ""}`,
+              disabled: !st,
+              onClick: () => {
+                state.liveDrawer = state.liveDrawer === "packs" ? null : "packs";
+                renderMo2BridgeBar();
+              }
+            }, `Active MO2 Packs (${activePacks.length})`),
+            el("button", {
+              type: "button",
+              id: "mo2-refresh-btn",
+              className: "btn btn-sm",
+              onClick: refreshLiveBridge
+            }, "Refresh"),
+            el("button", {
+              type: "button",
+              id: "mo2-shutdown-btn",
+              className: "btn btn-sm btn-ghost",
+              title: "Stop the local helper process so Mod Organizer 2 unlocks immediately",
+              onClick: disconnectLiveBridge
+            }, "Finish & Unlock MO2")
+          )
+        ),
+        drawerNode
+      )
+    );
+  }
+
+  function renderMo2PluginSelect() {
+    const host = $("mo2-plugin-select-host");
+    if (!host) return;
+    host.replaceChildren();
+    if (!bridge || !bridge.isActive() || !state.liveStatus) return;
+    const mods = state.liveStatus.moddedPlugins || [];
+    if (mods.length === 0) return;
+
+    const sorted = [...mods].sort((a, b) => {
+      if (a.status !== b.status) return a.status === "enabled" ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    if (!state.selectedMo2Plugin || !sorted.some(m => m.name === state.selectedMo2Plugin)) {
+      state.selectedMo2Plugin = sorted[0].name;
+    }
+
+    const selectEl = el("select", {
+      id: "mo2-plugin-select",
+      className: "input",
+      "aria-label": "Choose a modded plugin from active MO2 Data",
+      onChange: e => { state.selectedMo2Plugin = e.target.value; }
+    },
+      ...sorted.map(mp =>
+        el("option", {
+          value: mp.name,
+          text: `${mp.name} (${mp.status}${mp.hasStrings ? " · strings" : ""})`
+        })
+      )
+    );
+    selectEl.value = state.selectedMo2Plugin;
+
+    host.appendChild(
+      el("div", { className: "mo2-plugin-select-row" },
+        selectEl,
+        el("button", {
+          type: "button",
+          id: "mo2-scan-plugin-btn",
+          className: "btn btn-sm btn-primary",
+          onClick: () => scanModPluginFromBridge(selectEl.value)
+        }, "Scan from MO2")
+      )
+    );
+  }
+
   function render() {
+    renderMo2BridgeBar();
     renderToast();
     renderSlots();
+    renderMo2PluginSelect();
     renderPluginScanner();
     renderSidebar();
+    scheduleLiveAssetCheck(false);
   }
 
   function wireEvents() {
@@ -2873,13 +3649,16 @@
     $("pack-name").addEventListener("input", e => {
       state.packNameDirty = true;
       state.packName = e.target.value;
+      state.pendingMo2Overwrite = null;
       state.lastBuilt = null;
       renderSidebar();
+      scheduleLiveAssetCheck(false);
     });
     $("author-name").addEventListener("input", e => {
       state.author = e.target.value;
       updateSuggestedPackName();
       renderSidebar();
+      scheduleLiveAssetCheck(false);
     });
     $("pack-version").addEventListener("input", e => { state.version = e.target.value; renderSidebar(); });
     $("pack-summary").addEventListener("input", e => { state.summary = e.target.value; renderSidebar(); });
@@ -2891,8 +3670,10 @@
           state.packName = applyPriorityPrefix(state.packName, prio);
           $("pack-name").value = state.packName;
         }
+        state.pendingMo2Overwrite = null;
         state.lastBuilt = null;
         renderSidebar();
+        scheduleLiveAssetCheck(false);
       });
     }
 
@@ -2901,6 +3682,10 @@
       state.lastBuilt = null;
       renderSidebar();
     });
+    const saveMo2Btn = $("save-to-mo2-btn");
+    if (saveMo2Btn) saveMo2Btn.addEventListener("click", () => savePackToMo2(false));
+    const logLiveBtn = $("log-load-live-btn");
+    if (logLiveBtn) logLiveBtn.addEventListener("click", () => loadLiveLogFromBridge(false));
     $("download-btn").addEventListener("click", downloadPack);
     $("copy-bbcode-btn").addEventListener("click", copyBbcode);
   }
@@ -2915,4 +3700,5 @@
 
   wireEvents();
   render();
+  initLiveBridge();
 })(typeof globalThis !== "undefined" ? globalThis : this);

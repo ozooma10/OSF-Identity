@@ -14,6 +14,7 @@ const validator = require(path.join(srcDir, "validator.js"));
 const editor = require(path.join(srcDir, "editor.js"));
 const fomod = require(path.join(srcDir, "fomod.js"));
 const mixer = require(path.join(srcDir, "mixer.js"));
+const bridge = require(path.join(srcDir, "bridge.js"));
 const zip = require(path.join(srcDir, "zip.js"));
 const esm = require(path.join(srcDir, "esm.js"));
 const logInspector = require(path.join(srcDir, "log_inspector.js"));
@@ -620,6 +621,35 @@ async function run() {
   assert.equal(mixer.suggestOverridePackName("a-pack", ["a-pack", "a_pack"], "ozooma10"), "00_ozooma10_Custom_Mix");
   assert.equal(mixer.suggestOverridePackName("My_Roster", ["a-pack", "a_pack"], ""), "00_My_Roster");
   console.log("PASS multi-pack conflict analyzer (AssignmentSelection.cpp ordinal ASCII parity)");
+
+  // 16. Live MO2 / USVFS loopback bridge client (offline gating, token stripping, base64, badges)
+  assert.equal(bridge.initFromLocation({ hostname: "", search: "?token=0123456789abcdef0123456789abcdef" }, null), false);
+  assert.equal(bridge.isActive(), false, "file:// URL must never activate bridge");
+  assert.equal(bridge.initFromLocation({ hostname: "ozooma10.github.io", search: "?token=0123456789abcdef0123456789abcdef" }, null), false);
+  assert.equal(bridge.isActive(), false, "remote web origin must never activate bridge");
+  assert.equal(bridge.initFromLocation({ hostname: "127.0.0.1", search: "?token=short" }, null), false);
+  assert.equal(bridge.isActive(), false, "invalid token must not activate bridge");
+
+  let replacedUrl = null;
+  const fakeHist = { replaceState: (_s, _t, u) => { replacedUrl = u; } };
+  assert.equal(
+    bridge.initFromLocation({ hostname: "127.0.0.1", pathname: "/", search: "?token=0123456789abcdef0123456789abcdef&keep=1", hash: "#top" }, fakeHist),
+    true
+  );
+  assert.equal(bridge.isActive(), true);
+  assert.equal(bridge.wasConnected(), true);
+  assert.equal(replacedUrl, "/?keep=1#top", "session token must be stripped from browser address bar");
+
+  // Reset to inactive for cleanliness
+  assert.equal(bridge.initFromLocation({ hostname: "", search: "" }, null), false);
+  assert.equal(bridge.bytesToBase64(new Uint8Array([79, 83, 70, 33])), "T1NGIQ==");
+  assert.equal(bridge.summarizePluginStatus("enabled").cls, "ok");
+  assert.equal(bridge.summarizePluginStatus("disabled").cls, "warn");
+  assert.equal(bridge.summarizePluginStatus("missing").cls, "err");
+  assert.equal(bridge.summarizePluginStatus("unknown"), null);
+  assert.equal(bridge.summarizeTextureStatus("found_loose").cls, "ok");
+  assert.equal(bridge.summarizeTextureStatus("not_found_loose").cls, "warn");
+  console.log("PASS MO2 loopback bridge client (origin gating, token stripping, base64, status badges)");
 }
 
 run().catch(err => {
