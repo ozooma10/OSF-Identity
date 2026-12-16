@@ -14,7 +14,7 @@ namespace Config::Schema
     // Contiguous associative container satisfying glz::readable_map_t without
     // per-entry tree-node heap allocations, while preserving last-key-wins semantics
     // and allowing keys to be moved out during normalization.
-    template <class T>
+    template <class T, std::size_t InitialCap = 16>
     struct FlatObject
     {
         using key_type = std::string;
@@ -29,6 +29,9 @@ namespace Config::Schema
                 if (key.size() == a_key.size() && key == a_key) {
                     return val;
                 }
+            }
+            if (entries.size() == entries.capacity()) {
+                entries.reserve(entries.empty() ? InitialCap : entries.capacity() * 2);
             }
             return entries.emplace_back(a_key, T{}).second;
         }
@@ -152,7 +155,7 @@ namespace Config::Schema
 
     struct CharGenJsonPreset
     {
-        FlatObject<double> AdditionalSliders;
+        FlatObject<double, 64> AdditionalSliders;
         std::optional<std::vector<double>> BodyMorphRegionValues;
         std::vector<std::string> Dependencies;
         std::string EyeColor;
@@ -163,11 +166,11 @@ namespace Config::Schema
         std::vector<CharGenHeadPartData> HeadPartData;
         std::vector<std::string> HeadParts;
         std::string JewelryColor;
-        FlatObject<FlatObject<double>> Morphs;
+        FlatObject<FlatObject<double, 16>, 16> Morphs;
         std::string Name;
         std::int64_t Pronoun{ 0 };
         std::string Race;
-        FlatObject<double> ShapeBlendData;
+        FlatObject<double, 16> ShapeBlendData;
         std::int64_t SkinTone{ 0 };
         std::string Teeth;
         std::int64_t Version{ 0 };
