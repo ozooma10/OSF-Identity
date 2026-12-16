@@ -1,0 +1,423 @@
+// Zero-dependency headless Edge (CDP) UI, interaction, and layout test for OSF-Identity-Pack-Maker.html.
+"use strict";
+
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const repoRoot = path.resolve(__dirname, "..", "..");
+const htmlPath = path.join(repoRoot, "tools", "pack-maker", "OSF-Identity-Pack-Maker.html");
+const zipMod = require(path.join(repoRoot, "tools", "pack-maker", "src", "zip.js"));
+
+function findBrowser() {
+  const candidates = [
+    process.env.OSF_BROWSER_PATH,
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return null;
+}
+
+class CDPClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.listeners = new Map();
+    this.ready = new Promise((resolve, reject) => {
+      this.ws.addEventListener("open", resolve);
+      this.ws.addEventListener("error", reject);
+    });
+    this.ws.addEventListener("message", ev => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(`${msg.error.message} (${msg.error.code})`));
+        else resolve(msg.result);
+      } else if (msg.method) {
+        const list = this.listeners.get(msg.method) || [];
+        for (const fn of list) fn(msg.params);
+      }
+    });
+  }
+  on(method, fn) {
+    if (!this.listeners.has(method)) this.listeners.set(method, []);
+    this.listeners.get(method).push(fn);
+  }
+  async send(method, params = {}) {
+    await this.ready;
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async eval(expression) {
+    const res = await this.send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    if (res.exceptionDetails) {
+      throw new Error("Page JS error: " + (res.exceptionDetails.exception?.description || res.exceptionDetails.text));
+    }
+    return res.result ? res.result.value : undefined;
+  }
+  close() {
+    try { this.ws.close(); } catch (_e) {}
+  }
+}
+
+async function waitForDevTools(port, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const resp = await fetch(`http://127.0.0.1:${port}/json/list`);
+      if (resp.ok) {
+        const targets = await resp.json();
+        const page = targets.find(t => t.type === "page" && t.webSocketDebuggerUrl);
+        if (page) return page;
+      }
+    } catch (_e) {}
+    await new Promise(r => setTimeout(r, 120));
+  }
+  throw new Error("Timed out waiting for headless browser DevTools endpoint");
+}
+
+function buildMinimalSmallEsm() {
+  const u16 = v => { const b = Buffer.alloc(2); b.writeUInt16LE(v, 0); return b; };
+  const u32 = v => { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0, 0); return b; };
+  const field = (tag, buf) => Buffer.concat([Buffer.from(tag, "ascii"), u16(buf.length), buf]);
+  const rec = (tag, fid, body, fl = 0) => {
+    const h = Buffer.alloc(24);
+    h.write(tag, 0, 4, "ascii");
+    h.writeUInt32LE(body.length, 4);
+    h.writeUInt32LE(fl >>> 0, 8);
+    h.writeUInt32LE(fid >>> 0, 12);
+    h.writeUInt16LE(582, 20);
+    return Buffer.concat([h, body]);
+  };
+  const grup = (lbl, items) => {
+    const body = Buffer.concat(items);
+    const h = Buffer.alloc(24);
+    h.write("GRUP", 0, 4, "ascii");
+    h.writeUInt32LE(24 + body.length, 4);
+    h.write(lbl, 8, 4, "ascii");
+    return Buffer.concat([h, body]);
+  };
+  const tes4 = rec("TES4", 0, Buffer.concat([
+    field("HEDR", Buffer.concat([Buffer.alloc(4), u32(2), u32(0x01000802)])),
+    field("MAST", Buffer.from("Starfield.esm\0")),
+    field("DATA", Buffer.alloc(8))
+  ]), 0x101);
+  const npc = rec("NPC_", 0x01000801, Buffer.concat([
+    field("EDID", Buffer.from("Custom_Follower_Lyra\0")),
+    field("FULL", Buffer.from("Lyra Solis\0")),
+    field("ACBS", Buffer.concat([u32(0x21), Buffer.alloc(20)])),
+    field("RNAM", u32(0x0000347d))
+  ]), 0);
+  return Buffer.concat([tes4, grup("NPC_", [npc])]);
+}
+
+async function run() {
+  const browserBin = findBrowser();
+  assert.ok(browserBin, "Microsoft Edge or Chrome is required for headless UI verification");
+  assert.ok(fs.existsSync(htmlPath), `Missing built HTML: ${htmlPath}`);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "osf-pack-maker-ui-"));
+  const profileDir = path.join(tmpDir, "profile");
+  fs.mkdirSync(profileDir, { recursive: true });
+
+  // Prepare real & synthetic test inputs
+  const sarahJsonPath = path.join(repoRoot, "fixtures", "osf-identity", "Packs", "lovely-companions", "Starfield.esm", "00005983.json");
+  const andrejaNpcPath = path.join(repoRoot, "fixtures", "osf-identity", "Packs", "osf.identity-companion-smoke", "Starfield.esm", "000059A7.npc");
+  const sarahBytes = fs.readFileSync(sarahJsonPath);
+  const andrejaBytes = fs.readFileSync(andrejaNpcPath);
+
+  const batchSarah = path.join(tmpDir, "Sarah_Custom.json");
+  const sarahCustomObj = JSON.parse(sarahBytes.toString("utf8"));
+  sarahCustomObj.HeadPartData[0] = {
+    ...sarahCustomObj.HeadPartData[0],
+    Texture: "textures/actors/human/faces/chargen/postblenddetails/lipstick1/custom_glam_mask.dds"
+  };
+  fs.writeFileSync(batchSarah, JSON.stringify(sarahCustomObj));
+
+  const batchAndreja = path.join(tmpDir, "Andreja_Reimagined.npc");
+  fs.writeFileSync(batchAndreja, andrejaBytes);
+
+  const existingPackZip = path.join(tmpDir, "Ozooma_Existing_Pack.zip");
+  fs.writeFileSync(existingPackZip, await zipMod.createZip([
+    { name: "OzoomaWrapper/Data/SFSE/Plugins/OSFIdentity/Packs/Ozooma_Existing_Pack/Starfield.esm/00005983.json", data: sarahBytes },
+    { name: "OzoomaWrapper/Data/SFSE/Plugins/OSFIdentity/Packs/Ozooma_Existing_Pack/Starfield.esm/000059A7.npc", data: andrejaBytes }
+  ]));
+
+  const customRaceNpc = path.join(tmpDir, "Alien_Hero.npc");
+  const customRaceObj = JSON.parse(andrejaBytes.toString("utf8"));
+  customRaceObj.RaceFormID = "TwilekCustomRace";
+  const customRaceBytes = Buffer.from(JSON.stringify(customRaceObj));
+  fs.writeFileSync(customRaceNpc, customRaceBytes);
+
+  const customRacePackZip = path.join(tmpDir, "CustomRace_Pack.zip");
+  fs.writeFileSync(customRacePackZip, await zipMod.createZip([
+    { name: "SFSE/Plugins/OSFIdentity/Packs/CustomRace_Pack/AlienMod.esm/00000801.npc", data: customRaceBytes }
+  ]));
+
+  const vanillaNpcPackZip = path.join(tmpDir, "VanillaNpc_Pack.zip");
+  fs.writeFileSync(vanillaNpcPackZip, await zipMod.createZip([
+    { name: "SFSE/Plugins/OSFIdentity/Packs/VanillaNpc_Pack/Starfield.esm/000059A7.npc", data: andrejaBytes }
+  ]));
+
+  const dummy7z = path.join(tmpDir, "NexusDownload.7z");
+  fs.writeFileSync(dummy7z, "7z-placeholder");
+
+  const modEsmPath = path.join(tmpDir, "LyraFollower.esm");
+  fs.writeFileSync(modEsmPath, buildMinimalSmallEsm());
+
+  const port = 19222 + Math.floor(Math.random() * 1000);
+  const child = spawn(browserBin, [
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${profileDir}`,
+    "about:blank"
+  ], { stdio: "ignore" });
+
+  let cdp = null;
+  try {
+    const target = await waitForDevTools(port);
+    cdp = new CDPClient(target.webSocketDebuggerUrl);
+
+    const pageErrors = [];
+    const externalRequests = [];
+    await cdp.send("Page.enable");
+    await cdp.send("Runtime.enable");
+    await cdp.send("DOM.enable");
+    await cdp.send("Network.enable");
+
+    cdp.on("Runtime.exceptionThrown", p => {
+      pageErrors.push(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || "unknown");
+    });
+    cdp.on("Network.requestWillBeSent", p => {
+      const url = p.request?.url || "";
+      if (/^https?:/i.test(url)) externalRequests.push(url);
+    });
+
+    async function loadFreshPage() {
+      const loadDone = new Promise(resolve => cdp.on("Page.loadEventFired", resolve));
+      await cdp.send("Page.navigate", { url: pathToFileURL(htmlPath).href });
+      await loadDone;
+      await new Promise(r => setTimeout(r, 150));
+    }
+
+    async function setInputFiles(selector, files) {
+      const doc = await cdp.send("DOM.getDocument", { depth: -1 });
+      const node = await cdp.send("DOM.querySelector", { nodeId: doc.root.nodeId, selector });
+      assert.ok(node.nodeId > 0, `Missing input ${selector}`);
+      await cdp.send("DOM.setFileInputFiles", { nodeId: node.nodeId, files });
+      await new Promise(r => setTimeout(r, 250));
+    }
+
+    await loadFreshPage();
+
+    // 1. Responsive layout & offline check
+    for (const width of [1440, 820, 375]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 500 });
+      const overflow = await cdp.eval("document.documentElement.scrollWidth > window.innerWidth");
+      assert.equal(overflow, false, `Horizontal overflow detected at ${width}px`);
+    }
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    assert.deepEqual(externalRequests, [], "Offline HTML must make zero external HTTP requests");
+    console.log("PASS layout check (1440/820/375px) and zero external requests");
+
+    // 2. Batch upload + one-click Auto-Match + Custom loose face texture audit + Nexus BBCode
+    await setInputFiles("#file-input", [batchSarah, batchAndreja]);
+    const batchText = await cdp.eval("document.getElementById('batch-bar-host').innerText");
+    assert.match(batchText, /Auto-match 2 detected NPCs/);
+    await cdp.eval("document.getElementById('auto-match-all-btn').click()");
+
+    // Verify custom texture alert, author details, and Nexus BBCode output
+    await cdp.eval(`(() => {
+      const a = document.getElementById('author-name'); a.value = 'ozooma10'; a.dispatchEvent(new Event('input', {bubbles:true}));
+      const v = document.getElementById('pack-version'); v.value = '1.0.0'; v.dispatchEvent(new Event('input', {bubbles:true}));
+    })()`);
+    const authorState = await cdp.eval(`(() => ({
+      packName: document.getElementById('pack-name').value,
+      audit: document.getElementById('pack-audit').innerText,
+      bbcode: document.getElementById('bbcode-preview').textContent,
+      dlDisabled: document.getElementById('download-btn').disabled,
+      bbDisabled: document.getElementById('copy-bbcode-btn').disabled
+    }))()`);
+    assert.equal(authorState.dlDisabled, false);
+    assert.equal(authorState.bbDisabled, false);
+    assert.match(authorState.packName, /^ozooma10_/i);
+    assert.match(authorState.audit, /custom loose face texture/i);
+    assert.match(authorState.bbcode, /custom_glam_mask\.dds/);
+    assert.match(authorState.bbcode, /Sarah Morgan/);
+    assert.match(authorState.bbcode, /Andreja/);
+    console.log("PASS batch auto-match, custom face texture audit, and Nexus BBCode generation");
+
+    // 3. .7z guardrail message & modded .esm plugin scan
+    await setInputFiles("#file-input", [dummy7z]);
+    const toast7z = await cdp.eval("document.getElementById('toast-host').innerText");
+    assert.match(toast7z, /7-Zip/);
+
+    await setInputFiles("#plugin-input", [modEsmPath]);
+    const scannedText = await cdp.eval("document.getElementById('scanned-plugins').innerText");
+    assert.match(scannedText, /LyraFollower\.esm \(1 NPCs · small\)/);
+    console.log("PASS .7z helpful hint and modded .esm scan");
+
+    // 4. Round-trip reload of a wrapped existing OSF Identity pack .zip
+    await loadFreshPage();
+    await setInputFiles("#file-input", [existingPackZip]);
+    const reloadedState = await cdp.eval(`(() => ({
+      packName: document.getElementById('pack-name').value,
+      toast: document.getElementById('toast-host').innerText,
+      cards: [...document.querySelectorAll('.preset-card')].map(c => c.innerText),
+      dlDisabled: document.getElementById('download-btn').disabled
+    }))()`);
+    assert.equal(reloadedState.packName, "Ozooma_Existing_Pack");
+    assert.equal(reloadedState.cards.length, 2);
+    assert.equal(reloadedState.dlDisabled, false, "Reloaded existing pack should be immediately export-ready");
+    assert.match(reloadedState.toast, /Reopened existing pack "Ozooma_Existing_Pack"/);
+    assert.ok(reloadedState.cards.some(t => t.includes("Target: Sarah Morgan")));
+    assert.ok(reloadedState.cards.some(t => t.includes("Target: Andreja")));
+    console.log("PASS round-trip wrapped existing OSF Identity pack .zip reload");
+
+    // 4b. Custom-race .npc pack reload + vanilla .npc audit caveat + manual target + in-place search + keyboard dropzone guard
+    await loadFreshPage();
+    await setInputFiles("#file-input", [customRacePackZip]);
+    const customReload = await cdp.eval(`(() => ({
+      dlDisabled: document.getElementById('download-btn').disabled,
+      audit: document.getElementById('pack-audit').innerText
+    }))()`);
+    assert.equal(customReload.dlDisabled, false, "Custom-race reopened pack ZIP must not be falsely blocked as HumanRace");
+    assert.match(customReload.audit, /AlienMod\.esm/);
+
+    await loadFreshPage();
+    await setInputFiles("#file-input", [vanillaNpcPackZip]);
+    const vanillaNpcAudit = await cdp.eval("document.getElementById('pack-audit').innerText");
+    assert.doesNotMatch(vanillaNpcAudit, /Vanilla-assets only/i, ".npc pack must not claim vanilla-assets only");
+    assert.match(vanillaNpcAudit, /\.npc presets reference headparts/i);
+
+    await loadFreshPage();
+    await setInputFiles("#file-input", [customRaceNpc]);
+    // Verify in-place NPC search preserves the input element node (no full card teardown)
+    const searchPreserved = await cdp.eval(`(() => {
+      const inp = document.querySelector('[data-slot-search]');
+      inp.value = 'Sarah';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      return {
+        sameNode: document.querySelector('[data-slot-search]') === inp,
+        listText: document.querySelector('.npc-list').innerText
+      };
+    })()`);
+    assert.equal(searchPreserved.sameNode, true, "Search typing must update NPC list in place without recreating input");
+    assert.match(searchPreserved.listText, /Sarah Morgan/);
+
+    // Manual entry for a known vanilla Male NPC (Sam Coe) on a Female preset must still catch sex mismatch
+    const manualKnownMismatch = await cdp.eval(`(() => {
+      const det = document.querySelector('.preset-card details.advanced');
+      det.open = true;
+      const inputs = det.querySelectorAll('input');
+      inputs[0].value = 'Starfield.esm'; inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
+      inputs[1].value = '00005999'; inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
+      det.querySelector('button').click();
+      return {
+        dlDisabled: document.getElementById('download-btn').disabled,
+        cardText: document.querySelector('.preset-card').innerText
+      };
+    })()`);
+    assert.equal(manualKnownMismatch.dlDisabled, true, "Manual entry of known Male NPC on Female preset must block export");
+    assert.match(manualKnownMismatch.cardText, /Sex mismatch/);
+
+    // Manual entry for an unknown modded NPC on a custom-race preset must allow export (race: null preserved)
+    const manualCustomOk = await cdp.eval(`(() => {
+      document.querySelector('.selected-target button').click();
+      const det = document.querySelector('.preset-card details.advanced');
+      det.open = true;
+      const inputs = det.querySelectorAll('input');
+      inputs[0].value = 'AlienMod.esm'; inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
+      inputs[1].value = '00000802'; inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
+      det.querySelector('button').click();
+      return {
+        dlDisabled: document.getElementById('download-btn').disabled,
+        cardText: document.querySelector('.preset-card').innerText
+      };
+    })()`);
+    assert.equal(manualCustomOk.dlDisabled, false, "Custom-race manual target must allow export");
+    assert.doesNotMatch(manualCustomOk.cardText, /Race mismatch/);
+
+    // Keyboard Enter on child button inside #dropzone must NOT hijack to #file-input
+    const keydownGuarded = await cdp.eval(`(() => {
+      let fileClicks = 0;
+      const fi = document.getElementById('file-input');
+      const orig = fi.click.bind(fi);
+      fi.click = () => { fileClicks++; };
+      const btn = document.getElementById('browse-folder-btn');
+      const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      btn.dispatchEvent(ev);
+      fi.click = orig;
+      return { fileClicks, defaultPrevented: ev.defaultPrevented };
+    })()`);
+    assert.equal(keydownGuarded.fileClicks, 0, "Enter on Open Pack Folder button must not click file-input");
+    assert.equal(keydownGuarded.defaultPrevented, false, "Enter on child button must not be prevented by dropzone");
+    console.log("PASS custom-race manual/reload, .npc audit caveat, in-place search, and dropzone keyboard guard");
+
+    // 5. Log Inspector tab diagnostics (release log without [D] winners + OverlayRuntime warning)
+    await cdp.eval("document.getElementById('tab-log').click()");
+    const sampleLog = [
+      "[08:28:12.499] [54312] [I] OSF Identity v1.0.0.0",
+      "[08:28:49.410] [11372] [W] [PackScanner] preset rejected: preset='Hana/Starfield.esm/00005983.json' unresolved dependency field='Dependencies' value='IDG_Elegant_HairCollection.esm' code='plugin_not_loaded' detail='required CharGen JSON plugin is not loaded'",
+      "[08:28:49.420] [11372] [I] [PackScanner] preset selection overview: 2 valid, 1 winning, 1 shadowed",
+      "[08:28:49.422] [11372] [I] [PackScanner] preset loser: base=0x000059A7 target Starfield.esm:000059A7 pack='Z_Andreja' preset='Z_Andreja/Starfield.esm/000059A7.npc' is shadowed by alphabetically earlier pack='A_Andreja' preset='A_Andreja/Starfield.esm/000059A7.npc'",
+      "[08:28:49.431] [11372] [I] [PackScanner] startup scan complete; overlay runtime armed",
+      "[08:29:05.001] [11372] [W] [OverlayRuntime] face geometry unavailable for ref=0x000059A7"
+    ].join("\n");
+    await cdp.eval(`(() => {
+      const ta = document.getElementById('log-paste');
+      ta.value = ${JSON.stringify(sampleLog)};
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const logUi = await cdp.eval("document.getElementById('log-results').innerText");
+    assert.match(logUi, /Sarah Morgan/);
+    assert.match(logUi, /Andreja/);
+    assert.match(logUi, /IDG_Elegant_HairCollection\.esm/);
+    assert.match(logUi, /A_Andreja/);
+    assert.match(logUi, /Runtime Warnings \(1\)/);
+    assert.match(logUi, /Release builds log the total active winner count/);
+    console.log("PASS Log Inspector UI diagnostics");
+
+    assert.deepEqual(pageErrors, [], `Uncaught page errors: ${pageErrors.join("; ")}`);
+    console.log("PASS headless browser UI verification complete");
+  } finally {
+    if (cdp) {
+      try { await cdp.send("Browser.close"); } catch (_e) {}
+      cdp.close();
+    }
+    const exited = new Promise(resolve => {
+      if (child.exitCode !== null) return resolve();
+      child.once("exit", resolve);
+      setTimeout(() => { try { child.kill(); } catch (_e) {} resolve(); }, 1500);
+    });
+    await exited;
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
+    } catch (_e) {}
+  }
+}
+
+run().catch(err => {
+  console.error(err);
+  process.exitCode = 1;
+});

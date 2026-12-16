@@ -40,7 +40,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Test failed with exit code ${LASTEXITCODE}: $test" }
     }
 
-    & python -m unittest tools.tests.npc_appearance_fixture_check_tests tools.tests.runtime_compare_tests tools.tests.runtime_runner_tests tools.tests.performance_tests tools.tests.city_frame_tests
+    & python -m unittest tools.tests.npc_appearance_fixture_check_tests tools.tests.runtime_compare_tests tools.tests.runtime_runner_tests tools.tests.performance_tests tools.tests.city_frame_tests tools.tests.pack_maker_tests
     if ($LASTEXITCODE -ne 0) { throw "Python validation tests failed with exit code $LASTEXITCODE" }
 
     & python .\tools\re\npc_appearance_fixture_check.py
