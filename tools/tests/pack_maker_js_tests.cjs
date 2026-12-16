@@ -13,6 +13,7 @@ const catalog = JSON.parse(fs.readFileSync(path.join(packMakerDir, "catalog.json
 const validator = require(path.join(srcDir, "validator.js"));
 const editor = require(path.join(srcDir, "editor.js"));
 const fomod = require(path.join(srcDir, "fomod.js"));
+const mixer = require(path.join(srcDir, "mixer.js"));
 const zip = require(path.join(srcDir, "zip.js"));
 const esm = require(path.join(srcDir, "esm.js"));
 const logInspector = require(path.join(srcDir, "log_inspector.js"));
@@ -588,6 +589,37 @@ async function run() {
   const linkedReadme = validator.buildPackReadme("Ozooma_Companions", attrEntries, { dependencyUrls: depUrls });
   assert.match(linkedReadme, /Starfield_Hair\+Beards_Z\.esm \[needed for: only Sarah Morgan\] — https:\/\/www\.nexusmods\.com\/starfield\/mods\/8364/);
   console.log("PASS per-dependency NPC attribution and sanitized Nexus URL links in BBCode & README");
+
+  // 15. Multi-pack conflict analyzer (exact AssignmentSelection.cpp ordinal ASCII ordering)
+  const mixSlots = [
+    { id: 1, sourcePackName: "aa_pack", target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983" } },
+    { id: 2, sourcePackName: "a_pack", target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983" } },
+    { id: 3, sourcePackName: "a-pack", target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983" } },
+    { id: 4, sourcePackName: "a_pack", target: { name: "Andreja", plugin: "Starfield.esm", localFormId: "000059A7" } }
+  ];
+  const mixState = mixer.analyzeMultiPackState(mixSlots);
+  assert.equal(mixState.isMultiPack, true);
+  assert.deepEqual(mixState.sourcePacks, ["a-pack", "a_pack", "aa_pack"], "ordinal ASCII order: '-' < '_' < 'a'");
+  assert.equal(mixState.conflicts.length, 1);
+  assert.equal(mixState.conflicts[0].hasPackPrecedence, true);
+  assert.equal(mixState.conflicts[0].winnerSlotId, 3);
+  assert.equal(mixState.conflicts[0].winnerPackId, "a-pack");
+  assert.deepEqual(mixState.conflicts[0].candidates.map(c => c.packId), ["a-pack", "a_pack", "aa_pack"]);
+  assert.equal(mixState.conflicts[0].candidates[0].isAlphabeticalWinner, true);
+  assert.equal(mixState.conflicts[0].candidates[1].shadowedByPack, "a-pack");
+
+  // Loose files without sourcePackName still report conflict without claiming alphabetical precedence
+  const looseConflict = mixer.analyzeMultiPackState([
+    { id: 10, sourcePackName: "", target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983" } },
+    { id: 11, sourcePackName: "Z_Pack", target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983" } }
+  ]);
+  assert.equal(looseConflict.conflicts.length, 1);
+  assert.equal(looseConflict.conflicts[0].hasPackPrecedence, false);
+
+  assert.equal(mixer.suggestOverridePackName("a-pack", ["a-pack", "a_pack"], ""), "00_Custom_Mix");
+  assert.equal(mixer.suggestOverridePackName("a-pack", ["a-pack", "a_pack"], "ozooma10"), "00_ozooma10_Custom_Mix");
+  assert.equal(mixer.suggestOverridePackName("My_Roster", ["a-pack", "a_pack"], ""), "00_My_Roster");
+  console.log("PASS multi-pack conflict analyzer (AssignmentSelection.cpp ordinal ASCII parity)");
 }
 
 run().catch(err => {
