@@ -79,8 +79,10 @@ def compare_preset(preset, data, *, face_source=0):
         for key, value in sliders.items():
             check(f"groups.{region}.{key}", value, data["groups"].get(region, {}).get(key))
 
-    # Both pinned CharGenMenu exports list hair first.
-    check("hairSource", preset["HeadParts"][0].lower(), data["hairSource"].lower())
+    # Exports list head parts in any order, so the live hair must be one of them.
+    parts = [part.lower() for part in preset["HeadParts"]]
+    if data["hairSource"].lower() not in parts:
+        check("hairSource", parts, data["hairSource"].lower())
     for part in preset["HeadParts"]:
         plugin, local = part.split("|")
         if plugin == "Starfield.esm":
@@ -92,10 +94,12 @@ def compare_preset(preset, data, *, face_source=0):
     # SetAVMData can update a category in place. Compare by category and
     # check the total separately so a duplicate cannot hide a missing layer.
     check("layerCount", len(preset["HeadPartData"]), len(data["layers"]))
+    # The engine stores layer colors as alpha, blue, green, red. Unpatched NPCs hold
+    # the game's own palette in this order.
     layers = {v["category"]: dict(v, texture=texture(v["texture"])) for v in data["layers"]}
     for v in preset["HeadPartData"]:
         want = dict(category=v["Group"], name=v["Name"], type=v["Type"], texture=texture(v["Texture"]),
-                    intensity=round(v["Intensity"] * 128), color=[v["Color"][c] for c in "rgba"])
+                    intensity=round(v["Intensity"] * 128), color=[v["Color"][c] for c in "abgr"])
         check(f"layers.{v['Group']}", want, layers.get(v["Group"]))
     return differences
 

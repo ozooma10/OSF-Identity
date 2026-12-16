@@ -178,7 +178,7 @@ class RunnerTests(unittest.TestCase):
         (meshes / "sliders.txt").write_text("{}")
         for name in ("Hair.esm", "Hair - Main.ba2"):
             (pack / "data" / name).write_text(name)
-        channels = "rgba"
+        channels = "abgr"
         for target in ("00005983", "000143A0"):
             path = REPO / f"fixtures/osf-identity/Packs/lovely-companions/Starfield.esm/{target}.json"
             shutil.copy(path, pack / "presets")
@@ -228,6 +228,34 @@ class RunnerTests(unittest.TestCase):
         self.run_mock("normal", 1, "-PackPortraits", pack, "-ReleasePackage", self.release_package())
         result = json.loads((self.root / "out/portrait-comparison.json").read_bytes())
         self.assertEqual([list(row["differences"]) for row in result.values() if row["differences"]], [[f"bones.{lost}"]])
+
+    def test_pack_portraits_fail_on_reversed_colors(self):
+        pack = self.setup_pack()
+        face = self.snapshots["active-00005983"]["actors"]["00005983/FF005983"]["appearance"]
+        liner = next(v for v in face["layers"] if v["category"] == "Eyeliner1")
+        self.assertEqual(liner["color"], [255, 11, 11, 11])  # Black, as unpatched NPCs store it.
+        liner["color"].reverse()
+        self.run_mock("normal", 1, "-PackPortraits", pack, "-ReleasePackage", self.release_package())
+        result = json.loads((self.root / "out/portrait-comparison.json").read_bytes())
+        self.assertEqual([list(row["differences"]) for row in result.values() if row["differences"]], [["layers.Eyeliner1"]])
+
+    def test_pack_portraits_find_hair_anywhere_in_the_list(self):
+        pack = self.setup_pack()
+        path = Path(pack) / "presets/000143A0.json"
+        preset = json.loads(path.read_bytes())
+        preset["HeadParts"].append(preset["HeadParts"].pop(0))
+        path.write_text(json.dumps(preset))
+        release = self.release_package()
+        self.run_mock("normal", 0, "-PackPortraits", pack, "-ReleasePackage", release)
+        face = self.snapshots["active-000143A0"]["actors"]["000143A0/FF0143A0"]["appearance"]
+        face["hairSource"] = "Starfield.esm|1"
+        shutil.rmtree(self.root / "out")
+        for kind in ("profiles", "mods"):
+            for old in (self.root / "mo" / kind).glob("OSF Identity Testing*"):
+                shutil.rmtree(old)
+        self.run_mock("normal", 1, "-PackPortraits", pack, "-ReleasePackage", release)
+        result = json.loads((self.root / "out/portrait-comparison.json").read_bytes())
+        self.assertEqual([list(row["differences"]) for row in result.values() if row["differences"]], [["hairSource"]])
 
     def test_pack_portraits_fail_if_a_preset_is_rejected(self):
         pack = self.setup_pack()
@@ -519,7 +547,7 @@ class RunnerTests(unittest.TestCase):
                 weights=[preset["Weight"][k] for k in ("Thin", "Muscular", "Heavy")],
                 body=preset.get("BodyMorphRegionValues", []),
                 layers=[dict(category=v["Group"], name=v["Name"], type=v["Type"], texture=v["Texture"],
-                             intensity=int(128*v["Intensity"]), color=[v["Color"][c] for c in "rgba"])
+                             intensity=int(128*v["Intensity"]), color=[v["Color"][c] for c in "abgr"])
                         for v in reversed(preset["HeadPartData"])],
             )
         log = game_log().replace("01-smoke-npc", nexus.PRESETS[winner][2])
