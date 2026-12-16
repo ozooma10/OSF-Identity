@@ -22,7 +22,9 @@ Built for Nexus pack authors and players alike:
   Armada (plus scan any modded .esm/.esp/.esl locally).
 - Preflight audit flags required mod plugins (.esm/.esp/.esl), face sliders
   the base game doesn't have, custom loose face textures (.dds not in vanilla
-  Starfield), missing body morphs, and generic pack folder names.
+  Starfield), missing body morphs, and generic pack folder names — with
+  per-dependency NPC attribution, 1-click dependency filtering, and a multi-NPC
+  roster toolbar (status filters, search, Compact View, Remove Invalid, Clear).
 - Built-in "Inspect & tweak preset" panel and 1-click fixes: inspect hair/eye/
   skin/body details, headparts, and face layers with RGB color swatches; fix
   UTF-8 BOMs, wrong .json/.npc extensions, missing/duplicate Dependencies,
@@ -31,7 +33,8 @@ Built for Nexus pack authors and players alike:
   colors/intensities, remove unwanted layers or mod headparts, and adjust body
   weights/regions with per-preset Reset to Original.
 - One-click "Copy Nexus BBCode" generates paste-ready Requirements & Included
-  NPCs markup for your Nexus mod page.
+  NPCs markup for your Nexus mod page, with optional editable Nexus URL links
+  and per-NPC subset requirement notes.
 - Optional FOMOD installer export for multi-NPC packs (2+ NPCs) generates
   MO2/Vortex per-NPC checkboxes grouped by category with per-NPC requirements,
   while still supporting manual extraction and round-trip reopen in Pack Maker.

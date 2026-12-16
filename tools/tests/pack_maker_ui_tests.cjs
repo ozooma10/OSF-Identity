@@ -598,6 +598,92 @@ async function run() {
     assert.equal(fomodReopened.cards.length, 2);
     console.log("PASS optional FOMOD installer export, XML preview, narrow layout, and FOMOD ZIP round-trip reopen");
 
+    // 9. Per-dependency NPC attribution, click-to-filter, editable Nexus URLs, and multi-NPC roster toolbar
+    const brokenPreset = path.join(tmpDir, "Broken_BadJson.json");
+    fs.writeFileSync(brokenPreset, "{not valid json");
+    await loadFreshPage();
+    await setInputFiles("#file-input", [batchSarah, batchAndreja, brokenPreset]);
+
+    // Assign Sarah & Andreja (leaving Broken_BadJson invalid)
+    await cdp.eval("document.getElementById('auto-match-all-btn').click()");
+
+    // Verify per-dependency NPC attribution ("only Sarah Morgan") & click-to-filter from sidebar audit
+    const auditBeforeFilter = await cdp.eval("document.getElementById('pack-audit').innerText");
+    assert.match(auditBeforeFilter, /Used by: only Sarah Morgan/);
+
+    await cdp.eval("document.querySelector('[data-audit-filter-key=\"plugin:starfield_hair+beards_z.esm\"]').click()");
+    const afterDepFilter = await cdp.eval(`(() => ({
+      visibleCards: document.querySelectorAll('.preset-card').length,
+      cardText: document.querySelector('.preset-card').innerText,
+      activeChip: document.querySelector('[data-active-dep-filter]')?.innerText || ''
+    }))()`);
+    assert.equal(afterDepFilter.visibleCards, 1, "Dependency filter must show only the 1 preset requiring Starfield_Hair+Beards_Z.esm");
+    assert.match(afterDepFilter.cardText, /Sarah Morgan/);
+    assert.match(afterDepFilter.activeChip, /Starfield_Hair\+Beards_Z\.esm/);
+
+    // Clear dependency filter
+    await cdp.eval("document.querySelector('[data-audit-filter-key=\"plugin:starfield_hair+beards_z.esm\"]').click()");
+
+    // Status filter tabs (Errors -> 1, Ready -> 2, All -> 3) & focus-stable roster search
+    await cdp.eval("document.querySelector('[data-roster-filter=\"errors\"]').click()");
+    assert.equal(await cdp.eval("document.querySelectorAll('.preset-card').length"), 1);
+    await cdp.eval("document.querySelector('[data-roster-filter=\"all\"]').click()");
+    const rosterSearchRes = await cdp.eval(`(() => {
+      const inp = document.getElementById('roster-search-input');
+      inp.value = 'Andreja';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      const count = document.querySelectorAll('.preset-card').length;
+      const sameNode = document.getElementById('roster-search-input') === inp;
+      inp.value = '';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      return { count, sameNode };
+    })()`);
+    assert.equal(rosterSearchRes.count, 1);
+    assert.equal(rosterSearchRes.sameNode, true, "Roster search input must stay mounted in place while filtering");
+
+    // Compact view + per-row Expand/Collapse + Remove Invalid
+    await cdp.eval("document.getElementById('toggle-compact-btn').click()");
+    assert.equal(await cdp.eval("document.querySelectorAll('.preset-card.compact-row').length"), 3);
+    await cdp.eval("document.querySelector('[data-compact-expand]').click()");
+    assert.equal(await cdp.eval("document.querySelectorAll('.preset-card.compact-row').length"), 2);
+    assert.ok(await cdp.eval("Boolean(document.querySelector('[data-compact-collapse]'))"));
+    await cdp.eval("document.getElementById('remove-invalid-btn').click()");
+    assert.equal(await cdp.eval("document.querySelectorAll('.preset-card').length"), 2);
+
+    // Editable Nexus URLs in sidebar update BBCode live without losing focus & reject unsafe schemes
+    await cdp.eval("document.getElementById('dep-links-details').open = true");
+    const depUrlTest = await cdp.eval(`(() => {
+      const inp = document.querySelector('[data-dep-url-key="plugin:starfield_hair+beards_z.esm"]');
+      inp.value = 'javascript:alert(1)';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      const badFlagged = inp.classList.contains('url-invalid');
+      const bbBad = document.getElementById('bbcode-preview').textContent;
+      inp.value = 'https://www.nexusmods.com/starfield/mods/8364';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      const sameNode = document.querySelector('[data-dep-url-key="plugin:starfield_hair+beards_z.esm"]') === inp;
+      const okCleared = !inp.classList.contains('url-invalid');
+      const bbGood = document.getElementById('bbcode-preview').textContent;
+      return { badFlagged, bbBad, sameNode, okCleared, bbGood };
+    })()`);
+    assert.equal(depUrlTest.badFlagged, true);
+    assert.doesNotMatch(depUrlTest.bbBad, /javascript:/);
+    assert.equal(depUrlTest.sameNode, true, "Dependency URL input must remain mounted while typing");
+    assert.equal(depUrlTest.okCleared, true);
+    assert.match(depUrlTest.bbGood, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/8364\]\[font=Courier New\]Starfield_Hair\+Beards_Z\.esm\[\/font\]\[\/url\]/);
+
+    // Narrow viewport overflow check with Compact View + Dependency Links open
+    for (const width of [1440, 820, 375]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 500 });
+      const overflow = await cdp.eval("document.documentElement.scrollWidth > window.innerWidth");
+      assert.equal(overflow, false, `Horizontal overflow with Compact View & Dep Links open at ${width}px`);
+    }
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
+    // Clear All empties roster cleanly
+    await cdp.eval("document.getElementById('clear-all-slots-btn').click()");
+    assert.equal(await cdp.eval("document.querySelectorAll('.preset-card').length"), 0);
+    console.log("PASS per-dependency NPC attribution, click-to-filter, editable Nexus URLs, and multi-NPC roster toolbar");
+
     assert.deepEqual(pageErrors, [], `Uncaught page errors: ${pageErrors.join("; ")}`);
     console.log("PASS headless browser UI verification complete");
   } finally {

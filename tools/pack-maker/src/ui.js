@@ -56,6 +56,11 @@
     packNameDirty: false,
     priority: "normal",
     includeFomod: false,
+    rosterFilter: "all",
+    rosterSearch: "",
+    rosterDepFilter: null,
+    compactView: false,
+    dependencyUrls: {},
     author: "",
     version: "",
     summary: "",
@@ -134,7 +139,12 @@
   }
 
   function getAuthorMeta() {
-    return { author: state.author, version: state.version, summary: state.summary };
+    return {
+      author: state.author,
+      version: state.version,
+      summary: state.summary,
+      dependencyUrls: state.dependencyUrls
+    };
   }
 
   function updateSuggestedPackName() {
@@ -356,6 +366,7 @@
       fixableIssues: validation.ok ? [] : editor.diagnoseFixableIssues(fileName, bytes, validation, CATALOG),
       target: preTarget,
       pickerOpen: !preTarget,
+      expandedInCompact: false,
       inspectorOpen: false,
       inspectorTab: "overview",
       query: "",
@@ -1509,31 +1520,334 @@
     );
   }
 
-  function renderSlots() {
-    renderBatchBar();
+  function slotMatchesDependencyFilter(slot, depFilter) {
+    if (!depFilter || !depFilter.key) return true;
+    if (!slot.validation.ok || !slot.validation.meta) return false;
+    const meta = slot.validation.meta;
+    const key = depFilter.key;
+    if (key === "extra_sliders") {
+      return (meta.extraFaceSliders || []).length > 0;
+    }
+    if (key === "custom_textures") {
+      return (meta.customTextures || []).length > 0;
+    }
+    if (key.startsWith("plugin:")) {
+      const targetPlugin = key.slice(7);
+      return (meta.thirdPartyDeps || []).some(p => validator.foldAscii(p) === targetPlugin);
+    }
+    if (key.startsWith("target:")) {
+      const targetPlugin = key.slice(7);
+      return Boolean(slot.target && validator.foldAscii(slot.target.plugin) === targetPlugin);
+    }
+    if (key.startsWith("texdlc:")) {
+      const targetPlugin = key.slice(7);
+      return (meta.textureDlcPlugins || []).some(p => validator.foldAscii(p) === targetPlugin);
+    }
+    return true;
+  }
+
+  function getSlotFlags(slot, dupKeys) {
+    const v = slot.validation;
+    const meta = v.meta;
+    let compat = null;
+    let isDuplicate = false;
+
+    if (v.ok && slot.target) {
+      compat = validator.checkTargetCompatibility(meta, slot.target);
+      const fid = validator.parseLocalFormId(slot.target.localFormId);
+      if (fid !== null) {
+        isDuplicate = dupKeys.has(`${validator.foldAscii(slot.target.plugin)}:${fid}`);
+      }
+    }
+
+    const isInvalid = !v.ok;
+    const hasError = isInvalid || (compat && !compat.ok) || isDuplicate;
+    const needsTarget = v.ok && !slot.target;
+    const isReady = v.ok && Boolean(slot.target) && !hasError;
+    const hasWarnings = Boolean(
+      v.ok && meta && (
+        (meta.thirdPartyDeps && meta.thirdPartyDeps.length > 0) ||
+        (meta.customTextures && meta.customTextures.length > 0) ||
+        (meta.extraFaceSliders && meta.extraFaceSliders.length > 0) ||
+        !meta.hasBodyMorphs ||
+        (meta.warnings && meta.warnings.length > 0) ||
+        (compat && compat.warnings && compat.warnings.length > 0)
+      )
+    );
+
+    return { compat, isDuplicate, isInvalid, hasError, needsTarget, isReady, hasWarnings };
+  }
+
+  function slotMatchesRosterControls(slot, flags) {
+    if (state.rosterFilter === "ready" && !flags.isReady) return false;
+    if (state.rosterFilter === "unassigned" && !flags.needsTarget) return false;
+    if (state.rosterFilter === "warnings" && !flags.hasWarnings) return false;
+    if (state.rosterFilter === "errors" && !flags.hasError) return false;
+    if (state.rosterDepFilter && !slotMatchesDependencyFilter(slot, state.rosterDepFilter)) return false;
+
+    const q = state.rosterSearch.trim().toLowerCase();
+    if (q) {
+      const meta = slot.validation.meta;
+      const hayParts = [
+        slot.fileName,
+        slot.sourceArchive || "",
+        slot.target ? slot.target.name : "",
+        slot.target ? slot.target.plugin : "",
+        slot.target ? slot.target.localFormId : "",
+        meta ? meta.presetName : "",
+        meta ? (meta.thirdPartyDeps || []).join(" ") : "",
+        meta ? (meta.customTextures || []).join(" ") : ""
+      ];
+      if (!hayParts.join(" ").toLowerCase().includes(q)) return false;
+    }
+    return true;
+  }
+
+  function toggleDependencyFilter(req) {
+    if (state.rosterDepFilter && state.rosterDepFilter.key === req.key) {
+      state.rosterDepFilter = null;
+    } else {
+      state.rosterDepFilter = { key: req.key, label: req.label };
+      state.rosterFilter = "all";
+    }
+    render();
+  }
+
+  function renderRosterToolbar() {
+    const host = $("roster-toolbar-host");
+    const showToolbar = state.slots.length >= 2 || Boolean(state.rosterDepFilter) || state.rosterFilter !== "all" || Boolean(state.rosterSearch.trim());
+    if (!showToolbar) {
+      host.replaceChildren();
+      return;
+    }
+
+    const dupKeys = getDuplicateTargetKeys();
+    let readyCount = 0;
+    let unassignedCount = 0;
+    let warnCount = 0;
+    let errorCount = 0;
+    let invalidCount = 0;
+    for (const s of state.slots) {
+      const f = getSlotFlags(s, dupKeys);
+      if (f.isReady) readyCount++;
+      if (f.needsTarget) unassignedCount++;
+      if (f.hasWarnings) warnCount++;
+      if (f.hasError) errorCount++;
+      if (f.isInvalid) invalidCount++;
+    }
+
+    // Preserve existing search input node if already mounted so typing never loses focus
+    let searchInput = $("roster-search-input");
+    if (!searchInput) {
+      searchInput = el("input", {
+        type: "search",
+        id: "roster-search-input",
+        className: "input",
+        placeholder: "Filter presets by NPC, filename, or mod plugin…",
+        "aria-label": "Filter loaded presets",
+        value: state.rosterSearch,
+        onInput: e => {
+          state.rosterSearch = e.target.value;
+          renderCardsList();
+        }
+      });
+    } else if (document.activeElement !== searchInput) {
+      searchInput.value = state.rosterSearch;
+    }
+
+    const filterButtons = [
+      { id: "all", label: `All (${state.slots.length})` },
+      { id: "ready", label: `Ready (${readyCount})` },
+      { id: "unassigned", label: `Needs NPC (${unassignedCount})` },
+      { id: "warnings", label: `Warnings (${warnCount})` },
+      { id: "errors", label: `Errors (${errorCount})` }
+    ];
+
+    const depChip = state.rosterDepFilter
+      ? el("span", { className: "roster-active-dep", "data-active-dep-filter": state.rosterDepFilter.key },
+          el("span", { text: `Filter: ${state.rosterDepFilter.label}` }),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            style: "padding:0 4px;",
+            "aria-label": "Clear dependency filter",
+            onClick: () => { state.rosterDepFilter = null; render(); }
+          }, "×")
+        )
+      : null;
+
+    const toolbar = el("div", { className: "roster-toolbar" },
+      el("div", { className: "roster-toolbar-top" },
+        el("div", { className: "roster-filter-group", role: "group", "aria-label": "Filter presets by status" },
+          ...filterButtons.map(fb =>
+            el("button", {
+              type: "button",
+              className: `tab-btn${state.rosterFilter === fb.id ? " active" : ""}`,
+              "data-roster-filter": fb.id,
+              onClick: () => {
+                state.rosterFilter = fb.id;
+                renderSlots();
+              }
+            }, fb.label)
+          )
+        ),
+        el("div", { className: "roster-actions-group" },
+          el("button", {
+            type: "button",
+            id: "toggle-compact-btn",
+            className: `btn btn-sm${state.compactView ? " btn-primary" : ""}`,
+            "aria-pressed": String(state.compactView),
+            onClick: () => {
+              state.compactView = !state.compactView;
+              if (state.compactView) {
+                for (const s of state.slots) s.expandedInCompact = false;
+              }
+              renderSlots();
+            }
+          }, state.compactView ? "Card View" : "Compact View"),
+          invalidCount > 0 ? el("button", {
+            type: "button",
+            id: "remove-invalid-btn",
+            className: "btn btn-sm",
+            onClick: () => {
+              const before = state.slots.length;
+              state.slots = state.slots.filter(s => s.validation.ok);
+              const removed = before - state.slots.length;
+              state.lastBuilt = null;
+              updateSuggestedPackName();
+              setToast("ok", `Removed ${removed} invalid preset${removed === 1 ? "" : "s"}.`);
+              render();
+            }
+          }, `Remove Invalid (${invalidCount})`) : null,
+          el("button", {
+            type: "button",
+            id: "clear-all-slots-btn",
+            className: "btn btn-sm btn-ghost",
+            onClick: () => {
+              const count = state.slots.length;
+              state.slots = [];
+              state.rosterFilter = "all";
+              state.rosterSearch = "";
+              state.rosterDepFilter = null;
+              state.compactView = false;
+              state.includeFomod = false;
+              state.lastBuilt = null;
+              if (!state.packNameDirty) state.packName = "";
+              updateSuggestedPackName();
+              setToast("ok", `Cleared ${count} preset${count === 1 ? "" : "s"}.`);
+              render();
+            }
+          }, "Clear All")
+        )
+      ),
+      el("div", { className: "roster-toolbar-bottom" }, searchInput, depChip)
+    );
+
+    host.replaceChildren(toolbar);
+  }
+
+  function renderCompactCard(slot, flags) {
+    const v = slot.validation;
+    const meta = v.meta;
+    const targetLabel = slot.target
+      ? (slot.target.name || `${slot.target.plugin}:${slot.target.localFormId}`)
+      : (v.ok ? "Unassigned NPC" : slot.fileName);
+
+    const statusPill = flags.isInvalid
+      ? el("span", { className: "pill err", text: "✕ Invalid" })
+      : (flags.hasError
+          ? el("span", { className: "pill err", text: "✕ Error" })
+          : (flags.isReady
+              ? el("span", { className: "pill ok", text: "✓ Ready" })
+              : el("span", { className: "pill warn", text: "Needs NPC" })));
+
+    const warnTags = [];
+    if (v.ok && meta) {
+      if (meta.thirdPartyDeps && meta.thirdPartyDeps.length > 0) {
+        warnTags.push(el("span", { className: "pill warn", text: `${meta.thirdPartyDeps.length} mod${meta.thirdPartyDeps.length === 1 ? "" : "s"}` }));
+      }
+      if (meta.customTextures && meta.customTextures.length > 0) {
+        warnTags.push(el("span", { className: "pill warn", text: `${meta.customTextures.length} custom tex` }));
+      }
+      if (meta.extraFaceSliders && meta.extraFaceSliders.length > 0) {
+        warnTags.push(el("span", { className: "pill warn", text: `${meta.extraFaceSliders.length} sliders` }));
+      }
+      if (!meta.hasBodyMorphs) {
+        warnTags.push(el("span", { className: "pill", text: "no body morphs" }));
+      }
+    }
+
+    const fixBtn = flags.isInvalid && slot.fixableIssues && slot.fixableIssues.length > 0
+      ? el("button", {
+          type: "button",
+          className: "btn btn-sm btn-primary",
+          "data-fix-id": slot.fixableIssues[0].id,
+          onClick: () => applySlotQuickFix(slot, slot.fixableIssues[0].id)
+        }, slot.fixableIssues[0].label)
+      : null;
+
+    return el("article", {
+      className: `preset-card compact-row${flags.isReady ? " ready" : ""}${flags.hasError ? " has-error" : ""}`,
+      "data-slot-id": slot.id
+    },
+      el("div", { className: "compact-row-inner" },
+        el("div", { className: "compact-row-main" },
+          statusPill,
+          el("span", { className: "compact-row-target", text: targetLabel }),
+          slot.target || !v.ok ? el("span", { className: "compact-row-file", text: slot.fileName }) : null,
+          meta ? el("span", { className: "pill accent", text: meta.sexLabel }) : null,
+          slot.edited ? el("span", { className: "pill accent", "data-slot-edited-pill": String(slot.id), text: "Edited" }) : null,
+          ...warnTags
+        ),
+        el("div", { className: "compact-row-actions" },
+          fixBtn,
+          el("button", {
+            type: "button",
+            className: "btn btn-sm",
+            "data-compact-expand": String(slot.id),
+            onClick: () => {
+              slot.expandedInCompact = true;
+              renderCardsList();
+            }
+          }, "Expand"),
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-ghost",
+            "aria-label": `Remove ${slot.fileName}`,
+            onClick: () => {
+              state.slots = state.slots.filter(s => s.id !== slot.id);
+              state.lastBuilt = null;
+              updateSuggestedPackName();
+              render();
+            }
+          }, "Remove")
+        )
+      )
+    );
+  }
+
+  function renderCardsList() {
     const host = $("preset-cards");
     const dropzone = $("dropzone");
     host.replaceChildren();
     dropzone.classList.toggle("compact", state.slots.length > 0);
 
     const dupKeys = getDuplicateTargetKeys();
+    let shownCount = 0;
 
     for (const slot of state.slots) {
-      const v = slot.validation;
-      const meta = v.meta;
-      let compat = null;
-      let isDuplicate = false;
+      const flags = getSlotFlags(slot, dupKeys);
+      if (!slotMatchesRosterControls(slot, flags)) continue;
+      shownCount++;
 
-      if (v.ok && slot.target) {
-        compat = validator.checkTargetCompatibility(meta, slot.target);
-        const fid = validator.parseLocalFormId(slot.target.localFormId);
-        if (fid !== null) {
-          isDuplicate = dupKeys.has(`${validator.foldAscii(slot.target.plugin)}:${fid}`);
-        }
+      if (state.compactView && !slot.expandedInCompact) {
+        host.appendChild(renderCompactCard(slot, flags));
+        continue;
       }
 
-      const hasError = !v.ok || (compat && !compat.ok) || isDuplicate;
-      const isReady = v.ok && slot.target && !hasError;
+      const v = slot.validation;
+      const meta = v.meta;
+      const { compat, isDuplicate, hasError, isReady } = flags;
 
       const card = el("article", {
         className: `preset-card${isReady ? " ready" : ""}${hasError ? " has-error" : ""}`,
@@ -1555,6 +1869,15 @@
             slot.sourceArchive ? el("span", { className: "pill", text: `from ${slot.sourceArchive}` }) : null
           ),
           el("div", { className: "card-header-actions" },
+            state.compactView ? el("button", {
+              type: "button",
+              className: "btn btn-sm btn-ghost",
+              "data-compact-collapse": String(slot.id),
+              onClick: () => {
+                slot.expandedInCompact = false;
+                renderCardsList();
+              }
+            }, "Collapse") : null,
             el("button", {
               type: "button",
               className: `btn btn-sm btn-ghost${slot.edited ? "" : " hidden"}`,
@@ -1751,6 +2074,32 @@
 
       host.appendChild(card);
     }
+
+    if (state.slots.length > 0 && shownCount === 0) {
+      host.appendChild(
+        el("div", { className: "banner info" },
+          el("div", { className: "banner-row" },
+            el("span", { className: "banner-text", text: "No presets match the current roster filter." }),
+            el("button", {
+              type: "button",
+              className: "btn btn-sm",
+              onClick: () => {
+                state.rosterFilter = "all";
+                state.rosterSearch = "";
+                state.rosterDepFilter = null;
+                render();
+              }
+            }, "Show All Presets")
+          )
+        )
+      );
+    }
+  }
+
+  function renderSlots() {
+    renderBatchBar();
+    renderRosterToolbar();
+    renderCardsList();
   }
 
   function renderPluginScanner() {
@@ -1829,28 +2178,44 @@
       ));
     }
 
-    // Author Preflight Audit
+    // Author Preflight Audit (with per-dependency NPC attribution & editable Nexus URLs)
     const auditHost = $("pack-audit");
+    const depLinksDetails = $("dep-links-details");
+    const depLinksHost = $("dep-links-host");
     auditHost.replaceChildren();
-    if (evalState.validSlots.length > 0) {
-      const auditEntries = evalState.validSlots.map(s => ({ meta: s.validation.meta, target: s.target }));
-      const audit = validator.collectPackAudit(auditEntries);
-      const reqLines = [];
-      for (const p of audit.targetPlugins) reqLines.push(`${p} (target NPC plugin)`);
-      for (const p of audit.assetPlugins) reqLines.push(`${p} (hair/headpart mod)`);
-      for (const p of audit.textureDlcPlugins) reqLines.push(`${p} (face texture DLC)`);
-      if (audit.customTextures.length > 0) {
-        reqLines.push(`${audit.customTextures.length} custom loose face texture(s)`);
-      }
-      if (audit.extraFaceSliders.length > 0) {
-        reqLines.push(`Face slider mod, such as Facial Preset Settings (${audit.extraSliderPresetCount} preset${audit.extraSliderPresetCount === 1 ? "" : "s"})`);
-      }
+    let activeAudit = null;
 
-      if (reqLines.length > 0) {
+    if (evalState.validSlots.length > 0) {
+      const auditEntries = evalState.validSlots.map(s => ({ sourceFileName: s.fileName, meta: s.validation.meta, target: s.target }));
+      const audit = validator.collectPackAudit(auditEntries);
+      activeAudit = audit;
+
+      if (audit.requirements.length > 0) {
+        const reqNodes = audit.requirements.map(req => {
+          const attrText = validator.formatNpcAttribution(req.npcs, audit.totalEntries);
+          const isSoloInMulti = audit.totalEntries > 1 && req.npcs.length === 1;
+          const isFilterActive = Boolean(state.rosterDepFilter && state.rosterDepFilter.key === req.key);
+          return el("div", { className: "audit-req-row", "data-audit-req-key": req.key },
+            el("div", { className: "audit-req-main" },
+              el("div", { className: "audit-req-title", text: `${req.label} (${req.role})` }),
+              attrText ? el("div", {
+                className: `audit-req-attr${isSoloInMulti ? " is-solo" : ""}`,
+                text: `Used by: ${attrText}`
+              }) : null
+            ),
+            state.slots.length >= 2 ? el("button", {
+              type: "button",
+              className: `btn btn-sm${isFilterActive ? " btn-primary" : " btn-ghost"}`,
+              "data-audit-filter-key": req.key,
+              onClick: () => toggleDependencyFilter(req)
+            }, isFilterActive ? "Clear" : "Filter") : null
+          );
+        });
+
         auditHost.appendChild(
           el("div", { className: "banner warn" },
             el("strong", { text: "Nexus Requirements Audit:" }),
-            el("div", { style: "margin-top:4px;font-family:var(--mono);font-size:11.8px;white-space:pre-line;", text: reqLines.join("\n") })
+            el("div", { className: "audit-req-list" }, ...reqNodes)
           )
         );
       } else if (audit.npcFormatCount > 0) {
@@ -1864,10 +2229,11 @@
       }
 
       if (audit.missingBodyCount > 0) {
+        const missingWho = validator.formatNpcAttribution(audit.missingBodyNpcs, audit.totalEntries);
         auditHost.appendChild(
           el("div", {
             className: "banner info",
-            text: `${audit.missingBodyCount} preset${audit.missingBodyCount === 1 ? " omits" : "s omit"} body morph regions — target NPC body region sliders will reset to neutral.`
+            text: `${audit.missingBodyCount} preset${audit.missingBodyCount === 1 ? " omits" : "s omit"} body morph regions${missingWho ? ` (${missingWho})` : ""} — target NPC body region sliders will reset to neutral.`
           })
         );
       }
@@ -1876,6 +2242,58 @@
         for (const hint of validator.checkPackNameHygiene(state.packName, auditEntries)) {
           auditHost.appendChild(el("div", { className: "banner info", text: hint }));
         }
+      }
+    }
+
+    // Editable Nexus URLs panel (preserved in-place while typing)
+    if (depLinksDetails && depLinksHost) {
+      if (evalState.validSlots.length > 0 && activeAudit) {
+        depLinksDetails.classList.remove("hidden");
+        const linkDefs = [
+          { key: "framework:osf_identity", label: "OSF Identity (optional Nexus link)" },
+          ...activeAudit.requirements.map(r => ({ key: r.key, label: r.label }))
+        ];
+        const sig = linkDefs.map(d => `${d.key}:${d.label}`).join("|");
+        if (depLinksHost.dataset.reqSig !== sig) {
+          depLinksHost.dataset.reqSig = sig;
+          depLinksHost.replaceChildren(
+            ...linkDefs.map(def => {
+              const curVal = state.dependencyUrls[def.key] || "";
+              const errEl = el("div", { className: "dep-link-err hidden", text: "Enter a full Nexus / web URL starting with http(s)." });
+              const input = el("input", {
+                type: "url",
+                className: "input",
+                placeholder: "Paste Nexus mod URL (nexusmods.com/starfield/mods/...)",
+                value: curVal,
+                "data-dep-url-key": def.key,
+                onInput: e => {
+                  const val = e.target.value;
+                  state.dependencyUrls[def.key] = val;
+                  const bad = Boolean(val.trim()) && !validator.sanitizeDependencyUrl(val);
+                  input.classList.toggle("url-invalid", bad);
+                  errEl.classList.toggle("hidden", !bad);
+                  state.lastBuilt = null;
+                  const curEval = evaluatePackState();
+                  $("bbcode-preview").textContent = curEval.ready
+                    ? buildCurrentBbcode(curEval)
+                    : "Assign at least one preset to generate Nexus Mods BBCode.";
+                }
+              });
+              const bad = Boolean(curVal.trim()) && !validator.sanitizeDependencyUrl(curVal);
+              input.classList.toggle("url-invalid", bad);
+              errEl.classList.toggle("hidden", !bad);
+              return el("div", { className: "dep-link-field" },
+                el("label", { text: def.label }),
+                input,
+                errEl
+              );
+            })
+          );
+        }
+      } else {
+        depLinksDetails.classList.add("hidden");
+        depLinksHost.dataset.reqSig = "";
+        depLinksHost.replaceChildren();
       }
     }
 
