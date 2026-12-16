@@ -1,0 +1,61 @@
+OSF Identity - Appearance Pack Maker & Local-PC Helper
+======================================================
+
+Build, audit, edit, and troubleshoot OSF Identity appearance packs without
+manually creating folder trees or looking up Starfield FormIDs.
+
+Web App (GitHub Pages):  https://ozooma10.github.io/OSF-Identity/
+Offline Copy:            OSF-Identity-Pack-Maker.html (100% local, zero internet)
+
+
+1. Visual Pack Maker (Web or Offline HTML)
+------------------------------------------
+Double-click OSF-Identity-Pack-Maker.html (or OSF-Identity-Pack-Maker.cmd)
+or open the GitHub Pages link in Edge, Chrome, or Firefox.
+
+Built for Nexus pack authors and players alike:
+- Drop one or many CharGenMenu .json, CK .npc, or Nexus preset .zip files.
+- Drop an existing OSF Identity pack .zip (or click "Open Pack Folder...") to
+  reopen and edit an existing pack with all NPCs already assigned.
+- Auto-match batch drops with one click, or pick from 760 verified NPCs across
+  Starfield, Shattered Space, Trackers Alliance, official updates, and Terran
+  Armada (plus scan any modded .esm/.esp/.esl locally).
+- Preflight audit flags required mod plugins (.esm/.esp/.esl), custom loose
+  face textures (.dds not in vanilla Starfield), missing body morphs, and
+  generic pack folder names.
+- One-click "Copy Nexus BBCode" generates paste-ready Requirements & Included
+  NPCs markup for your Nexus mod page.
+- Built-in "Log Inspector" tab decodes OSF Identity.log to show active winner
+  counts, alphabetically shadowed packs, runtime warnings, and exact fixes for
+  skipped presets.
+
+
+2. Local-PC Windows Helper (osf-pack-maker.ps1 / .cmd)
+------------------------------------------------------
+Works on built-in Windows PowerShell 5.1 and PowerShell 7+. Handles local PC
+tasks the browser sandbox cannot touch:
+
+  Interactive toolbox menu:
+    .\osf-pack-maker.ps1 -Menu
+
+  Find your exported CharGenMenu / CK presets across Documents, Data, & MO2:
+    .\osf-pack-maker.ps1 -FindPresets
+    .\osf-pack-maker.ps1 -FindPresets -Explore
+
+  Diagnose your latest OSF Identity.log automatically:
+    .\osf-pack-maker.ps1 -CheckLog
+
+  Scan all installed packs for alphabetical conflicts & missing mod plugins:
+    .\osf-pack-maker.ps1 -CheckConflicts -ModsPath "C:\Modding\Starfield\MO2\mods"
+
+  Install a Pack Maker ZIP straight into MO2 and immediately check conflicts:
+    .\osf-pack-maker.ps1 -InstallZip .\My_Pack.zip -ModsPath "C:\Modding\Starfield\MO2\mods"
+
+  Unpack .json/.npc presets from a downloaded Nexus .7z or .rar archive:
+    .\osf-pack-maker.ps1 -ExtractArchive .\PresetDownload.7z
+
+Drag & drop onto OSF-Identity-Pack-Maker.cmd:
+- Drag OSF Identity.log   -> instant log diagnosis
+- Drag a Nexus .7z / .rar -> extracts .json/.npc presets beside the archive
+- Drag a Pack Maker .zip  -> installs into MO2 (when XSE_SF_MODS_PATH is set)
+- Double-click directly   -> opens OSF-Identity-Pack-Maker.html in your browser

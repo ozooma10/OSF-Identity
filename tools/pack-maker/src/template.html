@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OSF Identity — Appearance Pack Maker</title>
+  <style>__CSS__</style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-emblem" aria-hidden="true">__EMBLEM_SVG__</div>
+        <div>
+          <div class="brand-kicker">OSF / IDENTITY</div>
+          <h1>Appearance Pack Maker</h1>
+          <p class="brand-sub">Build, audit, and edit installable MO2 / Vortex appearance packs — zero FormIDs or folder paths required.</p>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <nav class="mode-tabs" role="tablist" aria-label="Pack Maker views">
+          <button type="button" id="tab-builder" class="mode-tab active" role="tab" aria-selected="true">Pack Builder</button>
+          <button type="button" id="tab-log" class="mode-tab" role="tab" aria-selected="false">Log Inspector</button>
+        </nav>
+        <span class="offline-badge">100% Local · Works Offline</span>
+      </div>
+    </header>
+
+    <!-- VIEW 1: PACK BUILDER -->
+    <div id="view-builder" class="layout">
+      <section aria-label="Preset selection and NPC assignment">
+        <div class="panel">
+          <div class="step-head">
+            <span class="step-num">1</span>
+            <h2>Drop presets (or an existing pack) &amp; assign NPCs</h2>
+            <span class="step-hint">Supports batch packs &amp; round-trip edits</span>
+          </div>
+
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop preset files or existing pack ZIP">
+            <div>
+              <p class="dropzone-title">Drop CharGenMenu <code>.json</code>, CK <code>.npc</code>, or a <code>.zip</code> pack / Nexus preset</p>
+              <p class="dropzone-sub">Drop one preset or a whole batch. Drop an existing OSF Identity pack <code>.zip</code> to reopen and edit it.</p>
+              <p class="dropzone-tip">CharGenMenu saves exported presets in <code>Data\SFSE\Plugins\CharGenMenu\Presets\</code></p>
+            </div>
+            <div class="dropzone-actions">
+              <button type="button" id="browse-btn" class="btn btn-primary">Choose Files…</button>
+              <button type="button" id="browse-folder-btn" class="btn">Open Pack Folder…</button>
+            </div>
+          </div>
+
+          <input id="file-input" class="sr-only" type="file" accept=".json,.npc,.zip,.7z,.rar,.esm,.esp,.esl,.strings,.log" multiple>
+          <input id="folder-input" class="sr-only" type="file" webkitdirectory directory multiple>
+          <input id="plugin-input" class="sr-only" type="file" accept=".esm,.esp,.esl,.strings" multiple>
+
+          <div id="toast-host"></div>
+          <div id="batch-bar-host"></div>
+          <div id="preset-cards" class="cards"></div>
+
+          <div class="plugin-scanner-card">
+            <div class="plugin-scanner-head">
+              <div>
+                <strong style="font-size:13.5px;color:var(--steel);">Targeting an NPC from a mod?</strong>
+                <div style="font-size:12.4px;color:var(--sub);">Scan any local <code>.esm</code>, <code>.esp</code>, or <code>.esl</code> plugin (optional <code>.strings</code>) to search its NPCs by name — nothing leaves your PC.</div>
+              </div>
+              <button type="button" id="scan-plugin-btn" class="btn btn-sm">Scan Mod Plugin…</button>
+            </div>
+            <div id="scanned-plugins" class="plugin-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="sidebar" aria-label="Pack preflight audit, naming, and export">
+        <div class="panel">
+          <div class="step-head">
+            <span class="step-num">2</span>
+            <h2>Audit, name &amp; export pack</h2>
+          </div>
+
+          <div class="field">
+            <label for="pack-name">Pack Folder Name (unique ID for conflicts)</label>
+            <input id="pack-name" class="input" type="text" placeholder="e.g. YourHandle_Sarah_Overhaul" autocomplete="off" spellcheck="false">
+            <div id="pack-name-error"></div>
+          </div>
+
+          <div style="margin-top:11px;">
+            <div style="font-size:12px;color:var(--sub);">Conflict Priority</div>
+            <div class="priority-row" role="group" aria-label="Pack conflict priority">
+              <button type="button" id="prio-normal" class="chip active">Normal (Nexus)</button>
+              <button type="button" id="prio-high" class="chip" title="Adds 00_ prefix so this pack wins alphabetically">Personal Override (<code>00_</code>)</button>
+              <button type="button" id="prio-low" class="chip" title="Adds zzz_ prefix so other packs override it">Fallback (<code>zzz_</code>)</button>
+            </div>
+            <div style="font-size:11.6px;color:var(--muted);margin-top:4px;">When two packs target the same NPC, the alphabetically earliest pack folder wins.</div>
+          </div>
+
+          <details class="advanced" style="margin-top:12px;">
+            <summary>Author details (for README &amp; Nexus BBCode)</summary>
+            <div class="author-grid">
+              <div class="field">
+                <label for="author-name">Author</label>
+                <input id="author-name" class="input" type="text" placeholder="Your Nexus handle">
+              </div>
+              <div class="field">
+                <label for="pack-version">Version</label>
+                <input id="pack-version" class="input" type="text" placeholder="1.0.0">
+              </div>
+            </div>
+            <div class="field" style="margin-top:8px;">
+              <label for="pack-summary">Short description</label>
+              <input id="pack-summary" class="input" type="text" placeholder="Optional one-line summary for README &amp; Nexus">
+            </div>
+          </details>
+
+          <div style="margin-top:13px;">
+            <ul id="readiness-list" class="checklist"></ul>
+          </div>
+
+          <div id="pack-audit" style="margin-top:10px;"></div>
+
+          <div class="action-stack" style="margin-top:15px;">
+            <button type="button" id="download-btn" class="btn btn-primary btn-lg" disabled>Download MO2 / Vortex Pack (.zip)</button>
+            <button type="button" id="copy-bbcode-btn" class="btn" disabled>Copy Nexus BBCode (Requirements &amp; NPCs)</button>
+          </div>
+
+          <details id="bbcode-details" class="advanced" style="margin-top:12px;">
+            <summary>Preview Nexus BBCode</summary>
+            <pre id="bbcode-preview" class="tree-pre"></pre>
+          </details>
+
+          <details class="advanced" style="margin-top:8px;">
+            <summary>Preview files inside the ZIP</summary>
+            <pre id="tree-preview" class="tree-pre"></pre>
+          </details>
+        </div>
+
+        <div id="next-steps-host"></div>
+      </aside>
+    </div>
+
+    <!-- VIEW 2: LOG INSPECTOR -->
+    <section id="view-log" class="panel hidden" aria-label="OSF Identity log inspector">
+      <div class="step-head">
+        <span class="step-num">?</span>
+        <h2>Inspect <code>OSF Identity.log</code></h2>
+        <span class="step-hint">Diagnose shadowed packs, missing mods, and skipped presets</span>
+      </div>
+
+      <div id="log-dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop OSF Identity.log file">
+        <div>
+          <p class="dropzone-title">Drop <code>OSF Identity.log</code> here to diagnose pack issues</p>
+          <p class="dropzone-sub">Found at <code>Documents\My Games\Starfield\SFSE\Logs\OSF Identity.log</code> — analyzed locally in your browser.</p>
+        </div>
+        <div class="dropzone-actions">
+          <button type="button" id="log-browse-btn" class="btn btn-primary">Choose Log File…</button>
+          <button type="button" id="log-clear-btn" class="btn btn-ghost">Clear</button>
+        </div>
+      </div>
+      <input id="log-input" class="sr-only" type="file" accept=".log,.txt">
+
+      <details class="advanced" style="margin-top:12px;">
+        <summary>Or paste log contents directly</summary>
+        <div style="margin-top:8px;">
+          <textarea id="log-paste" class="textarea" placeholder="Paste lines from OSF Identity.log here..."></textarea>
+        </div>
+      </details>
+
+      <div id="log-results"></div>
+    </section>
+
+    <footer class="footer-note">
+      <span>OSF Identity Pack Maker · Built for Starfield 1.16.244.0 (SFSE) · Everything runs locally on your PC</span>
+      <span>Built-in catalog: __CATALOG_SUMMARY__</span>
+    </footer>
+  </main>
+
+  <script id="osf-catalog-data" type="application/json">__CATALOG_JSON__</script>
+  <script>__VALIDATOR_JS__</script>
+  <script>__ZIP_JS__</script>
+  <script>__ESM_JS__</script>
+  <script>__LOG_INSPECTOR_JS__</script>
+  <script>__UI_JS__</script>
+</body>
+</html>
