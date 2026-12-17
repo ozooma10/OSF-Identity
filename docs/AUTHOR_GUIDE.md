@@ -83,7 +83,7 @@ Its main features:
 ### Assembling a pack manually
 
 1. Export either a supported `.npc` or CharGenMenu Version 2 `.json` preset.
-2. Find the target's base NPC record. Use the plugin that owns that record and  plugin-local FormID.
+2. Find the target's base NPC record. Use the plugin that owns that record and its plugin-local FormID.
 3. Create a directory named exactly like the owning plugin, including its `.esm`, `.esp`, or `.esl` extension.
 4. Name the preset with the hexadecimal local FormID while preserving its `.npc` or `.json` extension.
 5. Put the plugin directory inside a uniquely named pack folder under `Packs/`.
@@ -105,8 +105,8 @@ Cool_Appearance_Pack/Starfield.esm/00005983.json
 - Each pack may contain only one preset for a target. `5983.npc`, `00005983.json`, and `00005983.ref` identify the same local FormID and therefore conflict.
 - A preset replaces the target's complete face-and-body appearance. OSF Identity does not apply independent appearance layers.
 
-The runtime validates forms referenced by the preset, including its race, headparts, morph data, colors, and AVM entries. 
-CharGen JSON `Dependencies` must name every plugin used by its `Race` and `HeadParts` references, and every listed plugin must be loaded. 
+The runtime validates forms referenced by the preset, including its race, headparts, morph data, colors, and AVM entries.
+CharGen JSON `Dependencies` must name every plugin used by its `Race` and `HeadParts` references, and every listed plugin must be loaded.
 If required forms cannot be resolved, that preset is skipped.
 
 Use game-relative DDS paths such as `textures\actors\example.dds` in

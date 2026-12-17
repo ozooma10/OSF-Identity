@@ -38,10 +38,19 @@ echo "[verify-host] building host test suites with $cxx"
     src/Config/ConfigDetail.cpp \
     src/Config/Preset.cpp \
     -o "$build_dir/npc-appearance-preset-tests"
+"$cxx" "${cxxflags[@]}" -pthread \
+    tools/tests/identity_manager_tests.cpp \
+    src/Config/AssignmentSelection.cpp \
+    src/Config/ConfigDetail.cpp \
+    src/Config/IdentityCatalog.cpp \
+    src/Config/ManagerConfig.cpp \
+    src/UI/ManagerViewModel.cpp \
+    -o "$build_dir/identity-manager-tests"
 
 echo "[verify-host] running host test suites"
 "$build_dir/npc-appearance-config-tests"
 "$build_dir/npc-appearance-preset-tests"
+"$build_dir/identity-manager-tests"
 
 echo "[verify-host] running fixture validator and pack maker tests"
 python3 -m unittest tools.tests.npc_appearance_fixture_check_tests tools.tests.runtime_compare_tests tools.tests.performance_tests tools.tests.pack_maker_tests

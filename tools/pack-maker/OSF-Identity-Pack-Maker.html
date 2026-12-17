@@ -4779,7 +4779,7 @@ details.advanced summary {
     }
   }
 
-  async function inflateRaw(bytes) {
+  async function inflateRaw(bytes, maxSize) {
     if (typeof DecompressionStream === "undefined") {
       throw new Error("Browser does not support DecompressionStream to extract compressed ZIP files.");
     }
@@ -4793,8 +4793,13 @@ details.advanced summary {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      chunks.push(value);
       total += value.byteLength;
+      if (maxSize > 0 && total > maxSize) {
+        try { await reader.cancel(); } catch (_e) {}
+        try { await writer.abort(); } catch (_e) {}
+        throw new Error(`Decompressed ZIP entry exceeds maximum size (${maxSize} bytes).`);
+      }
+      chunks.push(value);
     }
     await writePromise;
     const out = new Uint8Array(total);
@@ -5008,9 +5013,12 @@ details.advanced summary {
       const compSlice = bytes.subarray(dataStart, dataStart + compSize);
       let raw;
       if (method === 0) {
+        if (compSlice.byteLength > maxSize) {
+          throw new Error(`ZIP entry "${entryName}" exceeds maximum size (${maxSize} bytes).`);
+        }
         raw = compSlice.slice();
       } else if (method === 8) {
-        raw = await inflateRaw(compSlice);
+        raw = await inflateRaw(compSlice, maxSize);
       } else {
         throw new Error(`Unsupported ZIP compression method (${method}) for "${entryName}". Extract the archive first and drop the .json/.npc file.`);
       }

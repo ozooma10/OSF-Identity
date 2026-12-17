@@ -152,10 +152,12 @@ namespace PackMaker.Tests
             string Layer(string intensity, string texture) => "[{\"Color\":{\"a\":1,\"b\":1,\"g\":1,\"r\":1},\"Group\":\"g\",\"Intensity\":" + intensity + ",\"Name\":\"n\",\"Texture\":\"" + texture + "\",\"Type\":1,\"unk04\":0}]";
             Equal("unsupported_version", Code("a.json", J("Version", "1")), "old version");
             Equal("unknown_key", Code("a.json", J("Extra", "1")), "unknown key");
+            Equal("unknown_key", Code("a.json", J("", "1")), "empty unknown key");
             Equal("unsupported_value", Code("a.json", J("Gender", "\"female\"")), "sex spelling");
             Equal("invalid_integer", Code("a.json", J("SkinTone", "256")), "skin tone range");
             Equal("invalid_integer", Code("a.json", J("AdditionalSliders", "{\"0\": 0}")), "slider 0");
             Equal("number_out_of_range", Code("a.json", J("Weight", "{\"Heavy\": 2, \"Muscular\": 0, \"Thin\": 0}")), "weight range");
+            Equal("number_out_of_range", Code("a.json", J("Weight", "{\"Heavy\": 1e400, \"Muscular\": 0, \"Thin\": 0}")), "overflow float");
             Equal("count_out_of_range", Code("a.json", J("BodyMorphRegionValues", "[1]")), "body shape count");
             Equal("invalid_form_reference", Code("a.json", J("HeadParts", "[\"Starfield.esm|0x12\"]")), "FormID prefix");
             Equal("invalid_texture_path", Code("a.json", J("HeadPartData", Layer("1", "textures/../a.dds"))), "texture path");
@@ -408,6 +410,22 @@ namespace PackMaker.Tests
                 Check(release.NexusText().Contains("[*][url=https://www.nexusmods.com/starfield/mods/8364]Hair Mod[/url]: "), "Nexus text links");
             }
             Check(Release.VersionProblem("1.0") == null && Release.VersionProblem("") != null && Release.VersionProblem("1/0") != null, "version check");
+
+            // Twin-named NPCs must only list each entry's own required mods in FOMOD option descriptions.
+            var twinPack = new Pack { Name = "Twin Test", Version = "1.0" };
+            var twinA = new Person { Name = "Guard", Plugin = "Starfield.esm", FormId = 0x1001, Group = "named", Place = "New Atlantis" };
+            var twinB = new Person { Name = "Guard", Plugin = "Starfield.esm", FormId = 0x1002, Group = "named", Place = "Neon" };
+            twinPack.Entries.Add(new PackEntry { Person = twinA, FileName = "Sarah.json", Preset = entry("Sarah.json", "Sarah Morgan").Preset });
+            twinPack.Entries.Add(new PackEntry { Person = twinB, FileName = "Plain.json", Preset = Preset.Load("Plain.json", Bytes(Sample())) });
+            var twinZipPath = new Release(twinPack, finder, presets).Write(Path.Combine(mo2.InstanceDir, "out-twin"));
+            using (var zip = new ZipArchive(File.OpenRead(twinZipPath), ZipArchiveMode.Read))
+            {
+                string xml;
+                using (var r = new StreamReader(zip.GetEntry("fomod/ModuleConfig.xml")!.Open())) xml = r.ReadToEnd();
+                var plugins = XDocument.Parse(xml).Descendants("plugin").ToDictionary(p => (string)p.Attribute("name"), p => (string)p.Element("description")!);
+                Check(plugins["Guard (New Atlantis, 00001001)"].Contains("Hair Mod"), "twin A lists its own mod need");
+                Check(!plugins["Guard (Neon, 00001002)"].Contains("Hair Mod"), "twin B does not inherit twin A's mod need");
+            }
         }
     }
 }

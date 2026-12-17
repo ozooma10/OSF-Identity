@@ -707,7 +707,11 @@ function Invoke-InstallZip {
         if (-not $Force) {
             throw "Mod folder already exists: $destModDir (pass -Force to overwrite)."
         }
-        Remove-Item -LiteralPath $destModDir -Recurse -Force
+        # Preserve MO2's meta.ini when overwriting an existing mod folder.
+        foreach ($child in (Get-ChildItem -LiteralPath $destModDir -Force -ErrorAction SilentlyContinue)) {
+            if ($child.Name -ieq 'meta.ini') { continue }
+            Remove-Item -LiteralPath $child.FullName -Recurse -Force
+        }
     }
 
     [void][IO.Directory]::CreateDirectory($destModDir)

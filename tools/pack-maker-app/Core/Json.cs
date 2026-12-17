@@ -50,6 +50,14 @@ namespace PackMaker.Core
 
         public double AsDouble() => double.Parse(Text, NumberStyles.Float, CultureInfo.InvariantCulture);
 
+        public bool TryDouble(out double value)
+        {
+            value = 0;
+            return Kind == JsonKind.Number
+                && double.TryParse(Text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+                && !double.IsNaN(value) && !double.IsInfinity(value);
+        }
+
         public bool TryInteger(out long value)
         {
             value = 0;

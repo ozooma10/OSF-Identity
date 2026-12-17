@@ -196,10 +196,18 @@ namespace PackMaker.Core
                 // Only the pack folder changes name: renaming the mod would make MO2 drop it from the mod list.
                 string old = Path.Combine(modDir, Root, savedName);
                 if (!Name.Equals(savedName, StringComparison.OrdinalIgnoreCase) && Directory.Exists(packDir)) throw new IOException($"This mod already has a pack called “{Name}”.");
-                string temp = old + ".renaming";
-                Directory.Move(old, temp);
-                Directory.Move(temp, packDir);
-                savedFiles = new HashSet<string>(savedFiles.Select(f => packDir + f.Substring(old.Length)), StringComparer.OrdinalIgnoreCase);
+                if (Directory.Exists(old))
+                {
+                    string temp = old + ".renaming";
+                    Directory.Move(old, temp);
+                    try { Directory.Move(temp, packDir); }
+                    catch
+                    {
+                        try { if (Directory.Exists(temp) && !Directory.Exists(old)) Directory.Move(temp, old); } catch { }
+                        throw;
+                    }
+                    savedFiles = new HashSet<string>(savedFiles.Select(f => packDir + f.Substring(old.Length)), StringComparer.OrdinalIgnoreCase);
+                }
                 savedName = Name;
             }
 

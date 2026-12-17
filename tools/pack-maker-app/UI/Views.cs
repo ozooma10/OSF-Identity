@@ -67,11 +67,12 @@ namespace PackMaker.UI
         Preset? beforeRemoval;
         PackEntry? newer;
 
-        public EntryView(PackEntry entry, Session session, Action changed)
+        public EntryView(PackEntry entry, Session session, Action changed, Func<string>? ownerName = null)
         {
             Entry = entry;
             this.session = session;
             this.changed = changed;
+            if (ownerName != null) OwnerName = ownerName;
             Refresh();
         }
 
@@ -231,12 +232,7 @@ namespace PackMaker.UI
         public bool HasNameProblem => NameProblem != null;
         public override string ToString() => Title;
 
-        EntryView Wrap(PackEntry e)
-        {
-            var view = new EntryView(e, session, Edit) { OwnerName = () => Pack.Name };
-            view.Refresh();
-            return view;
-        }
+        EntryView Wrap(PackEntry e) => new EntryView(e, session, Edit, () => Pack.Name);
 
         void Edit()
         {

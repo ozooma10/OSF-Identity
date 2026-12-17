@@ -645,8 +645,10 @@ $builtDllHash
 Build paths, timestamps and debug metadata can change the binary hash.
 
 Use Windows x64, Visual Studio C++ Build Tools with C++23 and Windows SDK,
-Xmake 3.x, PowerShell 7 and the .NET SDK (for Pack Maker). Extract into a
-short, clean path. In that path use a fresh PowerShell session and run:
+Xmake 3.x, PowerShell 7, Python 3, Apache Flex SDK + Temurin 8 (set
+OSF_SCALEFORM_TOOLS, or OSF_FLEX_ROOT and OSF_JDK_ROOT, for the Scaleform
+menu SWFs), and the .NET SDK (for Pack Maker). Extract into a short, clean
+path. In that path use a fresh PowerShell session and run:
 
   pwsh -NoProfile -File .\tools\build-release.ps1 -SkipVerify
 

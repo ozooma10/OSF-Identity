@@ -196,9 +196,13 @@ namespace PackMaker.Core
         {
             var all = new Dictionary<uint, (uint Parent, string Name)>();
             IntPtr snapshot = CreateToolhelp32Snapshot(2, 0);
+            if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) yield break;
             var entry = new ProcessEntry { Size = (uint)Marshal.SizeOf(typeof(ProcessEntry)) };
-            for (bool more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry)) all[entry.Id] = (entry.ParentId, entry.Exe);
-            CloseHandle(snapshot);
+            try
+            {
+                for (bool more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry)) all[entry.Id] = (entry.ParentId, entry.Exe);
+            }
+            finally { CloseHandle(snapshot); }
 
             uint pid = (uint)Process.GetCurrentProcess().Id;
             for (int i = 0; i < 8 && all.TryGetValue(pid, out var me) && all.TryGetValue(me.Parent, out var parent); i++)

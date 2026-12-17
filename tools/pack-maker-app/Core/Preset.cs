@@ -100,10 +100,11 @@ namespace PackMaker.Core
         {
             if (node == null || !node.IsObject) throw Fail("invalid_type", $"{where} is missing or damaged.");
             var need = required.Split(' ');
+            var opt = optional.Length == 0 ? new string[0] : optional.Split(' ');
             foreach (var key in need)
                 if (node[key] == null) throw Fail("missing_key", $"{where} has no “{key}”.");
             foreach (var m in node.Members)
-                if (!need.Contains(m.Key) && !optional.Split(' ').Contains(m.Key)) throw Fail("unknown_key", $"{where} has an unknown value, “{m.Key}”.");
+                if (!need.Contains(m.Key) && !opt.Contains(m.Key)) throw Fail("unknown_key", $"{where} has an unknown value, “{m.Key}”.");
             return node;
         }
 
@@ -131,8 +132,7 @@ namespace PackMaker.Core
         static double Num(JsonNode? n, string name, double min, double max)
         {
             if (n == null || n.Kind != JsonKind.Number) throw Fail("number_out_of_range", $"“{name}” isn't a number.");
-            double v = n.AsDouble();
-            if (double.IsNaN(v) || v < min || v > max) throw Fail("number_out_of_range", $"“{name}” isn't between {min} and {max}.");
+            if (!n.TryDouble(out double v) || v < min || v > max) throw Fail("number_out_of_range", $"“{name}” isn't between {min} and {max}.");
             return v;
         }
 

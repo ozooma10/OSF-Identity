@@ -12,6 +12,8 @@ namespace PackMaker.Core
     public sealed class Release
     {
         readonly Pack pack;
+        readonly NeedFinder finder;
+        readonly List<PresetFile> presets;
         readonly List<(Need Need, List<string> People)> needs;
         readonly List<(PackEntry Entry, string Path, byte[] Bytes)> files;
         string PackPath => $@"{Pack.Root}\{pack.Name}";
@@ -19,6 +21,8 @@ namespace PackMaker.Core
         public Release(Pack pack, NeedFinder finder, List<PresetFile> presets)
         {
             this.pack = pack;
+            this.finder = finder;
+            this.presets = presets;
             needs = finder.ForPack(pack, presets);
             files = pack.Files(presets).OrderBy(f => GroupOf(f.Entry.Person)).ThenBy(f => f.Entry.Person.Name, StringComparer.OrdinalIgnoreCase).ToList();
         }
@@ -34,19 +38,27 @@ namespace PackMaker.Core
         {
             Directory.CreateDirectory(folder);
             string path = Path.Combine(folder, FileName), temp = path + ".tmp";
-            using (var zip = new ZipArchive(File.Create(temp), ZipArchiveMode.Create))
+            try
             {
-                void Put(string name, byte[] bytes)
+                using (var zip = new ZipArchive(File.Create(temp), ZipArchiveMode.Create))
                 {
-                    using (var s = zip.CreateEntry(name.Replace('\\', '/'), CompressionLevel.Optimal).Open()) s.Write(bytes, 0, bytes.Length);
+                    void Put(string name, byte[] bytes)
+                    {
+                        using (var s = zip.CreateEntry(name.Replace('\\', '/'), CompressionLevel.Optimal).Open()) s.Write(bytes, 0, bytes.Length);
+                    }
+                    Put("fomod/info.xml", Xml(Info()));
+                    Put("fomod/ModuleConfig.xml", Xml(Installer()));
+                    Put($@"{PackPath}\README.txt", Encoding.UTF8.GetBytes(Readme().Replace("\n", "\r\n")));
+                    foreach (var f in files) Put($@"{PackPath}\{f.Path}", f.Bytes);
                 }
-                Put("fomod/info.xml", Xml(Info()));
-                Put("fomod/ModuleConfig.xml", Xml(Installer()));
-                Put($@"{PackPath}\README.txt", Encoding.UTF8.GetBytes(Readme().Replace("\n", "\r\n")));
-                foreach (var f in files) Put($@"{PackPath}\{f.Path}", f.Bytes);
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
             }
-            File.Delete(path);
-            File.Move(temp, path);
+            catch
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                throw;
+            }
             return path;
         }
 
@@ -116,7 +128,9 @@ namespace PackMaker.Core
 
         string Describe(PackEntry e)
         {
-            var mine = needs.Where(n => n.People.Contains(e.Person.Name)).Select(n => n.Need.Name).ToList();
+            var mine = finder.For(e).Select(n => n.Name).ToList();
+            if (pack.Linked && Pack.CanLink(e, presets) && Pack.SourceMod(e, presets) is ModFolder source && !mine.Contains(source.Name))
+                mine.Add(source.Name);
             return $"Changes how {e.Person.Name} looks." + (mine.Count > 0 ? $"\nAlso needs: {string.Join(", ", mine)}." : "");
         }
 

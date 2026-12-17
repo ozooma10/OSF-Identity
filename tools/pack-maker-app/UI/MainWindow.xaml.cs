@@ -79,6 +79,7 @@ namespace PackMaker.UI
             }
             finally { Cursor = null; }
 
+            packs.Clear();
             foreach (var pack in found) Show(pack);
             NewPackButton.IsEnabled = true;
             if (packs.Count > 0) PackList.SelectedIndex = 0;

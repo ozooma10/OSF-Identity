@@ -11,6 +11,7 @@ namespace PackMaker.Core
     /// <summary>Reads the NPCs and head parts a mod's plugin adds. Skips every other group, so big plugins stay quick.</summary>
     public sealed class PluginScanner
     {
+        const int MaxRecordBytes = 64 * 1024 * 1024;
         public readonly List<Person> People = new List<Person>();
         public readonly List<string> HeadPartIds = new List<string>();
 
@@ -46,7 +47,7 @@ namespace PackMaker.Core
                         file.Position += 8;
                         if (file.Position + length > end) break;
                         // Only what this plugin adds: changes to another plugin's record belong to that plugin.
-                        if (type != label || raw >> 24 < masters.Count) { file.Position += length; continue; }
+                        if (type != label || raw >> 24 < masters.Count || length > MaxRecordBytes) { file.Position += length; continue; }
                         var data = r.ReadBytes((int)length);
                         if ((recordFlags & 0x40000) != 0) data = Inflate(data);
                         result.Add(type, plugin, raw & mask, Fields(data), localized, starfield);
@@ -100,10 +101,18 @@ namespace PackMaker.Core
         {
             if (data.Length < 6) return new byte[0];
             // A 4-byte size and a 2-byte zlib header come before the deflate data.
+            uint expected = BitConverter.ToUInt32(data, 0);
+            if (expected > MaxRecordBytes) throw new InvalidDataException("Compressed plugin record exceeds size limit.");
             using (var input = new DeflateStream(new MemoryStream(data, 6, data.Length - 6), CompressionMode.Decompress))
-            using (var output = new MemoryStream())
+            using (var output = new MemoryStream((int)Math.Min(expected, 65536u)))
             {
-                input.CopyTo(output);
+                var buf = new byte[16384];
+                int read;
+                while ((read = input.Read(buf, 0, buf.Length)) > 0)
+                {
+                    if (output.Length + read > MaxRecordBytes) throw new InvalidDataException("Decompressed plugin record exceeds size limit.");
+                    output.Write(buf, 0, read);
+                }
                 return output.ToArray();
             }
         }
