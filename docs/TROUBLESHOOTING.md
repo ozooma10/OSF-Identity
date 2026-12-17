@@ -1,12 +1,18 @@
 # Troubleshooting
 
-Start by checking the OSF Identity log:
+Start by checking the in-game Identity Manager (**Needs attention** group → open the character → expand **Technical details**) or the OSF Identity log:
 
 ```text
 Documents/My Games/Starfield/SFSE/Logs/OSF Identity.log
 ```
 
-You can drop this log into Pack Maker's **Log Inspector** tab for plain-English diagnostics and fixes. If you run Pack Maker through Mod Organizer 2 (`OSF-Identity-Pack-Maker.cmd`), it can also check missing/disabled plugins, loose face textures, and shadowed packs against your active profile before you launch Starfield—and load `OSF Identity.log` automatically.
+User pack order, disabled packs, and per-NPC look overrides are stored separately from your mod folders at:
+
+```text
+Documents/My Games/Starfield/SFSE/OSFIdentity/manager.json
+```
+
+You can also drop `OSF Identity.log` into Pack Maker's **Log Inspector** tab for plain-English diagnostics and fixes. If you run Pack Maker through Mod Organizer 2 (`OSF-Identity-Pack-Maker.cmd`), it can also check missing/disabled plugins, loose face textures, and shadowed packs against your active profile before you launch Starfield—and load `OSF Identity.log` automatically.
 
 Packs are scanned once during startup. Fully exit and restart Starfield after installing, removing, renaming, or changing a pack.
 

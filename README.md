@@ -70,14 +70,23 @@ You can also use the [web version](https://ozooma10.github.io/OSF-Identity/) wit
 
 Before sharing a pack, get permission from the preset's author. The [Author Guide](docs/AUTHOR_GUIDE.md) covers sharing, Pack Maker's other features and building a pack by hand.
 
+## In-game manager
+
+OSF Identity includes an in-game manager (`OSFIdentityManagerMenu`) with a live 3D NPC portrait stage:
+
+- **People**: grouped into **Needs attention**, **Nearby**, and **Elsewhere**. Hover or select someone to preview them in 3D, click to switch between installed packs or revert to their original look, and expand **Technical details** when troubleshooting a preset that failed to load.
+- **Packs**: turn packs on or off, change pack priority order, and filter People by pack.
+- **Live updates**: changes save to `Documents/My Games/Starfield/SFSE/OSFIdentity/manager.json` and apply live when you close the menu (nearby NPCs update in place without restarting).
+- **Opening the menu**: if **OSF Settings** is installed (optional), Identity adds a Home launcher card, a **Settings → OSF Identity** button, a rebindable hotkey, and Mod Issues diagnostics. OSF Settings is completely optional—Identity still requires only SFSE and Address Library.
+
 ## How it behaves
 
 - Only appearance changes. Names, voices, dialogue, quests, gear and affinity are left alone.
 - A preset replaces the NPC's whole face and body. You can't combine parts of two presets on one NPC.
 - Many generic NPCs share a base record. A preset on that record changes all of them.
-- If two packs change the same NPC, the one whose folder name comes first alphabetically wins. Mod manager order has no effect.
-- If a preset needs a mod you don't have, Identity skips it and tries the next pack. If no pack works, the NPC keeps their original look.
-- To remove a look, delete its preset file or disable the pack, then restart.
+- By default, if two packs change the same NPC, the one whose folder name comes first alphabetically wins. You can reorder packs or pick a specific pack per NPC in the in-game manager.
+- If a preset needs a mod you don't have, Identity skips it and tries the next pack. If no pack works, the NPC keeps their original look and shows up under **Needs attention**.
+- To remove a look, switch the character to **Original look** or turn the pack off in the in-game manager, or delete the preset file and restart.
 - Identity keeps its temporary face setting out of your saves. Generic NPCs that the game creates on the fly are the exception, because Starfield can save them in full.
 
 If something isn't working, see [Troubleshooting](docs/TROUBLESHOOTING.md).
