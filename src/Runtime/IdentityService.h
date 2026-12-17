@@ -6,6 +6,7 @@
 #include "Config/PreparedAssignment.h"
 #include "OverlayPlan.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -42,6 +43,8 @@ namespace Runtime
             std::string a_runtimeWarning = {});
 
         [[nodiscard]] bool IsInitialized() const noexcept;
+        [[nodiscard]] std::uint64_t WorldGeneration() const noexcept;
+        void OnWorldReset() noexcept;
         [[nodiscard]] ServiceSnapshot Snapshot(const std::unordered_set<std::uint32_t>& a_nearbyBases) const;
 
         bool TogglePackEnabled(std::string_view a_packID);
@@ -57,23 +60,36 @@ namespace Runtime
         bool ApplyLivePreviewForBase(std::uint32_t a_baseFormID);
 
     private:
+        struct AppliedAssignmentKey
+        {
+            std::string packID;
+            std::string presetLabel;
+
+            bool operator==(const AppliedAssignmentKey&) const = default;
+        };
+
         [[nodiscard]] static std::string CacheKey(std::string_view a_canonicalKey, std::string_view a_packID);
         void EnsureWinningCandidatesPreparedLocked();
-        bool EnsureCandidatePreparedLocked(Config::CatalogNpc& a_npc, std::size_t a_candidateIndex);
+        bool EnsureCandidatePreparedLocked(
+            Config::CatalogNpc& a_npc,
+            std::size_t a_candidateIndex,
+            Config::ResolverContext* a_resolverContext = nullptr);
         [[nodiscard]] Config::PreparedAssignmentMap BuildDesiredMapLocked() const;
         [[nodiscard]] std::size_t CountPendingDiffLocked() const;
         void PersistConfigLocked();
 
         mutable std::mutex m_mutex;
+        std::atomic<std::uint64_t> m_worldGeneration{ 0 };
         bool m_initialized{ false };
         bool m_runtimeOperational{ false };
         bool m_configWritable{ true };
         std::string m_runtimeWarning;
         Config::IdentityCatalog m_catalog;
         Config::ManagerConfig m_config;
+        std::unordered_map<std::string, std::shared_ptr<const Config::AppearancePreset>> m_parsedPresetCache;
         std::unordered_map<std::string, std::shared_ptr<const Config::PreparedAssignment>> m_preparedCache;
-        Config::PreparedAssignmentMap m_appliedMap;
-        std::unique_ptr<Config::AsyncManagerConfigWriter> m_writer;
+        std::unordered_map<std::uint32_t, AppliedAssignmentKey> m_appliedState;
+        std::shared_ptr<Config::AsyncManagerConfigWriter> m_writer;
     };
 
     IdentityService& GetIdentityService();

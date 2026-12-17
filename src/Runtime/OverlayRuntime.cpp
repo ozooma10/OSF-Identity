@@ -94,8 +94,10 @@ namespace Runtime
 
     OverlayRuntime& GetOverlayRuntime()
     {
-        static OverlayRuntime instance;
-        return instance;
+        // Process-lifetime singleton; avoid releasing engine-backed BSFixedString
+        // storage inside AVMData during DLL_PROCESS_DETACH.
+        static auto* instance = new OverlayRuntime();
+        return *instance;
     }
 
     bool OverlayRuntime::Arm(AssignmentMap a_assignments, const bool a_allowEmpty)
@@ -211,6 +213,27 @@ namespace Runtime
         if (!IsArmed() || FaceSaveInProgress() || a_baseFormID == 0) {
             return false;
         }
+
+        bool clearVanilla = false;
+        bool clearClones = false;
+        {
+            const std::scoped_lock lock{ m_stateMutex };
+            if (m_plan.Loading()) {
+                return false;
+            }
+            // Drain owned snapshot reset flags before touching m_vanillaSnapshots so a
+            // post-reset preview never reuses a retired world's snapshot. Leave
+            // m_clearRetainedTextures for the verified native drain.
+            clearVanilla = std::exchange(m_clearVanillaSnapshots, false);
+            clearClones = std::exchange(m_clearCloneSnapshots, false);
+        }
+        if (clearVanilla) {
+            m_vanillaSnapshots.clear();
+        }
+        if (clearClones) {
+            m_cloneVanillaSnapshots.clear();
+        }
+
         auto* target = RE::TESForm::LookupByID<RE::TESNPC>(a_baseFormID);
         if (!target) {
             return false;
@@ -251,7 +274,6 @@ namespace Runtime
         const auto now = OverlayPlan::Clock::now();
         const std::scoped_lock lock{ m_stateMutex };
         m_pendingReconcile = std::move(a_desiredAssignments);
-        m_hasPendingReconcile.store(true, std::memory_order_release);
         UpdatePumpSchedule(now);
     }
 
@@ -298,7 +320,12 @@ namespace Runtime
 
     void OverlayRuntime::UpdatePumpSchedule(const OverlayPlan::Clock::time_point a_now) noexcept
     {
-        if (m_pendingReconcile.has_value() && !m_reconcileInFlight && !m_plan.Loading() && !m_plan.MenuSuspended()) {
+        if (m_reconcileInFlight) {
+            m_nextPumpAtNs.store(0, std::memory_order_release);
+            m_hasPendingWork.store(false, std::memory_order_release);
+            return;
+        }
+        if (m_pendingReconcile.has_value() && !m_plan.Loading() && !m_plan.MenuSuspended()) {
             m_nextPumpAtNs.store(0, std::memory_order_release);
             m_hasPendingWork.store(true, std::memory_order_release);
             return;
@@ -320,6 +347,10 @@ namespace Runtime
     {
         IDENTITY_SCOPE("world.transition", static_cast<std::uint32_t>(event));
         try {
+            std::unique_lock assignLock{ m_assignmentsMutex, std::defer_lock };
+            if (event == OverlayPlan::Transition::Reset) {
+                assignLock.lock();
+            }
             const std::scoped_lock lock{ m_stateMutex };
             if (m_plan.TransitionWorld(event)) {
                 // Renderer references may outlive this world. Never destroy,
@@ -332,6 +363,34 @@ namespace Runtime
                     // because GameResetEvent can arrive off-thread.
                     m_clearRetainedTextures = true;
                     m_clearVanillaSnapshots = true;
+                    m_previewTouchedBases.clear();
+                    if (m_pendingReconcile.has_value()) {
+                        // Never run an old-world reconcile payload (whose dependencies hold
+                        // retired raw form pointers) in the new world. Adopt only the owned
+                        // engine-free presets into m_assignments with token=0 so Rebind
+                        // re-resolves every form cleanly after the next load.
+                        AssignmentMap stripped;
+                        std::vector<std::pair<OverlayPlan::ID, std::size_t>> resetSlots;
+                        stripped.reserve(m_pendingReconcile->size());
+                        resetSlots.reserve(m_pendingReconcile->size());
+                        for (const auto& [baseID, assign] : *m_pendingReconcile) {
+                            if (!assign || !assign->preset) {
+                                continue;
+                            }
+                            auto owned = std::make_shared<Config::PreparedAssignment>(Config::PreparedAssignment{
+                                .target = assign->target,
+                                .packID = assign->packID,
+                                .presetLabel = assign->presetLabel,
+                                .preset = assign->preset,
+                                .dependencies = {}
+                            });
+                            resetSlots.emplace_back(baseID, owned->preset->postBlendLayers.size());
+                            stripped.emplace(baseID, std::move(owned));
+                        }
+                        m_assignments = std::move(stripped);
+                        m_plan.ResetSlotsForWorldReset(resetSlots);
+                        m_pendingReconcile.reset();
+                    }
                 }
             }
             m_generation.store(m_plan.Generation(), std::memory_order_release);
@@ -417,7 +476,10 @@ namespace Runtime
         std::optional<Step> work;
         {
             const std::scoped_lock lock{ m_stateMutex };
-            if (m_pendingReconcile.has_value() && !m_reconcileInFlight &&
+            if (m_reconcileInFlight) {
+                m_nextPumpAtNs.store(0, std::memory_order_release);
+                m_hasPendingWork.store(false, std::memory_order_release);
+            } else if (m_pendingReconcile.has_value() &&
                 !m_plan.Loading() && !m_plan.MenuSuspended()) {
                 m_reconcileInFlight = true;
                 dispatchReconcile = true;
@@ -496,7 +558,6 @@ namespace Runtime
                 }
                 desired = std::move(*m_pendingReconcile);
                 m_pendingReconcile.reset();
-                m_hasPendingReconcile.store(false, std::memory_order_release);
                 previewTouched = std::move(m_previewTouchedBases);
                 m_previewTouchedBases.clear();
                 clearTextures = std::exchange(m_clearRetainedTextures, false);

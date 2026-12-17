@@ -92,6 +92,27 @@ namespace Runtime
             return detachedActive;
         }
 
+        // Replaces the slot table after a GameResetEvent when a queued live reconcile
+        // is adopted into the new world. Every slot starts Dormant with token=0 so the
+        // next Loaded transition schedules a fresh Rebind in the new world.
+        void ResetSlotsForWorldReset(const std::vector<std::pair<ID, std::size_t>>& a_entries)
+        {
+            Cancel();
+            slots.clear();
+            deferred.clear();
+            finished.clear();
+            active = 0;
+            ready = submit = rebind = {};
+            servedReady = false;
+            slots.reserve(a_entries.size());
+            for (const auto& [id, layerCount] : a_entries) {
+                auto& slot = slots[id];
+                slot.token = 0;
+                slot.layers = layerCount;
+                slot.stage = Stage::Dormant;
+            }
+        }
+
         // Suspends dispatch and shifts active deadlines while a pausing modal menu is open.
         void SetMenuSuspended(bool suspended, Clock::time_point now = Clock::now())
         {

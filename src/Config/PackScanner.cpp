@@ -154,40 +154,45 @@ namespace Config
             const std::string& a_canonicalKey,
             const CatalogCandidate& a_candidate,
             const std::filesystem::path& a_normalizedRoot,
-            ResolverContext& a_resolverContext)
+            ResolverContext& a_resolverContext,
+            std::shared_ptr<const AppearancePreset> a_cachedPreset = {})
         {
             CandidateLoadResult out{};
-            auto loaded = IDENTITY_TIME("startup.read_parse", 0, LoadPreset(a_candidate.presetPath));
-            if (!loaded.preset) {
-                out.failureStatus = CandidateStatus::kParseFailed;
-                for (const auto& issue : loaded.issues) {
-                    const auto issueLabel = a_candidate.referencedPreset.empty()
-                        ? RelativeLogPath(issue.path, a_normalizedRoot)
-                        : a_candidate.relativeLabel;
-                    REX::WARN("[PackScanner] preset issue: {}:{}: {} ({})", issueLabel, issue.offset, issue.code, issue.message);
-                    out.issues.push_back(CatalogIssue{
-                        .severity = IssueSeverity::kError,
-                        .code = issue.code,
-                        .packID = a_candidate.packID,
-                        .targetKey = a_canonicalKey,
-                        .npcName = a_npcName,
-                        .fileLabel = issueLabel,
-                        .field = {},
-                        .value = {},
-                        .message = issue.message,
-                        .hint = DiagnosticHintForCode(issue.code)
-                    });
+            std::shared_ptr<const AppearancePreset> sharedPreset = std::move(a_cachedPreset);
+            if (!sharedPreset) {
+                auto loaded = IDENTITY_TIME("startup.read_parse", 0, LoadPreset(a_candidate.presetPath));
+                if (!loaded.preset) {
+                    out.failureStatus = CandidateStatus::kParseFailed;
+                    for (const auto& issue : loaded.issues) {
+                        const auto issueLabel = a_candidate.referencedPreset.empty()
+                            ? RelativeLogPath(issue.path, a_normalizedRoot)
+                            : a_candidate.relativeLabel;
+                        REX::WARN("[PackScanner] preset issue: {}:{}: {} ({})", issueLabel, issue.offset, issue.code, issue.message);
+                        out.issues.push_back(CatalogIssue{
+                            .severity = IssueSeverity::kError,
+                            .code = issue.code,
+                            .packID = a_candidate.packID,
+                            .targetKey = a_canonicalKey,
+                            .npcName = a_npcName,
+                            .fileLabel = issueLabel,
+                            .field = {},
+                            .value = {},
+                            .message = issue.message,
+                            .hint = DiagnosticHintForCode(issue.code)
+                        });
+                    }
+                    return out;
                 }
-                return out;
+                sharedPreset = std::make_shared<const AppearancePreset>(std::move(*loaded.preset));
             }
 
-            out.avmLayerCount = loaded.preset->postBlendLayers.size();
-            out.headPartCount = loaded.preset->uniqueHeadParts.size() + loaded.preset->miscHeadParts.size() + loaded.preset->headPartForms.size();
-            out.presetEditorID = loaded.preset->npcFormEditorID;
-            out.presetSex = loaded.preset->sex == PresetSex::kFemale ? "Female" : "Male";
+            out.avmLayerCount = sharedPreset->postBlendLayers.size();
+            out.headPartCount = sharedPreset->uniqueHeadParts.size() + sharedPreset->miscHeadParts.size() + sharedPreset->headPartForms.size();
+            out.presetEditorID = sharedPreset->npcFormEditorID;
+            out.presetSex = sharedPreset->sex == PresetSex::kFemale ? "Female" : "Male";
 
             auto resolvedDependencies = IDENTITY_TIME("startup.dependencies", 0,
-                ResolveAppearanceDependencies(*loaded.preset, a_npc, &a_resolverContext));
+                ResolveAppearanceDependencies(*sharedPreset, a_npc, &a_resolverContext));
             if (!resolvedDependencies.Complete()) {
                 out.failureStatus = CandidateStatus::kDependencyFailed;
                 for (const auto& issue : resolvedDependencies.issues) {
@@ -209,7 +214,6 @@ namespace Config
                 return out;
             }
 
-            auto sharedPreset = std::make_shared<const AppearancePreset>(std::move(*loaded.preset));
             out.prepared = std::make_shared<const PreparedAssignment>(PreparedAssignment{
                 .target = a_target,
                 .packID = a_candidate.packID,
@@ -510,7 +514,9 @@ namespace Config
     CandidateLoadResult LoadAndResolveCandidate(
         const Target& a_target,
         const CatalogCandidate& a_candidate,
-        const std::filesystem::path& a_packsRoot)
+        const std::filesystem::path& a_packsRoot,
+        std::shared_ptr<const AppearancePreset> a_cachedPreset,
+        ResolverContext* a_resolverContext)
     {
         CandidateLoadResult out{};
         const auto canonicalKey = CanonicalTargetKey(a_target);
@@ -530,8 +536,12 @@ namespace Config
             return out;
         }
 
-        const PluginLookupCache pluginCache{ handler };
-        const auto resolution = ResolveTargetWithPluginDetailed(a_target, pluginCache.Find(a_target.plugin));
+        std::optional<PluginLookupCache> localPluginCache;
+        const PluginLookupCache* plugins = (a_resolverContext && a_resolverContext->plugins)
+            ? a_resolverContext->plugins
+            : &localPluginCache.emplace(handler);
+
+        const auto resolution = ResolveTargetWithPluginDetailed(a_target, plugins->Find(a_target.plugin));
         if (!resolution.npc) {
             out.failureStatus = CandidateStatus::kTargetUnresolved;
             out.issues.push_back(CatalogIssue{
@@ -549,7 +559,11 @@ namespace Config
             return out;
         }
 
-        ResolverContext resolverContext{ &pluginCache };
+        std::optional<ResolverContext> localResolverContext;
+        ResolverContext* resolverContext = a_resolverContext
+            ? a_resolverContext
+            : &localResolverContext.emplace(ResolverContext{ plugins });
+
         return LoadAndResolveCandidateInternal(
             a_target,
             resolution.npc,
@@ -557,6 +571,7 @@ namespace Config
             canonicalKey,
             a_candidate,
             a_packsRoot.lexically_normal(),
-            resolverContext);
+            *resolverContext,
+            std::move(a_cachedPreset));
     }
 }

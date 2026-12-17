@@ -11,6 +11,8 @@
 namespace Config
 {
     class PluginLookupCache;
+    struct AppearancePreset;
+    struct ResolverContext;
 
     struct ScanResult
     {
@@ -46,9 +48,13 @@ namespace Config
         const ManagerConfig& a_config);
 
     // Parses and validates a single candidate on demand (e.g. when switching to a
-    // previously shadowed pack live in-game). Must be called where engine form lookups are valid.
+    // previously shadowed pack live in-game, or re-resolving after a world reset).
+    // When a_cachedPreset is non-null, skips disk read/JSON parsing and only re-resolves
+    // engine forms in the current world. Must be called where engine form lookups are valid.
     CandidateLoadResult LoadAndResolveCandidate(
         const Target& a_target,
         const CatalogCandidate& a_candidate,
-        const std::filesystem::path& a_packsRoot);
+        const std::filesystem::path& a_packsRoot,
+        std::shared_ptr<const AppearancePreset> a_cachedPreset = {},
+        ResolverContext* a_resolverContext = nullptr);
 }
