@@ -21,6 +21,11 @@
 
 namespace Config::ManagerSchema
 {
+    struct SchemaVersionProbe
+    {
+        std::optional<std::int64_t> schemaVersion;
+    };
+
     struct SerializedNpcOverride
     {
         std::string mode;
@@ -38,6 +43,7 @@ namespace Config::ManagerSchema
 
 namespace Config
 {
+    using ManagerSchema::SchemaVersionProbe;
     using ManagerSchema::SerializedManagerConfig;
     using ManagerSchema::SerializedNpcOverride;
 
@@ -336,6 +342,18 @@ namespace Config
             return false;
         }
 
+        // Probe schemaVersion before strict field parsing so a future schema version
+        // with incompatible field shapes is still flagged unsupportedVersion and
+        // preserved read-only rather than overwritten.
+        SchemaVersionProbe probe{};
+        if (!glz::read<kReadOpts>(probe, a_json) &&
+            probe.schemaVersion.has_value() &&
+            *probe.schemaVersion != static_cast<std::int64_t>(kManagerConfigSchemaVersion)) {
+            a_unsupportedVersion = true;
+            a_error = std::format("unsupported manager.json schemaVersion {}", *probe.schemaVersion);
+            return false;
+        }
+
         SerializedManagerConfig raw{};
         const auto ec = glz::read<kReadOpts>(raw, a_json);
         if (ec) {
@@ -372,26 +390,41 @@ namespace Config
         return true;
     }
 
+    namespace
+    {
+        bool SerializeManagerConfigChecked(const ManagerConfig& a_config, std::string& a_out, std::string& a_error)
+        {
+            SerializedManagerConfig raw{};
+            raw.schemaVersion = kManagerConfigSchemaVersion;
+            raw.packOrder = a_config.packOrder;
+            raw.disabledPacks = a_config.disabledPacks;
+            for (const auto& [key, entry] : a_config.npcOverrides) {
+                if (entry.mode == NpcOverrideMode::kVanilla) {
+                    raw.npcOverrides.emplace(key, SerializedNpcOverride{ "vanilla", std::nullopt });
+                } else if (entry.mode == NpcOverrideMode::kPack && !entry.pack.empty()) {
+                    raw.npcOverrides.emplace(key, SerializedNpcOverride{ "pack", entry.pack });
+                }
+            }
+
+            a_out.clear();
+            const auto ec = glz::write<kWriteOpts>(raw, a_out);
+            if (ec) {
+                a_out.clear();
+                a_error = "could not serialize manager config";
+                return false;
+            }
+            a_out.push_back('\n');
+            return true;
+        }
+    }
+
     std::string SerializeManagerConfig(const ManagerConfig& a_config)
     {
-        SerializedManagerConfig raw{};
-        raw.schemaVersion = kManagerConfigSchemaVersion;
-        raw.packOrder = a_config.packOrder;
-        raw.disabledPacks = a_config.disabledPacks;
-        for (const auto& [key, entry] : a_config.npcOverrides) {
-            if (entry.mode == NpcOverrideMode::kVanilla) {
-                raw.npcOverrides.emplace(key, SerializedNpcOverride{ "vanilla", std::nullopt });
-            } else if (entry.mode == NpcOverrideMode::kPack && !entry.pack.empty()) {
-                raw.npcOverrides.emplace(key, SerializedNpcOverride{ "pack", entry.pack });
-            }
-        }
-
         std::string buffer;
-        const auto ec = glz::write<kWriteOpts>(raw, buffer);
-        if (ec) {
-            return "{}\n";
+        std::string error;
+        if (!SerializeManagerConfigChecked(a_config, buffer, error)) {
+            return {};
         }
-        buffer.push_back('\n');
         return buffer;
     }
 
@@ -461,7 +494,10 @@ namespace Config
             }
         }
 
-        const std::string json = SerializeManagerConfig(a_config);
+        std::string json;
+        if (!SerializeManagerConfigChecked(a_config, json, a_error)) {
+            return false;
+        }
         const auto tempPath = MakeTempPath(a_path);
         {
             std::ofstream stream{ tempPath, std::ios::binary | std::ios::trunc };
