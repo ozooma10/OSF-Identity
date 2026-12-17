@@ -1,0 +1,427 @@
+#include "IdentityManagerMenu.h"
+
+#include "ManagerViewModel.h"
+#include "Runtime/IdentityService.h"
+#include "Runtime/NpcPreviewStage.h"
+#include "Runtime/OverlayRuntime.h"
+#include "Util/Log.h"
+
+#include "RE/G/GameMenuBase.h"
+#include "RE/I/IMenu.h"
+#include "RE/U/UI.h"
+#include "RE/U/UIMessageQueue.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <mutex>
+#include <type_traits>
+
+namespace UI
+{
+    namespace
+    {
+        ManagerDataSource CaptureDataSource()
+        {
+            const auto nearby = Runtime::GetOverlayRuntime().SnapshotNearbyConfiguredBases();
+            auto snap = Runtime::GetIdentityService().Snapshot(nearby);
+            return ManagerDataSource{
+                .catalog = std::move(snap.catalog),
+                .config = std::move(snap.config),
+                .runtimeStages = std::move(snap.runtimeStages),
+                .nearbyBases = std::move(snap.nearbyBases),
+                .pendingLiveChanges = snap.pendingLiveChanges,
+                .runtimeOperational = snap.runtimeOperational,
+                .statusBanner = std::move(snap.statusBanner)
+            };
+        }
+
+        ManagerCallbacks MakeServiceCallbacks()
+        {
+            return ManagerCallbacks{
+                .togglePack = [](std::string_view a_packID, std::string& a_feedback) {
+                    return Runtime::GetIdentityService().TogglePackEnabled(a_packID, a_feedback);
+                },
+                .movePack = [](std::string_view a_packID, int a_delta, std::string& a_feedback) {
+                    return Runtime::GetIdentityService().MovePack(a_packID, a_delta, a_feedback);
+                },
+                .resetPackOrder = [](std::string& a_feedback) {
+                    return Runtime::GetIdentityService().ResetPackOrder(a_feedback);
+                },
+                .resetAllOverrides = [](std::string& a_feedback) {
+                    return Runtime::GetIdentityService().ResetAllOverrides(a_feedback);
+                },
+                .setNpcOverride = [](std::string_view a_key, const Config::NpcOverride& a_override, std::string& a_feedback) {
+                    return Runtime::GetIdentityService().SetNpcOverride(a_key, a_override, a_feedback);
+                },
+                .onPreviewAppearanceChanged = [](std::uint32_t a_baseFormID) {
+                    if (a_baseFormID != 0) {
+                        Runtime::GetIdentityService().ApplyLivePreviewForBase(a_baseFormID);
+                        Runtime::NpcPreviewStage::Get().SelectNpc(a_baseFormID, true);
+                    }
+                },
+                .refreshData = []() {
+                    return CaptureDataSource();
+                }
+            };
+        }
+
+        class IdentityManagerMenu final : public RE::GameMenuBase
+        {
+        public:
+            SF_MENU_NAME(kIdentityManagerMenuName);
+
+            IdentityManagerMenu()
+                : m_viewModel(MakeServiceCallbacks())
+            {
+                menuName = MENU_NAME.data();
+                SetFlags(kUsesMenuMode | kPausesGame | kBlocksLowerMenuInput | ShowCursor | kModal);
+            }
+
+            ~IdentityManagerMenu() override
+            {
+                ReleaseSession();
+            }
+
+            const char* GetName() const override { return MENU_NAME.data(); }
+            const char* GetRootPath() const override { return "root1"; }
+            ScaleModeType GetViewScaleMode() override { return ScaleModeType::kShowAll; }
+
+            RE::BSEventNotifyControl ProcessEvent(
+                const RE::UpdateSceneRectEvent&,
+                RE::BSTEventSource<RE::UpdateSceneRectEvent>*) override
+            {
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            void PostCreate() override
+            {
+                depthPriority = 0x0B;
+                AddInputContext(InputContextID::kBasicMenuNav);
+                AddInputContext(InputContextID::kRightThumbstick);
+                AddInputContext(InputContextID::kVirtualController);
+            }
+
+            bool UseEventDispatcher() override { return true; }
+
+            void MapCodeObjectFunctions() override
+            {
+                RegisterNativeFunction("pollState", 1);
+                RegisterNativeFunction("command", 2);
+                RegisterNativeFunction("orbit", 3);
+                RegisterNativeFunction("close", 4);
+            }
+
+            void OnAddedToMenuStack() override
+            {
+                RE::GameMenuBase::OnAddedToMenuStack();
+                BeginSession();
+            }
+
+            void Unk_0B() override
+            {
+                if (!m_sessionActive) {
+                    return;
+                }
+                try {
+                    const float rx = m_stickYaw.load(std::memory_order_relaxed);
+                    const float ry = m_stickPitch.load(std::memory_order_relaxed);
+                    if (std::abs(rx) > 0.18f || std::abs(ry) > 0.18f) {
+                        Runtime::NpcPreviewStage::Get().ApplyOrbitDelta(rx * 0.045f, ry * 0.025f, 0.0f);
+                    }
+                    Runtime::NpcPreviewStage::Get().Tick(this);
+
+                    const auto stageState = Runtime::NpcPreviewStage::Get().State();
+                    if (stageState != m_lastStageState.exchange(stageState, std::memory_order_acq_rel)) {
+                        m_stageStateChanged.store(true, std::memory_order_release);
+                    }
+                } catch (...) {
+                    REX::ERROR("[IdentityManagerMenu] exception during 3D preview tick");
+                }
+            }
+
+            void OnRemovedFromMenuStack() override
+            {
+                ReleaseSession();
+                RE::GameMenuBase::OnRemovedFromMenuStack();
+            }
+
+            bool ShouldHandleEvent(const RE::InputEvent* a_event) override
+            {
+                if (a_event) {
+                    using Device = RE::InputEvent::DeviceType;
+                    using Type = RE::InputEvent::EventType;
+                    if (a_event->deviceType == Device::kGamepad) {
+                        if (!m_gamepad.exchange(true, std::memory_order_acq_rel)) {
+                            m_deviceChanged.store(true, std::memory_order_release);
+                        }
+                        if (a_event->eventType == Type::kThumbstick) {
+                            const auto& stick = static_cast<const RE::ThumbstickEvent&>(*a_event);
+                            if (stick.idCode == 0x0C) { // Right thumbstick orbits the 3D portrait
+                                m_stickYaw.store(stick.x, std::memory_order_relaxed);
+                                m_stickPitch.store(stick.y, std::memory_order_relaxed);
+                            }
+                        }
+                    } else if (a_event->deviceType == Device::kKeyboard || a_event->deviceType == Device::kMouse) {
+                        if (m_gamepad.exchange(false, std::memory_order_acq_rel)) {
+                            m_deviceChanged.store(true, std::memory_order_release);
+                        }
+                    }
+                }
+                return RE::GameMenuBase::ShouldHandleEvent(a_event);
+            }
+
+            void Call(const RE::Scaleform::GFx::FunctionHandler::Params& a_params) noexcept override
+            {
+                using Value = RE::Scaleform::GFx::Value;
+                try {
+                    if (!a_params.ret || !a_params.movie || !a_params.movie->asMovieRoot) {
+                        return;
+                    }
+                    const auto id = reinterpret_cast<std::uintptr_t>(a_params.userData);
+
+                    if (id == 4) { // close
+                        if (a_params.argCount > 0 && a_params.args[0].IsString()) {
+                            REX::ERROR("[IdentityManagerMenu] movie failed: {}", a_params.args[0].GetString());
+                        }
+                        if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
+                            queue->AddMessage(RE::BSFixedString(MENU_NAME.data()), RE::UI_MESSAGE_TYPE::kHide);
+                        }
+                        return;
+                    }
+
+                    if (id == 3) { // orbit(dyaw, dpitch, dzoom)
+                        const auto readFloat = [&](unsigned a_idx) -> float {
+                            if (a_idx >= a_params.argCount) return 0.0f;
+                            const auto& arg = a_params.args[a_idx];
+                            const double v = arg.IsNumber() ? arg.GetNumber()
+                                : arg.IsInt() ? double(arg.GetInt())
+                                : arg.IsUInt() ? double(arg.GetUInt()) : 0.0;
+                            return std::isfinite(v) ? static_cast<float>(std::clamp(v, -4.0, 4.0)) : 0.0f;
+                        };
+                        Runtime::NpcPreviewStage::Get().ApplyOrbitDelta(readFloat(0), readFloat(1), readFloat(2));
+                        *a_params.ret = Value(true);
+                        return;
+                    }
+
+                    if (id == 2) { // command(cmd, arg)
+                        if (a_params.argCount < 1 || !a_params.args[0].IsString()) {
+                            *a_params.ret = Value(false);
+                            return;
+                        }
+                        const char* cmd = a_params.args[0].GetString();
+                        const char* arg = (a_params.argCount >= 2 && a_params.args[1].IsString())
+                            ? a_params.args[1].GetString()
+                            : "";
+                        bool handled = false;
+                        std::uint32_t previewID = 0;
+                        {
+                            const std::scoped_lock lock{ m_lock };
+                            handled = m_viewModel.HandleCommand(cmd ? cmd : "", arg ? arg : "");
+                            previewID = m_viewModel.BuildSnapshot().previewNpcFormID;
+                        }
+                        if (previewID != m_lastSelectedPreviewID) {
+                            m_lastSelectedPreviewID = previewID;
+                            Runtime::NpcPreviewStage::Get().SelectNpc(previewID, false);
+                        }
+                        *a_params.ret = Value(handled);
+                        return;
+                    }
+
+                    if (id != 1) { // pollState(force)
+                        return;
+                    }
+
+                    const bool forceAll = (a_params.argCount >= 1 && a_params.args[0].IsBoolean() && a_params.args[0].GetBoolean());
+                    bool dirty = false;
+                    ManagerViewSnapshot snap{};
+                    {
+                        const std::scoped_lock lock{ m_lock };
+                        const bool devChanged = m_deviceChanged.exchange(false, std::memory_order_acq_rel);
+                        const bool stgChanged = m_stageStateChanged.exchange(false, std::memory_order_acq_rel);
+                        const bool vmChanged = m_viewModel.ConsumeChanged();
+                        dirty = forceAll || devChanged || stgChanged || vmChanged;
+                        if (dirty) {
+                            snap = m_viewModel.BuildSnapshot();
+                        }
+                    }
+
+                    auto* root = a_params.movie->asMovieRoot.get();
+                    root->CreateObject(a_params.ret);
+                    auto& out = *a_params.ret;
+                    out.SetMember("changed", Value(dirty));
+                    out.SetMember("gamepad", Value(m_gamepad.load(std::memory_order_acquire)));
+                    if (!dirty) {
+                        return;
+                    }
+
+                    if (snap.previewNpcFormID != m_lastSelectedPreviewID) {
+                        m_lastSelectedPreviewID = snap.previewNpcFormID;
+                        Runtime::NpcPreviewStage::Get().SelectNpc(snap.previewNpcFormID, false);
+                    }
+
+                    const auto setText = [](Value& a_obj, const char* a_key, const std::string& a_val) {
+                        a_obj.SetMember(a_key, Value(a_val.c_str()));
+                    };
+
+                    out.SetMember("tab", Value(double(static_cast<std::uint8_t>(snap.tab))));
+                    out.SetMember("mode", Value(double(static_cast<std::uint8_t>(snap.mode))));
+                    setText(out, "search", snap.searchQuery);
+                    setText(out, "packFilter", snap.packFilter);
+                    setText(out, "packFilterFriendly", snap.packFilterFriendly);
+                    out.SetMember("pendingChanges", Value(double(snap.pendingLiveChanges)));
+                    out.SetMember("peopleCount", Value(double(snap.peopleCount)));
+                    out.SetMember("packCount", Value(double(snap.packCount)));
+                    out.SetMember("attentionCount", Value(double(snap.attentionCount)));
+
+                    out.SetMember("flatTotal", Value(double(snap.flatTotal)));
+                    out.SetMember("flatOffset", Value(double(snap.flatOffset)));
+                    out.SetMember("selectableCount", Value(double(snap.selectableCount)));
+                    out.SetMember("selectedItem", Value(double(snap.selectedItem)));
+                    setText(out, "emptyTitle", snap.emptyTitle);
+                    setText(out, "emptySubtitle", snap.emptySubtitle);
+
+                    Value rowsArr;
+                    root->CreateArray(&rowsArr);
+                    for (const auto& r : snap.rows) {
+                        Value item;
+                        root->CreateObject(&item);
+                        item.SetMember("isHeader", Value(r.isHeader));
+                        item.SetMember("itemIndex", Value(double(r.itemIndex)));
+                        setText(item, "title", r.title);
+                        setText(item, "subtitle", r.subtitle);
+                        setText(item, "rightTag", r.rightTag);
+                        item.SetMember("subtitleKind", Value(double(static_cast<std::uint8_t>(r.subtitleKind))));
+                        item.SetMember("rightTagKind", Value(double(static_cast<std::uint8_t>(r.rightTagKind))));
+                        item.SetMember("avatar", Value(double(static_cast<std::uint8_t>(r.avatar))));
+                        item.SetMember("avatarHue", Value(double(r.avatarHue)));
+                        item.SetMember("selected", Value(r.selected));
+                        item.SetMember("active", Value(r.active));
+                        rowsArr.PushBack(item);
+                    }
+                    out.SetMember("rows", rowsArr);
+
+                    setText(out, "backLabel", snap.backLabel);
+                    setText(out, "detailTitle", snap.detailTitle);
+                    setText(out, "detailSubtitle", snap.detailSubtitle);
+                    out.SetMember("detailSubtitleKind", Value(double(static_cast<std::uint8_t>(snap.detailSubtitleKind))));
+                    setText(out, "attentionBanner", snap.attentionBanner);
+                    setText(out, "feedbackBanner", snap.feedbackBanner);
+                    out.SetMember("feedbackError", Value(snap.feedbackIsError));
+                    setText(out, "choicesHeading", snap.choicesHeading);
+                    out.SetMember("choiceTotal", Value(double(snap.choiceTotal)));
+
+                    Value choicesArr;
+                    root->CreateArray(&choicesArr);
+                    for (const auto& c : snap.choices) {
+                        Value item;
+                        root->CreateObject(&item);
+                        item.SetMember("index", Value(double(c.index)));
+                        setText(item, "label", c.label);
+                        setText(item, "sublabel", c.sublabel);
+                        setText(item, "rightTag", c.rightTag);
+                        item.SetMember("kind", Value(double(static_cast<std::uint8_t>(c.kind))));
+                        item.SetMember("active", Value(c.active));
+                        item.SetMember("enabled", Value(c.enabled));
+                        item.SetMember("selected", Value(c.selected));
+                        choicesArr.PushBack(item);
+                    }
+                    out.SetMember("choices", choicesArr);
+
+                    out.SetMember("showTechnical", Value(snap.showTechnical));
+                    out.SetMember("hasTechnical", Value(snap.hasTechnical));
+                    Value techArr;
+                    root->CreateArray(&techArr);
+                    if (snap.showTechnical) {
+                        for (const auto& t : snap.technicalRows) {
+                            Value item;
+                            root->CreateObject(&item);
+                            setText(item, "label", t.label);
+                            setText(item, "value", t.value);
+                            techArr.PushBack(item);
+                        }
+                    }
+                    out.SetMember("technicalRows", techArr);
+
+                    out.SetMember("previewState", Value(double(static_cast<std::uint8_t>(Runtime::NpcPreviewStage::Get().State()))));
+                    out.SetMember("previewHasNpc", Value(snap.previewNpcFormID != 0));
+                    setText(out, "previewNpcName", snap.previewNpcName);
+                    setText(out, "previewLookName", snap.previewLookName);
+                    out.SetMember("previewAvmPending", Value(snap.previewHasAvmPending));
+                } catch (...) {
+                    REX::ERROR("[IdentityManagerMenu] exception in native Call()");
+                }
+            }
+
+        private:
+            void BeginSession()
+            {
+                if (m_sessionActive) {
+                    return;
+                }
+                m_sessionActive = true;
+                m_lastSelectedPreviewID = 0;
+                Runtime::GetOverlayRuntime().SetMenuSuspended(true);
+                std::uint32_t initialPreview = 0;
+                {
+                    const std::scoped_lock lock{ m_lock };
+                    m_viewModel.SetData(CaptureDataSource());
+                    initialPreview = m_viewModel.BuildSnapshot().previewNpcFormID;
+                }
+                m_lastSelectedPreviewID = initialPreview;
+                Runtime::NpcPreviewStage::Get().SelectNpc(initialPreview, false);
+            }
+
+            void ReleaseSession()
+            {
+                if (!m_sessionActive) {
+                    return;
+                }
+                m_sessionActive = false;
+                m_stickYaw.store(0.0f, std::memory_order_relaxed);
+                m_stickPitch.store(0.0f, std::memory_order_relaxed);
+                Runtime::NpcPreviewStage::Get().DetachAndClear(this);
+                try {
+                    const auto changed = Runtime::GetIdentityService().CommitPendingLiveChanges();
+                    if (changed > 0) {
+                        REX::INFO("[IdentityManagerMenu] closed with {} live NPC change(s) queued", changed);
+                    }
+                } catch (...) {
+                    REX::ERROR("[IdentityManagerMenu] failed to commit live changes on close");
+                }
+                Runtime::GetOverlayRuntime().SetMenuSuspended(false);
+            }
+
+            std::mutex m_lock;
+            ManagerViewModel m_viewModel;
+            std::uint32_t m_lastSelectedPreviewID{ 0 };
+            std::atomic<bool> m_gamepad{ false };
+            std::atomic<bool> m_deviceChanged{ true };
+            std::atomic<bool> m_stageStateChanged{ true };
+            std::atomic<Runtime::PreviewStageState> m_lastStageState{ Runtime::PreviewStageState::kIdle };
+            std::atomic<float> m_stickYaw{ 0.0f };
+            std::atomic<float> m_stickPitch{ 0.0f };
+            bool m_sessionActive{ false };
+        };
+    }
+
+    void RegisterIdentityManagerMenu()
+    {
+        auto* ui = RE::UI::GetSingleton();
+        const auto name = IdentityManagerMenu::MENU_NAME.data();
+        if (!ui) {
+            REX::WARN("[IdentityManagerMenu] RE::UI unavailable; cannot register menu");
+            return;
+        }
+        if (ui->IsMenuRegistered(RE::BSFixedString(name))) {
+            return;
+        }
+
+        static_assert(std::is_same_v<RE::UI::UIMenuEntry::Create_t, RE::Scaleform::Ptr<RE::IMenu>()>);
+        ui->RegisterMenu(name, +[]() -> RE::Scaleform::Ptr<RE::IMenu> {
+            return RE::Scaleform::Ptr<RE::IMenu>{ new IdentityManagerMenu() };
+        }, true);
+
+        REX::INFO("[IdentityManagerMenu] registered={}", ui->IsMenuRegistered(RE::BSFixedString(name)));
+    }
+}

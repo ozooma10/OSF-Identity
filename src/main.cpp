@@ -1,39 +1,94 @@
+#include "Config/ManagerConfig.h"
 #include "Config/PackScanner.h"
-#include "Util/Performance.h"
 #include "Events/ReferenceSet3dEvent.h"
+#include "Integration/SettingsBridge.h"
 #include "Runtime/FaceSaveGuard.h"
 #include "Runtime/FaceTextureCompositor.h"
+#include "Runtime/IdentityService.h"
+#include "Runtime/NpcPreviewStage.h"
 #include "Runtime/OverlayRuntime.h"
+#include "UI/IdentityManagerMenu.h"
+#include "Util/Performance.h"
 
 namespace
 {
     void RunStartupScan()
     {
         IDENTITY_SCOPE("startup.total", 0);
-        auto assignments = Config::RunScan(Config::DefaultPacksDirectory(), Config::DefaultChargenPresetsDirectory());
-        if (assignments.empty()) {
+
+        UI::RegisterIdentityManagerMenu();
+        (void)Runtime::NpcPreviewStage::Get().Initialize();
+        Integration::InstallSettingsMenuHandoff();
+
+        const auto configPath = Config::DefaultManagerConfigPath();
+        auto configLoad = Config::LoadManagerConfig(configPath);
+        const bool configWritable = !configLoad.unsupportedVersion;
+        if (configLoad.existed && !configLoad.loaded) {
+            REX::WARN("[ManagerConfig] could not load '{}': {}", configPath.string(), configLoad.error);
+        }
+
+        auto scan = Config::RunScanWithCatalog(
+            Config::DefaultPacksDirectory(),
+            Config::DefaultChargenPresetsDirectory(),
+            configLoad.config);
+
+        if (configLoad.unsupportedVersion) {
+            scan.catalog.discoveryIssues.push_back(Config::CatalogIssue{
+                .severity = Config::IssueSeverity::kWarning,
+                .code = "manager_config_unsupported",
+                .fileLabel = configPath.filename().string(),
+                .message = configLoad.error,
+                .hint = Config::DiagnosticHintForCode("manager_config_unsupported")
+            });
+            Config::RecomputeCatalogState(scan.catalog, configLoad.config);
+        }
+
+        bool runtimeOperational = false;
+        std::string runtimeWarning;
+
+        const bool hasAnyAssignments = !scan.assignments.empty();
+        const bool hasAnyPacks = !scan.catalog.packs.empty();
+
+        if (!hasAnyAssignments && !hasAnyPacks) {
             REX::WARN("[PackScanner] startup scan found no valid assignments");
-            return;
+        } else {
+            auto* set3dSource = RE::RuntimeComponentDBFactory::ReferenceSet3d::GetEventSource();
+            if (!set3dSource) {
+                runtimeWarning = "Failed to acquire ReferenceSet3d event source; NPC appearances left untouched.";
+                REX::WARN("[PackScanner] failed to get ReferenceSet3d event source");
+            } else if (!Runtime::InstallFaceSaveGuard()) {
+                runtimeWarning = "Save protection hook unavailable for this Starfield/Address Library version; NPC appearances left untouched.";
+                REX::ERROR("[PackScanner] save protection unavailable; leaving NPCs untouched");
+            } else {
+                auto& runtime = Runtime::GetOverlayRuntime();
+                // Arm even with 0 initial active assignments if packs are installed
+                // (e.g. all packs currently disabled or all NPCs overridden to Vanilla)
+                // so live switching inside the Manager UI works immediately.
+                auto assignmentsCopy = scan.assignments;
+                if (!runtime.Arm(std::move(assignmentsCopy), hasAnyPacks)) {
+                    runtimeWarning = "Failed to arm overlay runtime.";
+                    REX::WARN("[PackScanner] failed to arm overlay runtime");
+                } else {
+                    set3dSource->RegisterSink(Events::ReferenceSet3dEventHandler::GetSingleton());
+                    runtimeOperational = true;
+                    if (!hasAnyAssignments) {
+                        REX::WARN("[PackScanner] startup scan found no valid assignments");
+                    } else {
+                        REX::INFO("[PackScanner] startup scan complete; overlay runtime armed");
+                    }
+                }
+            }
         }
 
-        auto* set3dSource = RE::RuntimeComponentDBFactory::ReferenceSet3d::GetEventSource();
-        if (!set3dSource) {
-            REX::WARN("[PackScanner] failed to get ReferenceSet3d event source");
-            return;
-        }
+        Integration::PublishStartupDiagnostics(scan.catalog, runtimeOperational || (!hasAnyAssignments && !hasAnyPacks), runtimeWarning);
 
-        if (!Runtime::InstallFaceSaveGuard()) {
-            REX::ERROR("[PackScanner] save protection unavailable; leaving NPCs untouched");
-            return;
-        }
-        auto& runtime = Runtime::GetOverlayRuntime();
-        if (!runtime.Arm(std::move(assignments))) {
-            REX::WARN("[PackScanner] failed to arm overlay runtime");
-            return;
-        }
-
-        set3dSource->RegisterSink(Events::ReferenceSet3dEventHandler::GetSingleton());
-        REX::INFO("[PackScanner] startup scan complete; overlay runtime armed");
+        Runtime::GetIdentityService().Initialize(
+            std::move(scan),
+            std::move(configLoad.config),
+            configPath,
+            configWritable,
+            runtimeOperational,
+            std::move(runtimeWarning));
     }
 
     void OnDataLoaded() noexcept
@@ -49,7 +104,12 @@ namespace
 
     void OnSFSEMessage(SFSE::MessagingInterface::Message* a_message) noexcept
     {
-        if (a_message && a_message->type == SFSE::MessagingInterface::kPostPostDataLoad) {
+        if (!a_message) {
+            return;
+        }
+        if (a_message->type == SFSE::MessagingInterface::kPostLoad) {
+            Integration::InitSettingsBridge();
+        } else if (a_message->type == SFSE::MessagingInterface::kPostPostDataLoad) {
             OnDataLoaded();
         }
     }
@@ -65,7 +125,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
     SFSE::Init(a_sfse, SFSE::InitInfo{
         .logLevel = kLogLevel,
         .trampoline = true,
-        .trampolineSize = 32
+        .trampolineSize = 256
     });
 #ifdef OSF_IDENTITY_PROFILE
     if (!IdentityPerf::Start()) return false;
