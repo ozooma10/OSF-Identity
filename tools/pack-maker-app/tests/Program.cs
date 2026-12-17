@@ -338,7 +338,7 @@ namespace PackMaker.Tests
 
             var loaded = Pack.FindOwn(mo2, Catalog).Single();
             Equal("Sarah Morgan:Sarah,Andreja:Andreja", string.Join(",", loaded.Entries.Select(e => $"{e.Person.Name}:{e.PresetName}")), "loaded people and presets");
-            Check(loaded.Entries.All(e => Pack.LinkProblem(e, presets) == null), "loaded entries remember their source");
+            Check(loaded.Entries.All(e => Pack.CanLink(e, presets)), "loaded entries remember their source");
 
             // Rename, remove one person, and leave a stray file alone.
             Put(Path.Combine(dir, "notes.txt"), "mine");
@@ -362,7 +362,7 @@ namespace PackMaker.Tests
             Check(relinked.Linked && relinked.Entries.Single(e => e.Person.Name == "Andreja").Preset != null, "links load through the mod list");
             var changed = entry("Sarah.json", "Sarah Morgan");
             changed.Preset = changed.Preset!.WithoutSliders(new[] { 4000000002u });
-            Equal("it was changed after it was added", Pack.LinkProblem(changed, presets), "a changed preset can't be a link");
+            Check(!Pack.CanLink(changed, presets) && Pack.SourceMod(changed, presets) != null, "a changed preset can't be a link");
 
             // Broken files are kept as they are, and a person with two files keeps one.
             string brokenJson = Path.Combine(renamed, @"Starfield.esm\00000123.json");

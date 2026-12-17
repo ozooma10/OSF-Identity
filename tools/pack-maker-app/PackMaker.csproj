@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- .NET Framework 4.8 comes with Windows 10/11, gives one small exe, and runs under
+       MO2's virtual file system. Modern .NET (pwsh 7.6) crashes there. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>OSF Identity Pack Maker</AssemblyName>
+    <RootNamespace>PackMaker</RootNamespace>
+    <Product>OSF Identity Pack Maker</Product>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <BaseOutputPath>..\..\build\pack-maker-app\bin\</BaseOutputPath>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ApplicationDefinition Include="App.xaml" />
+    <Page Include="UI\*.xaml" />
+    <Compile Include="App.xaml.cs;Core\*.cs;UI\*.cs" />
+    <EmbeddedResource Include="..\pack-maker\catalog.json" LogicalName="catalog.json" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Management" />
+  </ItemGroup>
+</Project>

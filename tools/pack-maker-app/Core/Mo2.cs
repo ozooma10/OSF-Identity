@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -108,7 +109,9 @@ namespace PackMaker.Core
         // ---- Looking things up ----
 
         /// <summary>The folder that provides a file under Data, or null.</summary>
-        public ModFolder? Provider(string relative) => Folders.FirstOrDefault(f => File.Exists(Path.Combine(f.Path, relative)));
+        public ModFolder? Provider(string relative) =>
+            providers.GetOrAdd(relative, r => Folders.FirstOrDefault(f => File.Exists(Path.Combine(f.Path, r))));
+        readonly ConcurrentDictionary<string, ModFolder?> providers = new ConcurrentDictionary<string, ModFolder?>(StringComparer.OrdinalIgnoreCase);
 
         public bool IsPluginOn(string plugin) => enabledPlugins.Contains(plugin);
 

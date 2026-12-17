@@ -44,7 +44,7 @@ namespace PackMaker.Core
 
         public string Name = "";
         public string Version = "";
-        /// <summary>Share links to the original presets (.ref files) instead of copies.</summary>
+        /// <summary>Link to presets from other mods (.ref files) instead of copying them.</summary>
         public bool Linked;
         public List<PackEntry> Entries = new List<PackEntry>();
 
@@ -160,19 +160,22 @@ namespace PackMaker.Core
 
         // ---- Files ----
 
-        /// <summary>Why this look can't be shared as a link to the original preset, or null if it can.</summary>
-        public static string? LinkProblem(PackEntry e, List<PresetFile> presets)
+        /// <summary>The installed mod a look came from, or null for the author's own files.</summary>
+        public static ModFolder? SourceMod(PackEntry e, List<PresetFile> presets)
         {
-            if (e.Preset == null) return e.Error;
             var file = e.Source.Length == 0 ? null : presets.FirstOrDefault(p => p.Relative.Equals(e.Source, StringComparison.OrdinalIgnoreCase));
-            if (file == null || file.Folder.Kind != ModFolder.Source.Mod) return "it isn't from an installed mod";
-            return e.SourceHash == Preset.Hash(e.Preset.Bytes) && e.Preset.Extension == Path.GetExtension(e.Source).ToLowerInvariant() ? null : "it was changed after it was added";
+            return file?.Folder.Kind == ModFolder.Source.Mod ? file.Folder : null;
         }
+
+        /// <summary>Whether a .ref to the original preset would give exactly this look.</summary>
+        public static bool CanLink(PackEntry e, List<PresetFile> presets) =>
+            e.Preset != null && SourceMod(e, presets) != null && e.SourceHash == Preset.Hash(e.Preset.Bytes)
+            && e.Preset.Extension == Path.GetExtension(e.Source).ToLowerInvariant();
 
         /// <summary>The preset files, by path inside the pack folder. This is both what is saved and what is released.</summary>
         public List<(PackEntry Entry, string Path, byte[] Bytes)> Files(List<PresetFile> presets) => Entries.Select(e =>
         {
-            bool link = Linked && LinkProblem(e, presets) == null;
+            bool link = Linked && CanLink(e, presets);
             string ext = link ? ".ref" : e.Preset?.Extension ?? e.RawExtension;
             byte[] bytes = link ? Encoding.UTF8.GetBytes(e.Source + "\n") : e.Preset?.Bytes ?? e.RawBytes;
             return (e, $@"{e.Person.Plugin}\{e.Person.FormId:X8}{ext}", bytes);

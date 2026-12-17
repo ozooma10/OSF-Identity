@@ -79,8 +79,7 @@ namespace PackMaker.Core
             foreach (var entry in pack.Entries)
             {
                 var needs = For(entry);
-                if (pack.Linked && Pack.LinkProblem(entry, presets) == null)
-                    Add(needs, presets.First(p => p.Relative.Equals(entry.Source, StringComparison.OrdinalIgnoreCase)).Folder, "", "the original presets");
+                if (pack.Linked && Pack.CanLink(entry, presets)) Add(needs, Pack.SourceMod(entry, presets), "", "the original presets");
                 foreach (var need in needs)
                 {
                     int at = all.FindIndex(n => n.Need.Name == need.Name);
