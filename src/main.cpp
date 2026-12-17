@@ -3,7 +3,6 @@
 #include "Events/ReferenceSet3dEvent.h"
 #include "Integration/SettingsBridge.h"
 #include "Runtime/FaceSaveGuard.h"
-#include "Runtime/FaceTextureCompositor.h"
 #include "Runtime/IdentityService.h"
 #include "Runtime/NpcPreviewStage.h"
 #include "Runtime/OverlayRuntime.h"
@@ -139,10 +138,6 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
 #ifdef OSF_IDENTITY_PROFILE
     if (!IdentityPerf::Start()) return false;
 #endif
-    if (!Runtime::PreflightFaceTextureCompositorContract()) {
-        REX::CRITICAL("[OSF Identity] face-texture compositor contract failed closed; refusing to load the plugin");
-        return false;
-    }
     SFSE::GetMessagingInterface()->RegisterListener(OnSFSEMessage);
     return true;
 }

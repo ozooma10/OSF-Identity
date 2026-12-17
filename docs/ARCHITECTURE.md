@@ -6,7 +6,7 @@ The complete flow is:
 
 ```text
 SFSE plugin load
-  -> verify CharGen compositor and face material task contracts (fail closed on mismatch)
+  -> SFSE refuses any game version other than the one this build targets
 
 SFSE kPostPostDataLoad
   -> discover, parse, resolve, and select pack assignments
@@ -68,9 +68,9 @@ Starfield ReferenceSet3d event
 
 Because Starfield's normal actor 3D rebuild does not composite `TESNPC::tintAVMData`, `FaceTextureCompositor` invokes the engine's CharGen compositor on the real `TESNPC`. Only one template can use the shared CharGen resources at a time. After all requests report ready, Identity finalizes and yields. It enables `0x8000` and refreshes waiting actors only after a later native callback observes the CharGen publication barrier idle.
 
-On Steam 1.16.244.0 the optional earlier check tracks a renderer queue position on the submitted carrier. Finalization (`69634+0x47`) calls `54145`. The producer advances `821725` at `54145+0x17B` after copying the update. The consumer advances `821728` at `54146+0x14D` after transferring the entry and releasing its slot. Startup checks the V5 mappings, sections, call and store destinations. Identity only reads the two positions. A single increment across finalization followed by a drained queue permits the idle check on the first subsequent dispatch. This establishes queue consumption only. CharGen's separate busy flag (`1141378`, tested at `69553+0x380`) still gates publication.
+On Steam 1.16.244.0 the optional earlier check tracks a renderer queue position on the submitted carrier. Finalization (`69634+0x47`) calls `54145`. The producer advances `821725` at `54145+0x17B` after copying the update. The consumer advances `821728` at `54146+0x14D` after transferring the entry and releasing its slot. Identity only reads the two positions. A single increment across finalization followed by a drained queue permits the idle check on the first subsequent dispatch. This establishes queue consumption only. CharGen's separate busy flag (`1141378`, tested at `69553+0x380`) still gates publication.
 
-An unsupported mapping, an ambiguous enqueue or outstanding queue work keeps the original extra dispatch before the first idle check. A busy barrier always yields and retries within the existing deadline.
+An ambiguous enqueue or outstanding queue work keeps the original extra dispatch before the first idle check. A busy barrier always yields and retries within the existing deadline.
 
 Keep submissions serialized through publication. On Steam 1.16.244.0, `69597+0x331` calls `140022` to replace four shared texture handles at `910760`. Finalization copies references through `69601` and `140237`, but reference ownership alone does not establish render completion; submitting another job immediately after enqueue can crash in `FaceCustomizationRenderPass` (`Starfield.exe+2B36E30`) on a null texture layer column. Do not use enqueue as a substitute for the publication barrier.
 
