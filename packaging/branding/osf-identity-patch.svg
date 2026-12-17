@@ -37,7 +37,7 @@
     <textPath href="#topArc" startOffset="50%">EST · MMXXVI</textPath>
   </text>
   <text font-size="14.8" letter-spacing="3.2" font-weight="500" text-anchor="middle" fill="#aeb6bf">
-    <textPath href="#botArc" startOffset="50%">NPC APPEARANCE FRAMEWORK</textPath>
+    <textPath href="#botArc" startOffset="50%">CUSTOM NPC APPEARANCES</textPath>
   </text>
 
   <text x="340" y="252" text-anchor="middle" font-size="74" letter-spacing="16" font-weight="700" fill="#cdd3da">OSF</text>

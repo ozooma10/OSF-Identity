@@ -21,7 +21,7 @@ The SVGs are the editable sources; the PNGs are rendered deliverables.
 
 ## Suggested Nexus metadata
 
-- **Title:** `OSF Identity - NPC Appearance Presets`
+- **Title:** `OSF Identity - Custom NPC Appearances`
 - **Summary:** `Applies CharGenMenu and Creation Kit appearance presets to NPCs without a patch plugin or console commands. Presets aren't included, so you'll need an appearance pack or your own.`
 - **Main image:** `branding/osf-identity-patch.png`
 - **Main file:** `OSF-Identity-<version>.zip`

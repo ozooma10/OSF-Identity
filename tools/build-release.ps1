@@ -460,7 +460,7 @@ try {
     Write-Utf8File -Path (Join-Path $mainStage 'Docs\OSF Identity\Third Party Notices.txt') -Content $thirdPartyNoticesText
 
     $mainReadme = @"
-OSF Identity $version  |  Runtime NPC Appearance Framework
+OSF Identity $version  |  Custom NPC Appearances
 
 For Starfield Steam 1.16.244.0 with matching SFSE and Address Library for
 SFSE Plugins. Install this main ZIP with MO2 or Vortex and launch via SFSE.
