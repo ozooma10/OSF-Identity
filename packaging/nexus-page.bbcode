@@ -72,43 +72,32 @@ To remove a look, choose [b]Original look[/b] in the in-game manager. You can al
 
 [center][img]{{SECTION_04_APPEARANCE_PACKS_IMAGE_URL}}[/img][/center]
 
-Pack Maker turns a CharGenMenu ([font=Courier New].json[/font]) or Creation Kit ([font=Courier New].npc[/font]) preset into a pack you can install.
+Pack Maker turns CharGenMenu ([font=Courier New].json[/font]) and Creation Kit ([font=Courier New].npc[/font]) presets into a pack. It's a Windows app that runs from MO2 and works with the presets in your mod list.
 
-[size=4][b]1. Add Pack Maker to your mod manager[/b][/size]
+If you use Vortex, use the [url=https://ozooma10.github.io/OSF-Identity/]web version[/url] and install the ZIP it makes.
 
-Download Pack Maker from this page's optional files and extract it to a folder outside the game. Don't install it as a mod. Then follow the steps for your mod manager.
-
-[b]Add Pack Maker to MO2 (recommended)[/b]
+[size=4][b]1. Add Pack Maker to MO2[/b][/size]
 
 [list=1]
+[*]Download Pack Maker from this page's optional files and extract it to a folder outside the game. Don't install it as a mod.[/*]
 [*]Open the launch dropdown where you pick SFSE and choose [b]Edit[/b].[/*]
-[*]Choose [b]Add from file[/b], select [font=Courier New]OSF-Identity-Pack-Maker.cmd[/font] and click [b]OK[/b].[/*]
+[*]Click [b]+[/b], choose [b]Add from file[/b], and select [font=Courier New]OSF Identity Pack Maker.exe[/font].[/*]
+[*]Click [b]OK[/b]. Pack Maker is now in the same dropdown as SFSE.[/*]
 [/list]
-
-Pack Maker is now in the same dropdown as SFSE.
-
-[b]Add Pack Maker to Vortex[/b]
-
-[list=1]
-[*]On the Dashboard or Tools page, add a new tool.[/*]
-[*]Set [b]Target[/b] to [font=Courier New]OSF-Identity-Pack-Maker.cmd[/font] and [b]Command Line[/b] to [font=Courier New]-Serve[/font].[/*]
-[*]Turn on [b]Run in shell[/b] and save.[/*]
-[/list]
-
-Pack Maker is now in your Vortex tools. Deploy your mods before you run it. If it can't find your game, see the [url=https://github.com/ozooma10/OSF-Identity/blob/master/docs/AUTHOR_GUIDE.md#running-pack-maker-from-vortex]Vortex notes[/url].
 
 [size=4][b]2. Make the pack[/b][/size]
 
 [list=1]
-[*]Run Pack Maker from MO2 or Vortex. It opens in your browser.[/*]
-[*]Drop in a preset and choose the NPC. The preset must match the NPC's race and sex.[/*]
-[*]Download the pack, then click [b]Finish & Unlock MO2[/b] (or [b]Finish[/b] in Vortex).[/*]
-[*]Install the ZIP like any other mod.[/*]
+[*]Save your looks as presets in CharGenMenu.[/*]
+[*]Run Pack Maker from MO2. Click [b]New pack[/b], then [b]Add looks[/b].[/*]
+[*]Check who each preset is for. Pack Maker guesses from the preset's name.[/*]
+[*]Click [b]Save to MO2[/b]. The pack becomes its own mod.[/*]
+[*]The first time, close Pack Maker, press [b]F5[/b] in MO2, and tick the new mod.[/*]
 [/list]
 
-You can also use the [url=https://ozooma10.github.io/OSF-Identity/]web version[/url] without adding anything to your mod manager.
+To share the pack, click [b]Release[/b]. It makes a ZIP for Nexus and a description that lists the mods players need.
 
-You can publish packs that require OSF Identity. Get permission from the preset's author first. The [url=https://github.com/ozooma10/OSF-Identity/blob/master/docs/AUTHOR_GUIDE.md]Author Guide[/url] covers sharing, Pack Maker's other features and building a pack by hand.
+You can publish packs that require OSF Identity. Get permission from the preset's author first. The [url=https://github.com/ozooma10/OSF-Identity/blob/master/docs/AUTHOR_GUIDE.md]Author Guide[/url] covers sharing, the web version and building a pack by hand.
 
 [line]
 
@@ -124,7 +113,7 @@ You can publish packs that require OSF Identity. Get permission from the preset'
 
 [center][img]{{SECTION_06_SUPPORT_CREDITS_IMAGE_URL}}[/img][/center]
 
-If an NPC doesn't change, check that a pack is installed and that you fully restarted the game through SFSE. If you have OSF Settings, look under [b]Needs attention[/b] in the in-game manager. Otherwise, open Pack Maker's Log Inspector (it loads the log automatically when launched through MO2, or you can drop it in manually) to see which presets were skipped and why:
+If an NPC doesn't change, check that a pack is installed and that you fully restarted the game through SFSE. If you have OSF Settings, look under [b]Needs attention[/b] in the in-game manager. Otherwise, drop the log into the Log Inspector in the [url=https://ozooma10.github.io/OSF-Identity/]web version of Pack Maker[/url] to see which presets were skipped and why:
 
 [font=Courier New]Documents/My Games/Starfield/SFSE/Logs/OSF Identity.log[/font]
 

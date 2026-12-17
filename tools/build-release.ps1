@@ -536,55 +536,26 @@ as OSF-Identity-$version-Source.zip.
     })
 
     # -------------------------------------------------------------------------
-    # 2. Optional Pack Maker Archive (Offline HTML + Thin Windows Helper/CLI)
+    # 2. Optional Pack Maker Archive (Windows app that runs from MO2)
     # -------------------------------------------------------------------------
     $packMakerZipPath = Join-Path $outRoot "OSF-Identity-$version-Pack-Maker.zip"
     if (-not $SkipPackMaker) {
-        $packMakerSourceRoot = Join-Path $repoRoot 'tools\pack-maker'
+        $packMakerSourceRoot = Join-Path $repoRoot 'tools\pack-maker-app'
+        $packMakerExe = Join-Path $repoRoot 'build\pack-maker-app\bin\Release\net48\OSF Identity Pack Maker.exe'
         $packMakerStage = Join-Path $stageBase 'pack-maker'
         Reset-Directory -Path $packMakerStage -AllowedRoot $stageBase -Label 'staging directory'
 
-        $stagedHtmlPath = Join-Path $packMakerStage 'OSF-Identity-Pack-Maker.html'
-        $checkedInHtmlPath = Join-Path $packMakerSourceRoot 'OSF-Identity-Pack-Maker.html'
-        $buildHtmlScript = Join-Path $packMakerSourceRoot 'build.py'
-        $emblemSvgPath = Join-Path $repoRoot 'packaging\branding\osf-identity-emblem.svg'
-        $pythonExe = $null
-        $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
-        if ($pythonCmd -and $pythonCmd.Source -and ($pythonCmd.Source -notlike '*\WindowsApps\python*.exe')) {
-            & $pythonCmd.Source -c 'import sys' 2>$null
-            if ($LASTEXITCODE -eq 0) {
-                $pythonExe = $pythonCmd.Source
-            }
-        }
-        if ($pythonExe -and (Test-Path -LiteralPath $buildHtmlScript -PathType Leaf) -and (Test-Path -LiteralPath $emblemSvgPath -PathType Leaf)) {
-            & $pythonExe $buildHtmlScript --out $stagedHtmlPath
-            if ($LASTEXITCODE -ne 0) { throw "Pack Maker HTML bundle build failed with exit code $LASTEXITCODE" }
-            if (Test-Path -LiteralPath $checkedInHtmlPath -PathType Leaf) {
-                $stagedHash = (Get-FileHash -LiteralPath $stagedHtmlPath -Algorithm SHA256).Hash
-                $checkedInHash = (Get-FileHash -LiteralPath $checkedInHtmlPath -Algorithm SHA256).Hash
-                if ($stagedHash -cne $checkedInHash) {
-                    throw "Checked-in OSF-Identity-Pack-Maker.html is out of date with tools/pack-maker/src or catalog.json; run 'python tools/pack-maker/build.py' before building a release."
-                }
-            }
-        } else {
-            Copy-FileAllowlist -Source $checkedInHtmlPath -Destination $stagedHtmlPath
-        }
+        & dotnet build (Join-Path $packMakerSourceRoot 'PackMaker.csproj') -c Release "-p:Version=$version"
+        if ($LASTEXITCODE -ne 0) { throw "Pack Maker build failed with exit code $LASTEXITCODE" }
 
-        Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'OSF-Identity-Pack-Maker.cmd') -Destination (Join-Path $packMakerStage 'OSF-Identity-Pack-Maker.cmd')
-        Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'osf-pack-maker.ps1') -Destination (Join-Path $packMakerStage 'osf-pack-maker.ps1')
-        Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'mo2-plugin\osf_identity_pack_maker.py') -Destination (Join-Path $packMakerStage 'mo2-plugin\osf_identity_pack_maker.py')
-        Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'catalog.json') -Destination (Join-Path $packMakerStage 'catalog.json')
+        Copy-FileAllowlist -Source $packMakerExe -Destination (Join-Path $packMakerStage 'OSF Identity Pack Maker.exe')
         Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'README.txt') -Destination (Join-Path $packMakerStage 'README.txt')
         Copy-FileAllowlist -Source (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $packMakerStage 'LICENSE.txt')
 
         $packMakerEntries = New-DeterministicZip -StageRoot $packMakerStage -ZipPath $packMakerZipPath -AllowedOutRoot $outRoot
         $expectedPackMakerEntries = @(
-            'catalog.json',
             'LICENSE.txt',
-            'mo2-plugin/osf_identity_pack_maker.py',
-            'OSF-Identity-Pack-Maker.cmd',
-            'OSF-Identity-Pack-Maker.html',
-            'osf-pack-maker.ps1',
+            'OSF Identity Pack Maker.exe',
             'README.txt'
         ) | Sort-Object { $_.ToLowerInvariant() }, { $_ }
         $actualPackMakerNames = @($packMakerEntries | ForEach-Object { $_.EntryName })
@@ -619,12 +590,8 @@ as OSF-Identity-$version-Source.zip.
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'scaleform') -DestinationDir (Join-Path $sourceStage 'scaleform')
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'assets') -DestinationDir (Join-Path $sourceStage 'assets')
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'packaging\licenses') -DestinationDir (Join-Path $sourceStage 'packaging\licenses')
-        if (Test-Path -LiteralPath (Join-Path $repoRoot 'tools\pack-maker') -PathType Container) {
-            Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'tools\pack-maker') -DestinationDir (Join-Path $sourceStage 'tools\pack-maker')
-        }
-        if (Test-Path -LiteralPath (Join-Path $repoRoot 'packaging\branding\osf-identity-emblem.svg') -PathType Leaf) {
-            Copy-FileAllowlist -Source (Join-Path $repoRoot 'packaging\branding\osf-identity-emblem.svg') -Destination (Join-Path $sourceStage 'packaging\branding\osf-identity-emblem.svg')
-        }
+        Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'tools\pack-maker-app') -DestinationDir (Join-Path $sourceStage 'tools\pack-maker-app')
+        Copy-FileAllowlist -Source (Join-Path $repoRoot 'tools\pack-maker\catalog.json') -Destination (Join-Path $sourceStage 'tools\pack-maker\catalog.json')
 
         # Allowlisted CommonLibSF and commonlib-shared sources + licenses.
         $clsfRoot = Join-Path $repoRoot 'lib\commonlibsf'
@@ -670,20 +637,21 @@ as OSF-Identity-$version-Source.zip.
         $buildTxt = @"
 OSF Identity $version  |  Release source  |  $buildDate
 
-This snapshot contains the source for the framework DLL in the main file.
+This snapshot contains the source for the framework DLL in the main file and
+for Pack Maker.
 SHA-256 of that DLL:
 $builtDllHash
 
 Build paths, timestamps and debug metadata can change the binary hash.
 
 Use Windows x64, Visual Studio C++ Build Tools with C++23 and Windows SDK,
-Xmake 3.x and PowerShell 7. Extract into a short, clean path. In that path
-use a fresh PowerShell session and run:
+Xmake 3.x, PowerShell 7 and the .NET SDK (for Pack Maker). Extract into a
+short, clean path. In that path use a fresh PowerShell session and run:
 
   pwsh -NoProfile -File .\tools\build-release.ps1 -SkipVerify
 
 Outputs are written under dist/ (Main ZIP, Optional Pack Maker ZIP, Source ZIP,
-and SHA256SUMS). Xmake resolves packages and may need network access.
+and SHA256SUMS). Xmake and .NET fetch packages and may need network access.
 This snapshot builds the release target only; the private game harness,
 optional developer targets, and test fixtures are omitted. Xmake may warn
 about missing files for those optional targets.
@@ -720,10 +688,8 @@ their notices for reference. Xmake fetches these packages separately.
             'tools/build-manager-menu.py',
             'scaleform/OSFIdentityManagerMenu.as',
             'assets/SFSE/Plugins/OSF/Settings/schemas/osf.identity.json',
-            'tools/pack-maker/build.py',
-            'tools/pack-maker/OSF-Identity-Pack-Maker.html',
-            'tools/pack-maker/osf-pack-maker.ps1',
-            'packaging/branding/osf-identity-emblem.svg',
+            'tools/pack-maker-app/PackMaker.csproj',
+            'tools/pack-maker/catalog.json',
             "packaging/licenses/glaze-$glazeVersion-LICENSE.txt",
             "packaging/licenses/spdlog-$spdlogVersion-LICENSE.txt",
             'lib/commonlibsf/xmake.lua',

@@ -2,7 +2,7 @@
 
 A Windows app for making OSF Identity packs. You run it from Mod Organizer 2, and it works with the mods and presets in your active profile.
 
-It isn't in the release ZIP yet. It's separate from the web Pack Maker in [tools/pack-maker](../pack-maker).
+`tools/build-release.ps1` builds it into `OSF-Identity-<version>-Pack-Maker.zip`, with [README.txt](README.txt) as the instructions for users. It's separate from the web Pack Maker in [tools/pack-maker](../pack-maker), which Vortex users need because this app only works with MO2.
 
 ## Build
 

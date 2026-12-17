@@ -39,37 +39,28 @@ Pack Maker creates these folders and file names for you. See the [Author Guide](
 
 ## Make a pack
 
-Pack Maker turns a CharGenMenu (`.json`) or Creation Kit (`.npc`) preset into a pack you can install.
+Pack Maker turns CharGenMenu (`.json`) and Creation Kit (`.npc`) presets into a pack. It's a Windows app that runs from MO2 and works with the presets in your mod list.
 
-### 1. Add Pack Maker to your mod manager
+If you use Vortex, use the [web version](https://ozooma10.github.io/OSF-Identity/) and install the ZIP it makes.
 
-Extract the Pack Maker ZIP to a folder outside the game. Don't install it as a mod. Then follow the steps for your mod manager.
+### 1. Add Pack Maker to MO2
 
-#### Add Pack Maker to MO2 (recommended)
-
-1. Open the launch dropdown where you pick SFSE and choose **Edit**.
-2. Choose **Add from file**, select `OSF-Identity-Pack-Maker.cmd` and click **OK**.
-
-Pack Maker is now in the same dropdown as SFSE.
-
-#### Add Pack Maker to Vortex
-
-1. On the Dashboard or Tools page, add a new tool.
-2. Set **Target** to `OSF-Identity-Pack-Maker.cmd` and **Command Line** to `-Serve`.
-3. Turn on **Run in shell** and save.
-
-Pack Maker is now in your Vortex tools. Deploy your mods before you run it. If it can't find your game, see the [Vortex notes](docs/AUTHOR_GUIDE.md#running-pack-maker-from-vortex).
+1. Extract the Pack Maker ZIP to a folder outside the game. Don't install it as a mod.
+2. Open the launch dropdown where you pick SFSE and choose **Edit**.
+3. Click **+**, choose **Add from file**, and select `OSF Identity Pack Maker.exe`.
+4. Click **OK**. Pack Maker is now in the same dropdown as SFSE.
 
 ### 2. Make the pack
 
-1. Run Pack Maker from MO2 or Vortex. It opens in your browser.
-2. Drop in a preset and choose the NPC. The preset must match the NPC's race and sex.
-3. Download the pack, then click **Finish & Unlock MO2** (or **Finish** in Vortex).
-4. Install the ZIP like any other mod.
+1. Save your looks as presets in CharGenMenu.
+2. Run Pack Maker from MO2. Click **New pack**, then **Add looks**.
+3. Check who each preset is for. Pack Maker guesses from the preset's name.
+4. Click **Save to MO2**. The pack becomes its own mod.
+5. The first time, close Pack Maker, press **F5** in MO2, and tick the new mod.
 
-You can also use the [web version](https://ozooma10.github.io/OSF-Identity/) without adding anything to your mod manager.
+To share the pack, click **Release**. It makes a ZIP for Nexus and a description that lists the mods players need.
 
-Before sharing a pack, get permission from the preset's author. The [Author Guide](docs/AUTHOR_GUIDE.md) covers sharing, Pack Maker's other features and building a pack by hand.
+Before sharing a pack, get permission from the preset's author. The [Author Guide](docs/AUTHOR_GUIDE.md) covers sharing, the web version and building a pack by hand.
 
 ## In-game manager
 
@@ -83,7 +74,6 @@ Nearby NPCs update when you close the manager. Your choices are saved in `Docume
 
 ## How it behaves
 
-- Only appearance changes. Names, voices, dialogue, quests, gear and affinity are left alone.
 - A preset replaces the NPC's whole face and body. You can't combine parts of two presets on one NPC.
 - Many generic NPCs share a base record. A preset on that record changes all of them.
 - If two packs change the same NPC, the one whose folder name comes first alphabetically wins. You can change the order, or pick a pack for one NPC, in the in-game manager.
