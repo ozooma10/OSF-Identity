@@ -119,7 +119,7 @@ SFSE_PLUGIN_VERSION = []() noexcept {
     version.AuthorName("ozooma10");
     version.UsesSigScanning(false);
     version.HasNoStructUse(false);
-    version.IsLayoutDependent(true);
+    version.IsLayoutDependent(false);
     version.UsesAddressLibrary(true);
     version.CompatibleVersions({ SFSE::RUNTIME_LATEST });
     return version;

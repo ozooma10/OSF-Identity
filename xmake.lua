@@ -28,7 +28,9 @@ target("OSF Identity")
         name = "OSF Identity",
         author = "ozooma10",
         description = "Runtime NPC appearance distribution",
-        email = "ozooma10@protonmail.com"
+        email = "ozooma10@protonmail.com",
+        -- Relies on engine internals, so SFSE must refuse any other game version.
+        options = { layout_dependent = false }
     })
 
     add_files(
