@@ -32,12 +32,14 @@ namespace Runtime
             a_target->morphWeight.fat = static_cast<float>(a_preset.morphWeights.z);
 
             const auto& regions = a_preset.bodyMorphRegionValues;
-            // Omitted or empty regions mean neutral. Avoid allocating an array on a
-            // target that already has no region overrides.
-            const auto count = regions.empty() && a_target->bodyMorphValues ?
-                a_target->bodyMorphValues->size() : regions.size();
+            const std::size_t existingCount = a_target->bodyMorphValues ? a_target->bodyMorphValues->size() : 0u;
+            // Omitted or empty regions mean neutral; when switching live from a longer
+            // region vector to a shorter one, zero out trailing indices so previous
+            // pack values do not bleed through. Avoid allocating when both are empty.
+            const std::size_t count = std::max(existingCount, regions.size());
             for (std::size_t i = 0; i < count; ++i) {
-                a_target->SetBodyMorph(static_cast<std::uint32_t>(i), regions.empty() ? 0.0f : static_cast<float>(regions[i]));
+                const float value = i < regions.size() ? static_cast<float>(regions[i]) : 0.0f;
+                a_target->SetBodyMorph(static_cast<std::uint32_t>(i), value);
             }
             for (const auto& morph : a_preset.facialMorphSliders) {
                 const RE::BSFixedStringCS key{ morph.name.c_str() };
