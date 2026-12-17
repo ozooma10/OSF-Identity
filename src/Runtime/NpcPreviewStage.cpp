@@ -171,7 +171,16 @@ namespace Runtime
         constexpr std::ptrdiff_t kActorLoadStateByteOffset = 0xFC;
         constexpr std::ptrdiff_t kNpcTemplateCountOffset = 0x70;
         constexpr std::ptrdiff_t kArmoBipedSlotsOffset = 0x208; // BGSBipedObjectForm::bipedObjectSlots (1.16.244)
+        // MenuActor 5-bit apparel visibility mask (ActorShouldShow*_DO:
+        // 0x01=Spacesuit, 0x02=Helmet, 0x04=Pack, 0x08=ApparelBody, 0x10=ApparelHead).
+        // CreateMenuActor zeroes +0x580/+0x584 to 0, which causes ApplyApparelVisibility
+        // to cull ALL worn body armor/clothes unless a nonzero mask is requested.
+        constexpr std::ptrdiff_t kMenuActorVisibleApparelMaskOffset = 0x580;
         constexpr std::ptrdiff_t kMenuActorRequestedApparelMaskOffset = 0x584;
+        constexpr std::ptrdiff_t kMiddleHighCachedApparelMaskOffset = 0x570;
+        constexpr std::uint32_t kApparelMaskCasualBody = 0x08u;     // clothes without hat
+        constexpr std::uint32_t kApparelMaskSpacesuitBody = 0x05u;  // spacesuit + pack without helmet
+        constexpr std::uint32_t kMaxApparelMaskWaitFrames = 30;
         // High bits 35..37 are body/hand/face skin pieces (never strip as headwear).
         constexpr std::uint64_t kSkinBipedMask = (1ull << 35) | (1ull << 36) | (1ull << 37);
         constexpr std::uint64_t kHeadwearBipedMask = (1ull << 0) | (1ull << 1) | (1ull << 4);
@@ -230,6 +239,9 @@ namespace Runtime
             std::atomic<std::uintptr_t> liveMenuActor{ 0 };
             std::atomic<std::uintptr_t> creatingDoll{ 0 };
             std::atomic<std::uint32_t> createThreadId{ 0 };
+            std::atomic<std::uint32_t> desiredApparelMask{ kApparelMaskCasualBody };
+            std::atomic<std::uint32_t> lastInvCount{ 0 };
+            std::atomic<std::uint32_t> lastWornCount{ 0 };
             std::uintptr_t targetNpcPtr{ 0 };
             bool inInitFromNpc{ false };
         };
@@ -354,6 +366,27 @@ namespace Runtime
                 }
             }
             return false;
+        }
+
+        [[nodiscard]] std::string DescribeRootChildren(RE::NiAVObject* a_root) noexcept
+        {
+            std::string out;
+            auto* node = a_root ? a_root->GetAsNiNode() : nullptr;
+            if (!node || !node->children || node->childrenSize == 0 || node->childrenSize > 128) {
+                return out;
+            }
+            for (std::uint16_t i = 0; i < node->childrenSize; ++i) {
+                const auto* child = node->children[i];
+                if (!child) continue;
+                const char* raw = child->name.c_str();
+                const std::string_view name = (raw && *raw) ? std::string_view{ raw } : std::string_view{ "<unnamed>" };
+                if (!out.empty()) out += ", ";
+                out += name;
+                if ((child->flags & 1ull) != 0) {
+                    out += "(culled)";
+                }
+            }
+            return out;
         }
 
         [[nodiscard]] bool FaceGenNodeHasHairGeometry(RE::NiAVObject* a_root, std::string& a_outSummary) noexcept
@@ -630,14 +663,24 @@ namespace Runtime
                 }
             }
 
-            // If the NPC only wears a spacesuit (no casual apparel underneath), enable suit+pack
-            // visibility on MenuActor while leaving the helmet bit clear.
-            if (wornSpacesuitBody && !wornCasualBody) {
-                MemberAt<std::uint32_t>(menuActor, kMenuActorRequestedApparelMaskOffset) = 0x05u;
+            // Choose the 5-bit apparel visibility mask: show casual body apparel (0x08) by
+            // default, or spacesuit + pack (0x05) when the NPC only wears a spacesuit. Leave
+            // MenuActor::visible (+0x580) at 0 so MenuPaperDoll::Update executes
+            // ApplyApparelVisibility once data3D exists in state 3.
+            const std::uint32_t desiredMask =
+                (wornSpacesuitBody && !wornCasualBody) ? kApparelMaskSpacesuitBody : kApparelMaskCasualBody;
+            g_hook.desiredApparelMask.store(desiredMask, std::memory_order_release);
+            g_hook.lastInvCount.store(static_cast<std::uint32_t>(totalItems), std::memory_order_release);
+            g_hook.lastWornCount.store(static_cast<std::uint32_t>(wornBodyItems), std::memory_order_release);
+
+            if (auto* proc = menuActor->currentProcess) {
+                if (auto* middleHigh = MemberAt<void*>(proc, 0x08)) {
+                    MemberAt<std::uint32_t>(middleHigh, kMiddleHighCachedApparelMaskOffset) = desiredMask;
+                }
             }
 
-            REX::DEBUG("[NpcPreviewStage] MenuActor outfit init: inv={} wornBody={} strippedHead={} suitOnly={}",
-                totalItems, wornBodyItems, headwearToUnequip.size(), wornSpacesuitBody && !wornCasualBody);
+            REX::DEBUG("[NpcPreviewStage] MenuActor outfit init: inv={} wornBody={} strippedHead={} mask=0x{:02X}",
+                totalItems, wornBodyItems, headwearToUnequip.size(), desiredMask);
         } catch (...) {
             REX::WARN("[NpcPreviewStage] exception while equipping NPC outfit on MenuActor");
         }
@@ -739,8 +782,13 @@ namespace Runtime
         m_state2Frames = 0;
         m_state2TotalFrames = 0;
         m_state3Frames = 0;
+        m_apparelWaitFrames = 0;
         m_nudgedState2 = false;
         m_hairRecoveryAttempted = false;
+        m_loggedStageReady = false;
+        g_hook.desiredApparelMask.store(kApparelMaskCasualBody, std::memory_order_release);
+        g_hook.lastInvCount.store(0, std::memory_order_release);
+        g_hook.lastWornCount.store(0, std::memory_order_release);
         m_capturedDefaultCam = false;
         m_hasLatchedAnchor = false;
         m_cameraApplied = false;
@@ -805,8 +853,13 @@ namespace Runtime
         m_state2Frames = 0;
         m_state2TotalFrames = 0;
         m_state3Frames = 0;
+        m_apparelWaitFrames = 0;
         m_nudgedState2 = false;
         m_hairRecoveryAttempted = false;
+        m_loggedStageReady = false;
+        g_hook.desiredApparelMask.store(kApparelMaskCasualBody, std::memory_order_release);
+        g_hook.lastInvCount.store(0, std::memory_order_release);
+        g_hook.lastWornCount.store(0, std::memory_order_release);
         m_capturedDefaultCam = false;
         m_hasLatchedAnchor = false;
         m_cameraApplied = false;
@@ -1047,8 +1100,16 @@ namespace Runtime
             }
         }
 
+        const std::uint32_t desiredMask = g_hook.desiredApparelMask.load(std::memory_order_acquire);
         if (preState == 3) {
             doll->rotation = kInitialPortraitYaw - m_yawOffset.load(std::memory_order_acquire);
+            if (preActor && GetRefData3D(preActor)) {
+                // Request the nonzero 5-bit apparel mask before MenuPaperDoll::Update so it runs
+                // ApplyApparelVisibility while data3D is live and un-culls the worn body outfit.
+                if (MemberAt<std::uint32_t>(preActor, kMenuActorVisibleApparelMaskOffset) != desiredMask) {
+                    MemberAt<std::uint32_t>(preActor, kMenuActorRequestedApparelMaskOffset) = desiredMask;
+                }
+            }
         }
 
         static REL::Relocation<void (*)(std::uintptr_t)> dollUpdate{ kMenuPaperDollUpdate };
@@ -1068,7 +1129,17 @@ namespace Runtime
         m_lastDollState = postState;
         if (postState == 3) {
             auto* scene = doll->scene;
+            auto* menuActor = doll->menuActor;
+            auto* data3D = GetRefData3D(menuActor);
             if (!m_sceneAttached) {
+                if (menuActor && data3D) {
+                    const auto visibleMask = MemberAt<std::uint32_t>(menuActor, kMenuActorVisibleApparelMaskOffset);
+                    if (visibleMask != desiredMask && m_apparelWaitFrames < kMaxApparelMaskWaitFrames) {
+                        MemberAt<std::uint32_t>(menuActor, kMenuActorRequestedApparelMaskOffset) = desiredMask;
+                        ++m_apparelWaitFrames;
+                        return;
+                    }
+                }
                 static REL::Relocation<void (*)(std::uintptr_t)> updateClearColor{ kMenuPaperDollUpdateClearColor };
                 ClearMenuScenes(a_menu);
                 PushMenuScene(a_menu, reinterpret_cast<std::uintptr_t>(&doll->scene));
@@ -1082,8 +1153,27 @@ namespace Runtime
                 m_stageState.store(PreviewStageState::kReady, std::memory_order_release);
             }
             ++m_state3Frames;
-            auto* data3D = GetRefData3D(doll->menuActor);
-            if (!m_hairRecoveryAttempted && m_state3Frames == kHairCheckFrame && doll->menuActor && data3D) {
+            if (!m_loggedStageReady && menuActor && data3D) {
+                m_loggedStageReady = true;
+                const auto visMask = MemberAt<std::uint32_t>(menuActor, kMenuActorVisibleApparelMaskOffset);
+                const auto reqMask = MemberAt<std::uint32_t>(menuActor, kMenuActorRequestedApparelMaskOffset);
+                std::uint32_t cachedMask = 0;
+                if (auto* proc = menuActor->currentProcess) {
+                    if (auto* middleHigh = MemberAt<void*>(proc, 0x08)) {
+                        cachedMask = MemberAt<std::uint32_t>(middleHigh, kMiddleHighCachedApparelMaskOffset);
+                    }
+                }
+                const auto rootChildren = DescribeRootChildren(data3D);
+                REX::INFO("[NpcPreviewStage] stage ready: npc=0x{:08X} inv={} worn={} mask=0x{:02X}/0x{:02X}/0x{:02X} root=[{}]",
+                    m_spawnedFormID,
+                    g_hook.lastInvCount.load(std::memory_order_relaxed),
+                    g_hook.lastWornCount.load(std::memory_order_relaxed),
+                    visMask,
+                    reqMask,
+                    cachedMask,
+                    rootChildren);
+            }
+            if (!m_hairRecoveryAttempted && m_state3Frames == kHairCheckFrame && menuActor && data3D) {
                 auto* npc = reinterpret_cast<RE::TESNPC*>(g_hook.targetNpcPtr);
                 if (NpcExpectsHair(npc)) {
                     std::string fgChildren;
@@ -1091,12 +1181,12 @@ namespace Runtime
                         m_hairRecoveryAttempted = true;
                         REX::INFO("[NpcPreviewStage] hair missing on MenuActor for npc=0x{:08X} (facegen=[{}]); requesting UpdateAppearance rebuild",
                             m_spawnedFormID, fgChildren);
-                        if (auto* proc = doll->menuActor->currentProcess) {
+                        if (auto* proc = menuActor->currentProcess) {
                             if (auto* middleHigh = MemberAt<void*>(proc, 0x08)) {
                                 MemberAt<std::uint16_t>(middleHigh, 0x582) |= 4u;
                             }
                         }
-                        doll->menuActor->UpdateAppearance(false, 0, true);
+                        menuActor->UpdateAppearance(false, 0, true);
                     }
                 }
             }

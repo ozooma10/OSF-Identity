@@ -83,8 +83,10 @@ namespace Runtime
         std::uint32_t m_state2Frames{ 0 };
         std::uint32_t m_state2TotalFrames{ 0 };
         std::uint32_t m_state3Frames{ 0 };
+        std::uint32_t m_apparelWaitFrames{ 0 };
         bool m_nudgedState2{ false };
         bool m_hairRecoveryAttempted{ false };
+        bool m_loggedStageReady{ false };
         RE::BSFixedString m_sceneName;
 
         // Portrait camera framing state (UI thread only)
