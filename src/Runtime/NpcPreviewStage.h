@@ -84,6 +84,7 @@ namespace Runtime
         std::uint32_t m_state2TotalFrames{ 0 };
         std::uint32_t m_state3Frames{ 0 };
         bool m_nudgedState2{ false };
+        bool m_hairRecoveryAttempted{ false };
         RE::BSFixedString m_sceneName;
 
         // Portrait camera framing state (UI thread only)
@@ -93,8 +94,9 @@ namespace Runtime
         RE::NiPoint3 m_camUp{ 0.0f, 0.0f, 1.0f };
         RE::NiPoint3 m_camRight{ -1.0f, 0.0f, 0.0f };
         bool m_hasLatchedAnchor{ false };
-        RE::NiPoint3 m_frameCenter{ 0.0f, 0.0f, 1.45f };
-        float m_frameRadius{ 0.44f };
+        RE::NiPoint3 m_frameCenter{ 0.0f, 0.0f, 0.95f };
+        float m_headFocusZ{ 1.56f };
+        float m_frameRadius{ 1.00f };
         bool m_cameraApplied{ false };
         float m_cachedPitch{ 0.0f };
         float m_cachedZoom{ 0.0f };

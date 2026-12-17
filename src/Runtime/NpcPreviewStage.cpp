@@ -4,14 +4,18 @@
 #include "Util/Log.h"
 
 #include "RE/A/Actor.h"
+#include "RE/B/BGSHeadPart.h"
+#include "RE/B/BGSOutfit.h"
 #include "RE/I/IMenu.h"
 #include "RE/M/MemoryManager.h"
 #include "RE/N/NiAVObject.h"
 #include "RE/N/NiCamera.h"
 #include "RE/N/NiNode.h"
 #include "RE/P/PlayerCharacter.h"
+#include "RE/T/TESBoundObject.h"
 #include "RE/T/TESForm.h"
 #include "RE/T/TESNPC.h"
+#include "RE/T/TESObjectARMO.h"
 #include "RE/T/TESObjectREFR.h"
 #include "REL/ASM.h"
 #include "REL/Relocation.h"
@@ -23,10 +27,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <numbers>
+#include <string>
+#include <string_view>
 
 namespace Runtime
 {
@@ -42,6 +49,7 @@ namespace Runtime
         constexpr REL::ID kActorInitFromNpc{ 100449 };
         constexpr REL::ID kShouldAttachRefInCell{ 62690 };
         constexpr REL::ID kActorFinalizeMenu3D{ 1015336 };
+        constexpr REL::ID kDrainQueuedEquips{ 102390 };         // 0x1419fa5d0 (AIProcess::DrainQueuedEquips)
         constexpr REL::ID kApplyObjectTemplate{ 41662 };
         constexpr REL::ID kIMenuPushScene{ 44195 };
         constexpr REL::ID kIMenuClearScenes{ 91357 };
@@ -155,16 +163,21 @@ namespace Runtime
         constexpr std::ptrdiff_t kIMenuScenesOffset = 0x98;
         constexpr std::ptrdiff_t kActorLoadStateByteOffset = 0xFC;
         constexpr std::ptrdiff_t kNpcTemplateCountOffset = 0x70;
+        constexpr std::ptrdiff_t kArmoBipedSlotsOffset = 0x208; // BGSBipedObjectForm::bipedObjectSlots (1.16.244)
+        constexpr std::uint64_t kHeadwearBipedMask = (1ull << 1) | (1ull << 4) | (1ull << 36);
+        constexpr std::uint64_t kBodyApparelBipedMask = (1ull << 3) | (1ull << 5);
+        constexpr std::uint32_t kState2FallbackNudgeFrames = 90;
+        constexpr std::uint32_t kHairCheckFrame = 18;
 
         // Right-side 3D portrait aperture matching IdentityPanel.as:
-        // Left sidebar occupies [0..692], 3D stage occupies [692..1920] x [0..1080].
+        // Left sidebar occupies [0..700], 3D stage occupies [700..1920] x [0..1080].
         constexpr float kStageW = 1920.0f;
         constexpr float kStageH = 1080.0f;
         constexpr float kStageAspect = kStageW / kStageH;
-        constexpr float kApertureX0 = 720.0f;
-        constexpr float kApertureY0 = 54.0f;
-        constexpr float kApertureW = 1172.0f;
-        constexpr float kApertureH = 972.0f;
+        constexpr float kApertureX0 = 728.0f;
+        constexpr float kApertureY0 = 44.0f;
+        constexpr float kApertureW = 1160.0f;
+        constexpr float kApertureH = 932.0f;
         constexpr float kApertureCenterU = (kApertureX0 + kApertureW * 0.5f) / kStageW;
         constexpr float kApertureCenterV = (kApertureY0 + kApertureH * 0.5f) / kStageH;
         constexpr float kApertureFracW = kApertureW / kStageW;
@@ -173,13 +186,16 @@ namespace Runtime
         constexpr std::uint64_t kSwitchDebounceMs = 120;
         constexpr std::uint32_t kMaxLoadWaitFrames = 360;
         constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
-        constexpr float kInitialPortraitYaw = 0.14f;
-        constexpr float kBasePitchRad = -0.04f;
+        // MenuPaperDoll spawns the actor facing +Y while its default NiCamera looks along +X,
+        // putting rotation=0 at a 90 deg left profile. Positive rotation turns clockwise from
+        // above (moving the front left), so -pi/2 faces the NPC directly toward the camera.
+        constexpr float kInitialPortraitYaw = -std::numbers::pi_v<float> * 0.5f;
+        constexpr float kBasePitchRad = -0.05f;
         constexpr float kMinPitchRad = -0.55f;
         constexpr float kMaxPitchRad = 0.45f;
         constexpr float kMinPitchOffset = kMinPitchRad - kBasePitchRad;
         constexpr float kMaxPitchOffset = kMaxPitchRad - kBasePitchRad;
-        constexpr float kPortraitFillRatio = 1.05f;
+        constexpr float kPortraitFillRatio = 1.06f;
 
         using DollVoidFn = void (*)(std::uintptr_t);
         using InitFromNpcFn = void (*)(std::uintptr_t, std::uintptr_t, std::uint8_t);
@@ -257,34 +273,92 @@ namespace Runtime
             }
         }
 
-        // Frame human/humanoid NPCs on a clean head-and-shoulders bust portrait by anchoring on
-        // the skeleton head/neck node, with graceful fallback to upper worldBound.
-        [[nodiscard]] bool ComputePortraitAnchor(RE::NiAVObject* a_root, RE::NiPoint3& a_outCenter, float& a_outRadius) noexcept
+        // Frame the full standing NPC body (head-to-toe) while recording C_Head Z so zooming in
+        // smoothly pans up onto the face and hair.
+        [[nodiscard]] bool ComputeBodyAnchor(
+            RE::NiAVObject* a_root,
+            RE::NiPoint3& a_outCenter,
+            float& a_outRadius,
+            float& a_outHeadZ) noexcept
         {
             if (!a_root) return false;
+            const float rootZ = IsFinitePoint(a_root->world.translate) ? a_root->world.translate.z : 0.0f;
+
             if (auto* head = a_root->GetObjectByName(RE::BSFixedString("C_Head"))) {
                 const auto& pos = head->world.translate;
                 if (IsFinitePoint(pos)) {
-                    a_outCenter = { pos.x, pos.y, pos.z - 0.14f };
-                    a_outRadius = 0.44f;
-                    return true;
-                }
-            }
-            if (auto* neck = a_root->GetObjectByName(RE::BSFixedString("C_Neck"))) {
-                const auto& pos = neck->world.translate;
-                if (IsFinitePoint(pos)) {
-                    a_outCenter = { pos.x, pos.y, pos.z - 0.04f };
-                    a_outRadius = 0.46f;
+                    const float topZ = pos.z + 0.24f;
+                    const float height = std::clamp(topZ - rootZ, 1.10f, 2.40f);
+                    a_outCenter = { pos.x, pos.y, rootZ + height * 0.50f };
+                    a_outRadius = std::clamp(height * 0.54f, 0.72f, 1.35f);
+                    a_outHeadZ = pos.z - 0.04f;
                     return true;
                 }
             }
             const auto rb = a_root->worldBound;
             if (IsFinitePoint(rb.center) && std::isfinite(rb.radius) && rb.radius >= 0.12f && rb.radius <= 12.0f) {
-                a_outCenter = { rb.center.x, rb.center.y, rb.center.z + rb.radius * 0.36f };
-                a_outRadius = std::clamp(rb.radius * 0.52f, 0.36f, 2.5f);
+                a_outCenter = rb.center;
+                a_outRadius = std::clamp(rb.radius, 0.65f, 2.5f);
+                a_outHeadZ = rb.center.z + rb.radius * 0.55f;
                 return true;
             }
             return false;
+        }
+
+        [[nodiscard]] bool ContainsASCIIFolded(const std::string_view a_haystack, const std::string_view a_needle) noexcept
+        {
+            if (a_needle.empty() || a_needle.size() > a_haystack.size()) return false;
+            for (std::size_t i = 0; i + a_needle.size() <= a_haystack.size(); ++i) {
+                bool match = true;
+                for (std::size_t j = 0; j < a_needle.size(); ++j) {
+                    const auto a = static_cast<unsigned char>(a_haystack[i + j]);
+                    const auto b = static_cast<unsigned char>(a_needle[j]);
+                    if (std::tolower(a) != std::tolower(b)) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) return true;
+            }
+            return false;
+        }
+
+        [[nodiscard]] bool NpcExpectsHair(RE::TESNPC* a_npc) noexcept
+        {
+            if (!a_npc) return false;
+            auto parts = a_npc->headParts.Lock();
+            for (const auto* part : *parts) {
+                if (part && part->type.get() == RE::BGSHeadPart::HeadPartType::kHair) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] bool FaceGenNodeHasHairGeometry(RE::NiAVObject* a_root, std::string& a_outSummary) noexcept
+        {
+            a_outSummary.clear();
+            if (!a_root) return false;
+            auto* fgObj = a_root->GetObjectByName(RE::BSFixedString("BSFaceGenNiNodeSkinned"));
+            auto* fgNode = fgObj ? fgObj->GetAsNiNode() : nullptr;
+            if (!fgNode || !fgNode->children || fgNode->childrenSize == 0 || fgNode->childrenSize > 128) {
+                return false;
+            }
+            bool hasHair = false;
+            for (std::uint16_t i = 0; i < fgNode->childrenSize; ++i) {
+                const auto* child = fgNode->children[i];
+                if (!child) continue;
+                const char* raw = child->name.c_str();
+                const std::string_view name = raw ? std::string_view{ raw } : std::string_view{};
+                if (!name.empty()) {
+                    if (!a_outSummary.empty()) a_outSummary += ", ";
+                    a_outSummary += name;
+                    if (ContainsASCIIFolded(name, "hair") && !ContainsASCIIFolded(name, "facialhair")) {
+                        hasHair = true;
+                    }
+                }
+            }
+            return hasHair;
         }
 
         void ClearMenuScenes(RE::IMenu* a_menu)
@@ -327,6 +401,9 @@ namespace Runtime
             !Util::AddressTable::Offset(kActorInitFromNpc.id()) ||
             !Util::AddressTable::Offset(kShouldAttachRefInCell.id()) ||
             !Util::AddressTable::Offset(kActorFinalizeMenu3D.id()) ||
+            !Util::AddressTable::Offset(kDrainQueuedEquips.id()) ||
+            !Util::AddressTable::Offset(RE::ID::Actor::EquipItem.id()) ||
+            !Util::AddressTable::Offset(RE::ID::Actor::UpdateAppearance.id()) ||
             !Util::AddressTable::Offset(kIMenuPushScene.id()) ||
             !Util::AddressTable::Offset(kIMenuClearScenes.id()) ||
             !Util::AddressTable::Offset(kSceneState3Refresh.id()) ||
@@ -431,14 +508,54 @@ namespace Runtime
             return;
         }
 
-        const auto* doll = reinterpret_cast<const MenuPaperDollView*>(a_doll);
-        const auto* menuActor = doll->menuActor;
+        auto* doll = reinterpret_cast<MenuPaperDollView*>(a_doll);
+        auto* menuActor = doll->menuActor;
         if (!menuActor) {
             return;
         }
         g_hook.liveMenuActor.store(reinterpret_cast<std::uintptr_t>(menuActor), std::memory_order_release);
 
-        // Keep the NPC's own default outfit instead of copying the player's spacesuit/helmet.
+        // Equip the NPC's own default outfit (skipping pure headwear/helmets so face and hair
+        // remain unobstructed) and fall back to the race/NPC body skin so the entire body renders.
+        try {
+            if (auto* npc = reinterpret_cast<RE::TESNPC*>(g_hook.targetNpcPtr)) {
+                bool equippedBody = false;
+                if (auto* outfit = npc->defaultOutfit) {
+                    for (auto* item : outfit->outfitItems) {
+                        if (!item || item->GetFormType() != RE::FormType::kARMO) {
+                            continue;
+                        }
+                        const auto bipedMask = MemberAt<std::uint64_t>(item, kArmoBipedSlotsOffset);
+                        const bool pureHeadwear = (bipedMask & kHeadwearBipedMask) != 0 &&
+                                                  (bipedMask & kBodyApparelBipedMask) == 0;
+                        if (pureHeadwear) {
+                            continue;
+                        }
+                        if (auto* bound = item->As<RE::TESBoundObject>()) {
+                            menuActor->EquipItem(bound, false, true);
+                            if ((bipedMask & kBodyApparelBipedMask) != 0) {
+                                equippedBody = true;
+                            }
+                        }
+                    }
+                }
+                if (!equippedBody) {
+                    if (auto* skin = npc->GetSkin()) {
+                        menuActor->EquipItem(skin, false, true);
+                    }
+                }
+            }
+
+            // Drain queued equip ops synchronously (matching vanilla CopyPlayerInventory's tail)
+            // because the pausing menu suspends normal AI equip-queue processing.
+            if (menuActor->currentProcess) {
+                static REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*)> drainQueuedEquips{ kDrainQueuedEquips };
+                drainQueuedEquips(menuActor->currentProcess, menuActor);
+            }
+        } catch (...) {
+            REX::WARN("[NpcPreviewStage] exception while equipping NPC outfit on MenuActor");
+        }
+
         static REL::Relocation<void (*)(const RE::Actor*, std::uint8_t)> actorFinalize{ kActorFinalizeMenu3D };
         actorFinalize(menuActor, 1);
     }
@@ -477,11 +594,11 @@ namespace Runtime
             m_pitchOffset.store(next, std::memory_order_release);
         }
         if (std::isfinite(a_deltaZoom) && std::abs(a_deltaZoom) > 1e-5f) {
-            // Negative zooms out toward full body; positive zooms in close on the face.
+            // 0 = full standing body; positive zooms smoothly up onto the face and hair.
             const float next = std::clamp(
                 m_zoomOffset.load(std::memory_order_relaxed) + a_deltaZoom,
-                -1.35f,
-                0.85f);
+                -0.35f,
+                2.20f);
             m_zoomOffset.store(next, std::memory_order_release);
         }
     }
@@ -537,6 +654,7 @@ namespace Runtime
         m_state2TotalFrames = 0;
         m_state3Frames = 0;
         m_nudgedState2 = false;
+        m_hairRecoveryAttempted = false;
         m_capturedDefaultCam = false;
         m_hasLatchedAnchor = false;
         m_cameraApplied = false;
@@ -602,6 +720,7 @@ namespace Runtime
         m_state2TotalFrames = 0;
         m_state3Frames = 0;
         m_nudgedState2 = false;
+        m_hairRecoveryAttempted = false;
         m_capturedDefaultCam = false;
         m_hasLatchedAnchor = false;
         m_cameraApplied = false;
@@ -665,13 +784,15 @@ namespace Runtime
             needsCameraWrite = true;
         }
 
-        if (!m_hasLatchedAnchor || m_state3Frames <= 6 || (m_state3Frames & 15u) == 0u) {
+        if (!m_hasLatchedAnchor || m_state3Frames <= 10 || (m_state3Frames & 15u) == 0u) {
             RE::NiPoint3 anchor{};
             float radius = 0.0f;
-            if (ComputePortraitAnchor(data3D, anchor, radius)) {
-                if (!m_hasLatchedAnchor || m_state3Frames <= 6) {
+            float headZ = 0.0f;
+            if (ComputeBodyAnchor(data3D, anchor, radius, headZ)) {
+                if (!m_hasLatchedAnchor || m_state3Frames <= 10) {
                     m_frameCenter = anchor;
                     m_frameRadius = radius;
+                    m_headFocusZ = headZ;
                     m_hasLatchedAnchor = true;
                     needsCameraWrite = true;
                 }
@@ -686,7 +807,7 @@ namespace Runtime
         const float zoom = m_zoomOffset.load(std::memory_order_acquire);
         if (!m_cameraApplied || std::abs(zoom - m_cachedZoom) > 1e-5f) {
             m_cachedZoom = zoom;
-            m_cachedZoomScale = std::pow(0.55f, zoom);
+            m_cachedZoomScale = std::pow(0.50f, zoom);
             needsCameraWrite = true;
         }
         if (std::abs(tanHalfX - m_cachedTanHalfX) > 1e-4f || std::abs(tanHalfY - m_cachedTanHalfY) > 1e-4f) {
@@ -721,11 +842,12 @@ namespace Runtime
 
         const float distForH = m_frameRadius / std::max(0.05f, tanHalfY * aperHalfNdcH * kPortraitFillRatio);
         const float distForW = m_frameRadius / std::max(0.05f, tanHalfX * aperHalfNdcW * kPortraitFillRatio);
-        const float dist = std::clamp(std::max(distForH, distForW) * m_cachedZoomScale, 0.42f, 8.0f);
+        const float dist = std::clamp(std::max(distForH, distForW) * m_cachedZoomScale, 0.55f, 8.0f);
 
-        // Gently shift look target downward as user zooms out so full body stays centered cleanly.
-        const float bodyDrop = zoom < 0.0f ? (-zoom * 0.32f) : 0.0f;
-        const RE::NiPoint3 focus{ m_frameCenter.x, m_frameCenter.y, m_frameCenter.z - bodyDrop };
+        // At zoom=0 frame the full standing body; as user zooms in, pan smoothly up to the face.
+        const float headBlend = std::clamp(zoom / 1.6f, 0.0f, 1.0f);
+        const float focusZ = m_frameCenter.z + (m_headFocusZ - m_frameCenter.z) * headBlend;
+        const RE::NiPoint3 focus{ m_frameCenter.x, m_frameCenter.y, focusZ };
 
         const float shiftRight = targetNdcX * dist * tanHalfX;
         const float shiftUp = targetNdcY * dist * tanHalfY;
@@ -822,7 +944,9 @@ namespace Runtime
             if (GetRefData3D(preActor)) {
                 ++m_state2Frames;
                 auto& lsByte = MemberAt<std::uint8_t>(preActor, kActorLoadStateByteOffset);
-                if (!m_nudgedState2 && m_state2Frames >= 6 && (lsByte & 7u) != 3u) {
+                // Let human MenuActors reach loadedState==3 naturally so async hair/outfit
+                // attachments finish; only nudge as a fallback if a non-standard NPC stalls.
+                if (!m_nudgedState2 && m_state2Frames >= kState2FallbackNudgeFrames && (lsByte & 7u) != 3u) {
                     lsByte = static_cast<std::uint8_t>((lsByte & ~7u) | 3u);
                     m_nudgedState2 = true;
                 }
@@ -872,9 +996,27 @@ namespace Runtime
                 m_stageState.store(PreviewStageState::kReady, std::memory_order_release);
             }
             ++m_state3Frames;
+            auto* data3D = GetRefData3D(doll->menuActor);
+            if (!m_hairRecoveryAttempted && m_state3Frames == kHairCheckFrame && doll->menuActor && data3D) {
+                auto* npc = reinterpret_cast<RE::TESNPC*>(g_hook.targetNpcPtr);
+                if (NpcExpectsHair(npc)) {
+                    std::string fgChildren;
+                    if (!FaceGenNodeHasHairGeometry(data3D, fgChildren)) {
+                        m_hairRecoveryAttempted = true;
+                        REX::INFO("[NpcPreviewStage] hair missing on MenuActor for npc=0x{:08X} (facegen=[{}]); requesting UpdateAppearance rebuild",
+                            m_spawnedFormID, fgChildren);
+                        if (auto* proc = doll->menuActor->currentProcess) {
+                            if (auto* middleHigh = MemberAt<void*>(proc, 0x08)) {
+                                MemberAt<std::uint16_t>(middleHigh, 0x582) |= 4u;
+                            }
+                        }
+                        doll->menuActor->UpdateAppearance(false, 0, true);
+                    }
+                }
+            }
             UpdateCameraFraming(
                 reinterpret_cast<std::uintptr_t>(scene),
-                reinterpret_cast<std::uintptr_t>(GetRefData3D(doll->menuActor)));
+                reinterpret_cast<std::uintptr_t>(data3D));
         }
     }
 
