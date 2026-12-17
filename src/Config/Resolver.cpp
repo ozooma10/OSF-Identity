@@ -364,16 +364,27 @@ namespace Config
                 const RE::BSFixedString value{ layer.value };
                 auto valueCategory = category;
                 auto type = RE::AVMData::Type::kSimpleGroup;
+                bool resolvedEntry = false;
                 if (UsesComplexAvmGroup(layer.name)) {
                     RE::BSScrapArray<RE::BSFixedString> groups;
                     RE::BSFaceDB::GetCategoryValues(2, category, groups);
                     if (!groups.empty()) {
-                        valueCategory = groups[0];
                         type = RE::AVMData::Type::kComplexGroup;
+                        valueCategory = groups[0];
+                        for (const auto& group : groups) {
+                            if (RE::BSFaceDB::ResolveEntry(1, group, value, materialized.unk10)) {
+                                valueCategory = group;
+                                resolvedEntry = true;
+                                break;
+                            }
+                        }
                     }
                 }
+                if (!resolvedEntry && type == RE::AVMData::Type::kSimpleGroup) {
+                    resolvedEntry = RE::BSFaceDB::ResolveEntry(1, valueCategory, value, materialized.unk10);
+                }
 
-                if (!RE::BSFaceDB::ResolveEntry(1, valueCategory, value, materialized.unk10)) {
+                if (!resolvedEntry) {
                     ok = false;
                     AddIssue(a_result, "PostBlendFaceCustomization.LayersA.Value", layer.value, "avm_value_materialization_failed", std::format("value could not be materialized for layer '{}' through FaceDB {} group '{}'", layer.name, type == RE::AVMData::Type::kComplexGroup ? "complex" : "simple", valueCategory.c_str()));
                     continue;

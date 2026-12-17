@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -44,7 +45,7 @@ namespace Config
     {
         std::vector<std::string> packOrder;
         std::vector<std::string> disabledPacks;
-        std::map<std::string, NpcOverride> npcOverrides;
+        std::map<std::string, NpcOverride, std::less<>> npcOverrides;
 
         bool operator==(const ManagerConfig&) const = default;
 

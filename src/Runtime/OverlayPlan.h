@@ -261,9 +261,10 @@ namespace Runtime
             if (active || rebind.head || submit.head) return Clock::time_point{};
             auto earliest = Clock::time_point::max();
             for (ID id = ready.head; id; id = slots.at(id).next) {
-                const auto& req = slots.at(id).waiting.front();
-                if (!req.bindMaterial || req.nextSample <= now) return Clock::time_point{};
-                if (req.nextSample < earliest) earliest = req.nextSample;
+                for (const auto& req : slots.at(id).waiting) {
+                    if (!req.bindMaterial || req.nextSample <= now) return Clock::time_point{};
+                    if (req.nextSample < earliest) earliest = req.nextSample;
+                }
             }
             return earliest;
         }
@@ -331,8 +332,12 @@ namespace Runtime
             switch (result) {
             case Result::Wait:
                 if (slot.stage == Stage::Publish) slot.barrierArmed = true;
-                if (step.bindMaterial && now >= step.nextSample)
-                    slot.waiting.front().nextSample = now + std::chrono::milliseconds(50);
+                if (step.bindMaterial) {
+                    if (now >= step.nextSample) {
+                        slot.waiting.front().nextSample = now + std::chrono::milliseconds(50);
+                    }
+                    RotateWaitingFront(slot);
+                }
                 break;
             case Result::Submitted:
                 slot.stage = Stage::Compose;
@@ -355,7 +360,7 @@ namespace Runtime
                         slot.stage = slot.waiting.empty() ? Stage::Dormant : Stage::Submit;
                     }
                 }
-                active = 0;
+                if (active == step.id) active = 0;
                 break;
             case Result::Disable:
                 slot.stage = Stage::Disabled;
@@ -369,11 +374,13 @@ namespace Runtime
             case Result::Refreshed:
                 slot.waiting.front().bindMaterial = true;
                 slot.waiting.front().started = now;
+                RotateWaitingFront(slot);
                 break;
             case Result::Settling:
                 slot.waiting.front().previousFace = step.previousFace;
                 slot.waiting.front().firstSeen = now;
                 slot.waiting.front().nextSample = now + std::chrono::milliseconds(50);
+                RotateWaitingFront(slot);
                 break;
             case Result::Retry:
                 if (++slot.waiting.front().failures < maxAttempts) break;
@@ -414,16 +421,12 @@ namespace Runtime
         {
             if (!ready.head) return 0;
             if (now == Clock::time_point::max()) return ready.head;
-            const auto isDue = [&](ID id) noexcept {
-                const auto& req = slots.at(id).waiting.front();
-                return !req.bindMaterial || req.nextSample <= now;
-            };
-            if (isDue(ready.head)) return ready.head;
+            if (PromoteDueRequest(slots.at(ready.head), now)) return ready.head;
             ID prev = ready.head;
             ID curr = slots.at(prev).next;
             while (curr) {
                 auto& slot = slots.at(curr);
-                if (isDue(curr)) {
+                if (PromoteDueRequest(slot, now)) {
                     slots.at(prev).next = slot.next;
                     if (ready.tail == curr) ready.tail = prev;
                     slot.next = ready.head;
@@ -505,6 +508,33 @@ namespace Runtime
                 slot.next = 0;
                 Enqueue(id, slot);
             }
+        }
+
+        static void RotateWaitingFront(Slot& slot) noexcept
+        {
+            if (slot.waiting.size() > 1) {
+                std::rotate(slot.waiting.begin(), slot.waiting.begin() + 1, slot.waiting.end());
+            }
+        }
+
+        // Promote the first due request within `slot.waiting` to front() so a
+        // settling material bind cannot head-of-line block other clones sharing
+        // the same template.
+        static bool PromoteDueRequest(Slot& slot, Clock::time_point now) noexcept
+        {
+            if (slot.waiting.empty()) return false;
+            if (now == Clock::time_point::max()) return true;
+            const auto due = [now](const Request& req) noexcept {
+                return !req.bindMaterial || req.nextSample <= now;
+            };
+            if (due(slot.waiting.front())) return true;
+            for (auto it = slot.waiting.begin() + 1; it != slot.waiting.end(); ++it) {
+                if (due(*it)) {
+                    std::rotate(slot.waiting.begin(), it, it + 1);
+                    return true;
+                }
+            }
+            return false;
         }
 
         void Enqueue(ID id, Slot& slot)

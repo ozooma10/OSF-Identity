@@ -81,6 +81,9 @@ namespace
         }
         EXPECT(fileCount == 1);
 
+        const Config::ManagerConfig emptyCfg{};
+        EXPECT(emptyCfg.GetNpcOverride("Starfield.esm:00005983").mode == Config::NpcOverrideMode::kAuto);
+
         const auto loaded = Config::LoadManagerConfig(path);
         EXPECT(loaded.existed && loaded.loaded && !loaded.unsupportedVersion);
         EXPECT(loaded.config.packOrder.size() == 2);
@@ -433,6 +436,7 @@ namespace
         EXPECT(snap.rows[4].isHeader && snap.rows[4].title == "Elsewhere");
         EXPECT(!snap.rows[5].isHeader && snap.rows[5].title == "Amelia Earhart");
         EXPECT(snap.previewNpcFormID == 0x0029D488); // Sam selected first
+        EXPECT(vm.PreviewNpcFormID() == snap.previewNpcFormID);
         EXPECT(snap.attentionBanner.find("slider") != std::string::npos); // The list already says why
 
         // Hovering Sarah updates the 3D portrait target without leaving the list.
@@ -440,6 +444,7 @@ namespace
         snap = vm.BuildSnapshot();
         EXPECT(snap.mode == UI::ViewMode::kList);
         EXPECT(snap.previewNpcFormID == 0x00005983);
+        EXPECT(vm.PreviewNpcFormID() == snap.previewNpcFormID);
         EXPECT(snap.previewNpcName == "Sarah Morgan");
         EXPECT(snap.previewLookName == "Frontier Sarah");
         EXPECT(snap.attentionBanner.empty());
@@ -525,8 +530,10 @@ namespace
         EXPECT(snap.rows[1].rightTag == "#2");
 
         // Open Lovely Companions, move it higher in priority, then jump to its people.
+        EXPECT(vm.PreviewNpcFormID() == snap.previewNpcFormID);
         EXPECT(vm.HandleCommand("openRow", "1"));
         snap = vm.BuildSnapshot();
+        EXPECT(vm.PreviewNpcFormID() == snap.previewNpcFormID);
         EXPECT(snap.mode == UI::ViewMode::kDetail);
         EXPECT(snap.detailTitle == "Lovely Companions");
         EXPECT(vm.HandleCommand("clickChoice", "1")); // Move higher in priority

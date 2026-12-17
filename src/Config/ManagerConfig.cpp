@@ -219,7 +219,10 @@ namespace Config
 
     NpcOverride ManagerConfig::GetNpcOverride(const std::string_view a_canonicalKey) const
     {
-        if (const auto exact = npcOverrides.find(std::string(a_canonicalKey)); exact != npcOverrides.end()) {
+        if (npcOverrides.empty()) {
+            return {};
+        }
+        if (const auto exact = npcOverrides.find(a_canonicalKey); exact != npcOverrides.end()) {
             return exact->second;
         }
         for (const auto& [key, value] : npcOverrides) {
@@ -560,20 +563,16 @@ namespace Config
         if (m_path.empty()) {
             return;
         }
-        PTP_WORK workToSubmit = nullptr;
-        {
-            const std::scoped_lock lock{ m_mutex };
-            if (m_stopping || !m_work) {
-                return;
-            }
-            m_pending = std::move(a_config);
-            if (!m_writing) {
-                m_writing = true;
-                workToSubmit = static_cast<PTP_WORK>(m_work);
-            }
+        const std::scoped_lock lock{ m_mutex };
+        if (m_stopping || !m_work) {
+            return;
         }
-        if (workToSubmit) {
-            ::SubmitThreadpoolWork(workToSubmit);
+        m_pending = std::move(a_config);
+        if (!m_writing) {
+            m_writing = true;
+            // Submit while holding m_mutex so ~AsyncManagerConfigWriter cannot
+            // close m_work concurrently before submission completes.
+            ::SubmitThreadpoolWork(static_cast<PTP_WORK>(m_work));
         }
     }
 

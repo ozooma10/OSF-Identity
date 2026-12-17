@@ -345,10 +345,14 @@ namespace Config
             return result;
         }
 
+        auto normalizedPacksRoot = absPacksRoot.lexically_normal();
+        if (!normalizedPacksRoot.has_filename() && normalizedPacksRoot.has_parent_path()) {
+            normalizedPacksRoot = normalizedPacksRoot.parent_path();
+        }
         PresetsRootState presetsRoot{
             .configuredRoot = !a_chargenPresetsRoot.empty()
                 ? a_chargenPresetsRoot
-                : (absPacksRoot.lexically_normal().parent_path().parent_path().parent_path() / L"Chargen" / L"Presets")
+                : (normalizedPacksRoot.parent_path().parent_path().parent_path() / L"Chargen" / L"Presets")
         };
 
         std::vector<DirEntry> packDirectories;

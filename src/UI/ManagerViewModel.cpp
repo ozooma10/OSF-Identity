@@ -388,6 +388,79 @@ namespace UI
         }
     }
 
+    std::size_t ManagerViewModel::DetailChoiceCount() const
+    {
+        if (m_mode != ViewMode::kDetail) {
+            return 0;
+        }
+        if (m_tab == ManagerTab::kPeople) {
+            for (const auto& npc : m_data.catalog.npcs) {
+                if (!Util::EqualsASCIIFolded(npc.canonicalKey, m_detailNpcKey)) {
+                    continue;
+                }
+                std::size_t total = 1; // toggleTechnical
+                if (npc.targetResolved) {
+                    total += npc.candidates.size() + 1; // candidates + Original look
+                    if (npc.effectiveOverride.mode != Config::NpcOverrideMode::kAuto) {
+                        ++total; // Automatic
+                    }
+                }
+                return total;
+            }
+            return 0;
+        }
+        for (const auto& pack : m_data.catalog.packs) {
+            if (Util::EqualsASCIIFolded(pack.id, m_detailPackID)) {
+                return 5 + (m_data.config.packOrder.empty() ? 0u : 1u);
+            }
+        }
+        return 0;
+    }
+
+    std::uint32_t ManagerViewModel::PreviewNpcFormID() const
+    {
+        if (m_mode == ViewMode::kList) {
+            if (m_tab == ManagerTab::kPeople) {
+                const auto flat = BuildPeopleFlatList();
+                std::size_t selCount = 0;
+                for (const auto& entry : flat) {
+                    if (!entry.isHeader) ++selCount;
+                }
+                if (selCount == 0) {
+                    return 0;
+                }
+                const auto selItem = std::min(m_selectedItem, selCount - 1);
+                const auto selFlat = SelectableIndexToFlat(flat, selItem);
+                if (selFlat < flat.size() && !flat[selFlat].isHeader) {
+                    const auto& npc = m_data.catalog.npcs[flat[selFlat].dataIndex];
+                    return npc.targetResolved ? npc.runtimeFormID : 0u;
+                }
+                return 0;
+            }
+            const auto packCount = m_data.catalog.packs.size();
+            if (packCount == 0) {
+                return 0;
+            }
+            const auto selItem = std::min(m_selectedItem, packCount - 1);
+            return FeaturedNpcForPack(m_data.catalog, m_data.catalog.packs[selItem].id);
+        }
+
+        if (m_tab == ManagerTab::kPeople) {
+            for (const auto& npc : m_data.catalog.npcs) {
+                if (Util::EqualsASCIIFolded(npc.canonicalKey, m_detailNpcKey)) {
+                    return npc.targetResolved ? npc.runtimeFormID : 0u;
+                }
+            }
+            return 0;
+        }
+        for (const auto& pack : m_data.catalog.packs) {
+            if (Util::EqualsASCIIFolded(pack.id, m_detailPackID)) {
+                return FeaturedNpcForPack(m_data.catalog, pack.id);
+            }
+        }
+        return 0;
+    }
+
     void ManagerViewModel::ClampChoiceWindow()
     {
         if (m_mode != ViewMode::kDetail) {
@@ -395,8 +468,7 @@ namespace UI
             m_choiceOffset = 0;
             return;
         }
-        const auto snap = BuildSnapshot();
-        const auto total = snap.choiceTotal;
+        const auto total = DetailChoiceCount();
         if (total == 0) {
             m_choiceSelected = 0;
             m_choiceOffset = 0;
@@ -501,7 +573,7 @@ namespace UI
 
         Refresh();
         if (triggerPreviewSync && m_callbacks.onPreviewAppearanceChanged) {
-            const auto afterPreviewID = BuildSnapshot().previewNpcFormID;
+            const auto afterPreviewID = PreviewNpcFormID();
             if (afterPreviewID != 0) {
                 m_callbacks.onPreviewAppearanceChanged(afterPreviewID);
             }
@@ -637,7 +709,7 @@ namespace UI
                 }
             } else {
                 const auto visible = VisibleDetailChoiceLimit();
-                const auto total = BuildSnapshot().choiceTotal;
+                const auto total = DetailChoiceCount();
                 if (total <= visible) return false;
                 const auto maxOff = total - visible;
                 const auto next = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
@@ -677,7 +749,7 @@ namespace UI
                     return true;
                 }
             } else {
-                const auto total = BuildSnapshot().choiceTotal;
+                const auto total = DetailChoiceCount();
                 if (total == 0) return false;
                 const auto next = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
                     static_cast<std::ptrdiff_t>(m_choiceSelected) + delta,
@@ -734,7 +806,7 @@ namespace UI
             int idx = 0;
             if (m_mode == ViewMode::kDetail && ParseInt(a_arg, idx) && idx >= 0) {
                 const auto next = static_cast<std::size_t>(idx);
-                if (next != m_choiceSelected && next < BuildSnapshot().choiceTotal) {
+                if (next != m_choiceSelected && next < DetailChoiceCount()) {
                     m_choiceSelected = next;
                     m_feedback.clear();
                     m_changed = true;
@@ -748,7 +820,7 @@ namespace UI
             int idx = 0;
             if (m_mode == ViewMode::kDetail && ParseInt(a_arg, idx) && idx >= 0) {
                 const auto next = static_cast<std::size_t>(idx);
-                if (next < BuildSnapshot().choiceTotal) {
+                if (next < DetailChoiceCount()) {
                     m_choiceSelected = next;
                     ClampChoiceWindow();
                     return ExecuteChoice(next);

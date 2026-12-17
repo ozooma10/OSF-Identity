@@ -159,6 +159,7 @@ namespace UI
         bool HandleCommand(std::string_view a_command, std::string_view a_arg = {});
         [[nodiscard]] bool ConsumeChanged() noexcept;
         [[nodiscard]] bool IsChanged() const noexcept { return m_changed; }
+        [[nodiscard]] std::uint32_t PreviewNpcFormID() const;
         [[nodiscard]] ManagerViewSnapshot BuildSnapshot() const;
 
     private:
@@ -177,6 +178,7 @@ namespace UI
         [[nodiscard]] std::vector<FlatEntry> BuildPeopleFlatList() const;
         [[nodiscard]] std::size_t SelectableListCount() const;
         [[nodiscard]] std::size_t SelectableIndexToFlat(const std::vector<FlatEntry>& a_flat, std::size_t a_sel) const;
+        [[nodiscard]] std::size_t DetailChoiceCount() const;
 
         void ClampListWindow();
         void ClampChoiceWindow();

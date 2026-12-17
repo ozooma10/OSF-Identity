@@ -297,7 +297,7 @@ namespace UI
                         {
                             const std::scoped_lock lock{ m_lock };
                             handled = m_viewModel.HandleCommand(cmd ? cmd : "", arg ? arg : "");
-                            previewID = m_viewModel.BuildSnapshot().previewNpcFormID;
+                            previewID = m_viewModel.PreviewNpcFormID();
                         }
                         SyncAndSelectPreview(previewID);
                         *a_params.ret = Value(handled);
@@ -473,7 +473,7 @@ namespace UI
                         .details = BoundKeyName("YButton")
                     };
                     m_viewModel.SetData(CaptureDataSource());
-                    initialPreview = m_viewModel.BuildSnapshot().previewNpcFormID;
+                    initialPreview = m_viewModel.PreviewNpcFormID();
                 }
                 SyncAndSelectPreview(initialPreview);
             }

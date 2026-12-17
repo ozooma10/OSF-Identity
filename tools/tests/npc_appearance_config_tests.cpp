@@ -261,6 +261,35 @@ int main()
             "sleeping material wakes cleanly once nextSample elapses");
         plan.Finish(step, R::Applied, wake);
         Check(!plan.Pending(), "material throttle queue drains cleanly");
+
+        // Same-template clones must not head-of-line block behind an earlier clone's
+        // 400 ms material settle timer.
+        const Plan::Binding cloneA{ 31, 0xFF000031, 1, 310, 311 };
+        const Plan::Binding cloneB{ 32, 0xFF000032, 1, 320, 321 };
+        plan.Observe(cloneA, true);
+        plan.Observe(cloneB, true);
+        step = plan.TakeReady(wake).value();
+        Check(step.actor == cloneA && !step.bindMaterial, "first shared-template clone refreshes first");
+        plan.Finish(step, R::Refreshed, wake);
+        step = plan.TakeReady(wake).value();
+        Check(step.actor == cloneB && !step.bindMaterial,
+            "second shared-template clone refreshes immediately while first awaits material");
+        plan.Finish(step, R::Refreshed, wake);
+        step = plan.TakeReady(wake).value();
+        Check(step.actor == cloneA && step.bindMaterial, "first clone begins settling after queue rotates");
+        step.previousFace = 101;
+        plan.Finish(step, R::Settling, wake);
+        step = plan.TakeReady(wake).value();
+        Check(step.actor == cloneB && step.bindMaterial, "second clone begins settling without waiting 50ms for first");
+        step.previousFace = 102;
+        plan.Finish(step, R::Settling, wake);
+        Check(!plan.TakeReady(wake + std::chrono::milliseconds(10)) &&
+              plan.NextDispatchTime(wake) == wake + std::chrono::milliseconds(50),
+            "pump sleeps once all shared-template clones are settling");
+        const auto wake2 = wake + std::chrono::milliseconds(50);
+        plan.Finish(plan.TakeReady(wake2).value(), R::Applied, wake2);
+        plan.Finish(plan.TakeReady(wake2).value(), R::Applied, wake2);
+        Check(!plan.Pending(), "shared-template settling clones drain cleanly");
     }
     {
         using Plan = Runtime::OverlayPlan;
@@ -642,6 +671,11 @@ int main()
               distPack->assignments[1].presetPath.filename() == "Example Andreja.npc" &&
               distPack->assignments[1].referencedPreset == "Subfolder/Example Andreja.npc",
           "valid .ref files resolve relative to SFSE/Plugins/Chargen/Presets (including nested and BOM)");
+
+    const auto distTrailing = Config::DiscoverPacks(distPacks / "");
+    const auto* distTrailingPack = FindPack(distTrailing, "Example Dist");
+    Check(distTrailing.issues.empty() && distTrailingPack && distTrailingPack->assignments.size() == 2,
+          "trailing slash on packs root still derives SFSE/Plugins/Chargen/Presets cleanly");
 
     const auto refIssuesPacks = root / "ref-issues-packs";
     Write(refIssuesPacks / "Bad Refs" / "00005983.ref", "Example Sarah.json\n");

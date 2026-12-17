@@ -433,10 +433,12 @@ namespace Config
             // Build candidate evaluation order: pinned pack first (if enabled), then configured pack order.
             std::vector<std::size_t> evalOrder;
             evalOrder.reserve(npcEntry.candidates.size());
+            std::optional<std::size_t> pinnedIdx;
             if (npcOverride.mode == NpcOverrideMode::kPack && !npcOverride.pack.empty()) {
                 for (std::size_t i = 0; i < npcEntry.candidates.size(); ++i) {
                     if (Util::EqualsASCIIFolded(npcEntry.candidates[i].packID, npcOverride.pack) &&
                         !a_config.IsPackDisabled(npcEntry.candidates[i].packID)) {
+                        pinnedIdx = i;
                         evalOrder.push_back(i);
                         break;
                     }
@@ -447,7 +449,7 @@ namespace Config
                     npcEntry.candidates[i].status = CandidateStatus::kDisabledByPack;
                     continue;
                 }
-                if (std::ranges::find(evalOrder, i) == evalOrder.end()) {
+                if (!pinnedIdx || *pinnedIdx != i) {
                     evalOrder.push_back(i);
                 }
             }
