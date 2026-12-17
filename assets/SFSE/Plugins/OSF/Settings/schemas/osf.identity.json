@@ -3,12 +3,12 @@
   "version": "1.0.0",
   "expectedSettingsVersion": "1.3.1",
   "title": "OSF Identity",
-  "description": "Inspect installed appearance packs, resolve NPC conflicts, and switch or revert NPC looks live in game.",
+  "description": "Change how NPCs look.",
   "menus": {
     "manager": {
       "title": "Identity Manager",
       "menu": "OSFIdentityManagerMenu",
-      "description": "View installed packs, overwritten NPCs, active presets, conflicts, and diagnostics."
+      "description": "Pick NPC looks and set pack order."
     }
   },
   "groups": {
@@ -18,7 +18,7 @@
         "id": "openManager",
         "label": "Identity Manager",
         "button": "Open",
-        "hint": "Inspect installed appearance packs, resolve conflicts, switch presets, or revert NPCs to vanilla."
+        "hint": "Pick NPC looks and set pack order."
       }
     ]
   },

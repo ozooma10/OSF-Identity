@@ -152,9 +152,9 @@ namespace Integration
                     .modId = kModId,
                     .id = "runtime-disabled",
                     .severity = OSFSettings::API::Diagnostics::Severity::Error,
-                    .title = "OSF Identity runtime protection unavailable",
+                    .title = "OSF Identity is not running",
                     .impact = detail.c_str(),
-                    .nextSteps = "Check OSF Identity.log and verify that OSF Identity and Address Library match your Starfield version."
+                    .nextSteps = "Check that OSF Identity and Address Library match your Starfield version."
                 });
                 return;
             }
@@ -174,11 +174,9 @@ namespace Integration
             }
 
             if (errorCount > 0 || warningCount > 0) {
-                const auto title = std::format("{} pack or preset issue{} detected",
+                const auto title = std::format("{} pack problem{}",
                     errorCount + warningCount,
                     (errorCount + warningCount) == 1 ? "" : "s");
-                const auto impact = std::format("{} error(s) and {} warning(s) were skipped during pack scan. Affected NPCs fall back to the next pack or keep their vanilla look.",
-                    errorCount, warningCount);
                 g_diagnostics.Report(OSFSettings::API::Diagnostics::Issue{
                     .modId = kModId,
                     .id = "scan-issues",
@@ -186,8 +184,8 @@ namespace Integration
                         ? OSFSettings::API::Diagnostics::Severity::Error
                         : OSFSettings::API::Diagnostics::Severity::Warning,
                     .title = title.c_str(),
-                    .impact = impact.c_str(),
-                    .nextSteps = "Open OSF Identity Manager (from Home or this page) and check the Issues tab for exact fixes."
+                    .impact = "Affected NPCs use the next pack or keep their original look.",
+                    .nextSteps = "Open Identity Manager and look for the packs and people marked in amber."
                 });
             }
         } catch (...) {

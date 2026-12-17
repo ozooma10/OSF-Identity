@@ -54,10 +54,10 @@ namespace
         } else {
             auto* set3dSource = RE::RuntimeComponentDBFactory::ReferenceSet3d::GetEventSource();
             if (!set3dSource) {
-                runtimeWarning = "Failed to acquire ReferenceSet3d event source; NPC appearances left untouched.";
+                runtimeWarning = "Identity couldn't start, so NPCs keep their original looks. See OSF Identity.log.";
                 REX::WARN("[PackScanner] failed to get ReferenceSet3d event source");
             } else if (!Runtime::InstallFaceSaveGuard()) {
-                runtimeWarning = "Save protection hook unavailable for this Starfield/Address Library version; NPC appearances left untouched.";
+                runtimeWarning = "Identity doesn't support this Starfield or Address Library version, so NPCs keep their original looks.";
                 REX::ERROR("[PackScanner] save protection unavailable; leaving NPCs untouched");
             } else {
                 auto& runtime = Runtime::GetOverlayRuntime();
@@ -66,7 +66,7 @@ namespace
                 // so live switching inside the Manager UI works immediately.
                 auto assignmentsCopy = scan.assignments;
                 if (!runtime.Arm(std::move(assignmentsCopy), hasAnyPacks)) {
-                    runtimeWarning = "Failed to arm overlay runtime.";
+                    runtimeWarning = "Identity couldn't start, so NPCs keep their original looks. See OSF Identity.log.";
                     REX::WARN("[PackScanner] failed to arm overlay runtime");
                 } else {
                     set3dSource->RegisterSink(Events::ReferenceSet3dEventHandler::GetSingleton());
