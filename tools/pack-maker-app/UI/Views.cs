@@ -91,9 +91,9 @@ namespace PackMaker.UI
         {
             var source = session.FindPreset(Entry.Source);
             newer = Newer(source);
-            From = source != null ? $"From {source.Folder}" : Entry.Source.Length > 0 ? "The original isn't in your mod list" : "";
+            From = source != null ? $"From {source.Folder}" : Entry.Source.Length > 0 ? "Original not in your mod list" : "";
             var needs = session.Needs.For(Entry);
-            NeedsText = Entry.Error != null ? "" : needs.Count == 0 ? "Nothing extra" : string.Join(", ", needs.Select(n => n.Name));
+            NeedsText = Entry.Error != null ? "" : needs.Count == 0 ? "None" : string.Join(", ", needs.Select(n => n.Name));
             NeedsList = string.Join("\n", needs.Select(n => n.Name));
             Notes = MakeNotes(needs).ToList();
             Changed();
@@ -109,15 +109,15 @@ namespace PackMaker.UI
 
         IEnumerable<Note> MakeNotes(List<Need> needs)
         {
-            if (Entry.Error != null) yield return new Note { IsProblem = true, Title = "Identity can't use this preset", Text = Entry.Error };
+            if (Entry.Error != null) yield return new Note { IsProblem = true, Title = "Can't use this preset", Text = Entry.Error };
 
             if (newer != null)
                 yield return new Note
                 {
                     IsProblem = true,
-                    Title = "There's a newer version",
-                    Text = $"“{PresetName}” changed after it was added here.",
-                    ActionLabel = "Use the newer version",
+                    Title = "Preset file changed",
+                    Text = "This pack still has the old version.",
+                    ActionLabel = "Update",
                     Action = () =>
                     {
                         Entry.Preset = newer!.Preset;
@@ -129,7 +129,7 @@ namespace PackMaker.UI
                 };
 
             foreach (var need in needs.Where(n => n.Problem != null))
-                yield return new Note { IsProblem = true, Title = "This won't show in your game", Text = $"{need.Problem}, and this look needs it for {need.For}." };
+                yield return new Note { IsProblem = true, Title = "Missing requirement", Text = $"{need.Problem}. Needed for {need.For}." };
 
             var preset = Entry.Preset;
             if (preset == null) yield break;
@@ -143,10 +143,10 @@ namespace PackMaker.UI
                 yield return new Note
                 {
                     IsProblem = unused,
-                    Title = unused ? "Players would need a face slider mod" : "This face uses modded sliders",
+                    Title = unused ? "Unused modded sliders" : "Modded sliders",
                     Text = unused
-                        ? "The preset lists sliders from a mod but doesn't use them. Removing them won't change the face."
-                        : $"Players need {mod} to see this look. You can remove the sliders instead, but the face will change.",
+                        ? "These make players install a face slider mod. Removing them won't change the face."
+                        : $"Requires {mod}. Removing the sliders changes the face.",
                     ActionLabel = "Remove sliders",
                     Action = () =>
                     {
@@ -160,8 +160,8 @@ namespace PackMaker.UI
                 yield return new Note
                 {
                     Title = "Sliders removed",
-                    Text = "Players don't need a face slider mod for this look.",
-                    ActionLabel = "Put them back",
+                    Text = "No face slider mod needed.",
+                    ActionLabel = "Undo",
                     Action = () =>
                     {
                         Entry.Preset = beforeRemoval;
@@ -174,10 +174,10 @@ namespace PackMaker.UI
             {
                 var others = packs.Where(p => !p.Equals(OwnerName(), StringComparison.OrdinalIgnoreCase)).ToList();
                 if (others.Count > 0)
-                    yield return new Note { Title = "Another pack changes them too", Text = $"{string.Join(", ", others)} {(others.Count == 1 ? "is" : "are")} on in MO2. The Identity menu in game lets you choose which look to use." };
+                    yield return new Note { Title = "Also in another pack", Text = $"{string.Join(", ", others)}. Choose which to use in the in-game Identity menu." };
             }
-            if (!preset.HasBody) yield return new Note { Title = "No body shape", Text = "This preset was saved without one, so they'll get the default body." };
-            if (preset.Repairs.Count > 0) yield return new Note { Title = "Fixed for you", Text = $"Identity wouldn't have accepted this file, so Pack Maker {string.Join(", ", preset.Repairs)}. The look is the same." };
+            if (!preset.HasBody) yield return new Note { Title = "No body shape", Text = "The NPC will get the default body." };
+            if (preset.Repairs.Count > 0) yield return new Note { Title = "Preset repaired", Text = $"{MainWindow.Sentence(string.Join(", ", preset.Repairs))}. The look is unchanged." };
         }
 
         public Func<string> OwnerName = () => "";
@@ -227,7 +227,7 @@ namespace PackMaker.UI
             set { Pack.Name = value; Edit(); }
         }
         public string Title => Pack.Name.Trim().Length > 0 ? Pack.Name : "Unnamed pack";
-        public string Summary => (Entries.Count == 0 ? "Nobody yet" : Entries.Count == 1 ? "1 person" : $"{Entries.Count} people") + (IsDirty ? ", not saved" : "");
+        public string Summary => (Entries.Count == 0 ? "Empty" : Entries.Count == 1 ? "1 NPC" : $"{Entries.Count} NPCs") + (IsDirty ? ", unsaved" : "");
         public string? NameProblem => Person.PackNameProblem(Pack.Name);
         public bool HasNameProblem => NameProblem != null;
         public override string ToString() => Title;
@@ -278,11 +278,11 @@ namespace PackMaker.UI
         public string Status()
         {
             if (Problem != null) return Problem;
-            if (IsDirty) return Entries.Count == 0 && !Pack.IsSaved ? "" : "Not saved yet.";
+            if (IsDirty) return Entries.Count == 0 && !Pack.IsSaved ? "" : "Unsaved changes.";
             string mod = Pack.ModName;
-            return !session.Mo2.IsModKnown(mod) ? $"Saved. To use it, close this window, press F5 in MO2 and tick “{mod}”."
-                : !session.Mo2.IsModEnabled(mod) ? $"Saved. To use it, tick “{mod}” in MO2."
-                : "Saved. Restart Starfield to see the latest version.";
+            return !session.Mo2.IsModKnown(mod) ? $"Saved. Close Pack Maker, press F5 in MO2, and enable “{mod}”."
+                : !session.Mo2.IsModEnabled(mod) ? $"Saved. Enable “{mod}” in MO2."
+                : "Saved. Restart Starfield to see the changes.";
         }
     }
 
@@ -314,7 +314,7 @@ namespace PackMaker.UI
         public string Name => Path.GetFileNameWithoutExtension(FileName);
         public string From { get; }
         public bool IsUsable => Preset != null;
-        public string PersonText => person?.Name ?? "Choose a person";
+        public string PersonText => person?.Name ?? "Choose an NPC";
         public bool Replaces => person != null && inPack(person);
 
         public bool IsTicked

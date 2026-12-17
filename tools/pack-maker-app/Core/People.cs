@@ -56,11 +56,11 @@ namespace PackMaker.Core
         /// <summary>Why a pack can't have this name, or null if it can.</summary>
         public static string? PackNameProblem(string name)
         {
-            if (name.Trim().Length == 0) return "Give the pack a name.";
+            if (name.Trim().Length == 0) return "Enter a pack name.";
             if (name != name.Trim() || name.StartsWith(".") || name.EndsWith(".")) return "The name can't start or end with a space or a dot.";
             // The plugin reads folder names in the system code page, so stay within plain ASCII.
             if (name.Any(c => c < 0x20 || c > 0x7E || "<>:\"/\\|?*".IndexOf(c) >= 0)) return "Use only plain letters, numbers, spaces and simple punctuation in the name.";
-            if (name.Length > 100) return "That name is too long.";
+            if (name.Length > 100) return "The name is too long.";
             return Reserved.IsMatch(name) ? "Windows doesn't allow that name." : null;
         }
     }

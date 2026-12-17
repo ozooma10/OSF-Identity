@@ -404,7 +404,7 @@ namespace PackMaker.Tests
                 var config = XDocument.Parse(Read("fomod/ModuleConfig.xml"));
                 var sources = config.Descendants("file").Select(f => ((string)f.Attribute("source")).Replace('\\', '/')).ToList();
                 Check(sources.All(names.Contains) && sources.Count == 4, "the installer's files are in the ZIP");
-                Equal("Companions,People from other mods", string.Join(",", config.Descendants("group").Select(g => (string)g.Attribute("name"))), "installer groups");
+                Equal("Companions,NPCs from other mods", string.Join(",", config.Descendants("group").Select(g => (string)g.Attribute("name"))), "installer groups");
                 string readme = Read(at + "README.txt");
                 Check(readme.Contains("- High: face sliders, the original presets (only for Sarah Morgan)\r\n  https://www.nexusmods.com/starfield/mods/77"), "README needs:\n" + readme);
                 Check(release.NexusText().Contains("[*][url=https://www.nexusmods.com/starfield/mods/8364]Hair Mod[/url]: "), "Nexus text links");

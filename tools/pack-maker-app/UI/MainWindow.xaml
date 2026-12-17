@@ -36,9 +36,8 @@
 
       <!-- No pack yet -->
       <StackPanel x:Name="Welcome" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center" Width="400" Visibility="Collapsed">
-        <TextBlock Style="{StaticResource Title}" Text="Make your first pack" HorizontalAlignment="Center" />
-        <TextBlock Style="{StaticResource Quiet}" TextAlignment="Center" Margin="0,10,0,22" Text="A pack gives people in Starfield the looks you made in CharGenMenu. It's saved as its own mod in MO2." />
-        <Button Style="{StaticResource Primary}" Content="New pack" HorizontalAlignment="Center" Click="NewPack_Click" />
+        <TextBlock Style="{StaticResource Title}" Text="No packs yet" HorizontalAlignment="Center" />
+        <Button Style="{StaticResource Primary}" Content="New pack" HorizontalAlignment="Center" Margin="0,22,0,0" Click="NewPack_Click" />
       </StackPanel>
 
       <!-- One pack -->
@@ -63,8 +62,8 @@
         </Grid>
 
         <StackPanel x:Name="EmptyPack" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Width="400">
-          <TextBlock Style="{StaticResource Title}" Text="Nobody's in this pack yet" HorizontalAlignment="Center" />
-          <TextBlock Style="{StaticResource Quiet}" TextAlignment="Center" Margin="0,10,0,22" Text="Pick from the CharGenMenu presets in your mod list, or drop preset files here." />
+          <TextBlock Style="{StaticResource Title}" Text="This pack is empty" HorizontalAlignment="Center" />
+          <TextBlock Style="{StaticResource Quiet}" TextAlignment="Center" Margin="0,10,0,22" Text="Add presets from your mod list, or drop files here." />
           <Button Style="{StaticResource Primary}" Content="Add looks…" HorizontalAlignment="Center" Click="Add_Click" />
         </StackPanel>
 
@@ -80,11 +79,11 @@
                 <ColumnDefinition Width="3*" />
                 <ColumnDefinition Width="4*" />
               </Grid.ColumnDefinitions>
-              <TextBlock Text="Person" Foreground="{StaticResource Muted}" FontSize="13" />
+              <TextBlock Text="NPC" Foreground="{StaticResource Muted}" FontSize="13" />
               <TextBlock Grid.Column="1" Text="Preset" Foreground="{StaticResource Muted}" FontSize="13" />
-              <TextBlock Grid.Column="2" Text="Players need" Foreground="{StaticResource Muted}" FontSize="13" />
+              <TextBlock Grid.Column="2" Text="Requirements" Foreground="{StaticResource Muted}" FontSize="13" />
             </Grid>
-            <ListBox x:Name="EntryList" SelectionChanged="EntryList_SelectionChanged" KeyDown="EntryList_KeyDown" AutomationProperties.Name="People in this pack">
+            <ListBox x:Name="EntryList" SelectionChanged="EntryList_SelectionChanged" KeyDown="EntryList_KeyDown" AutomationProperties.Name="NPCs in this pack">
               <!-- The default panel keeps rows at their old width when the window gets narrower. -->
               <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
               <!-- Always leaves room for the scroll bar, so the columns stay under their headings. -->
@@ -102,7 +101,7 @@
                       <ColumnDefinition Width="4*" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,28,0" />
-                    <Ellipse Width="8" Height="8" HorizontalAlignment="Right" Fill="{StaticResource Warn}" Margin="0,2,12,0" Visibility="{Binding HasProblem, Converter={StaticResource Show}}" ToolTip="Needs a look" />
+                    <Ellipse Width="8" Height="8" HorizontalAlignment="Right" Fill="{StaticResource Warn}" Margin="0,2,12,0" Visibility="{Binding HasProblem, Converter={StaticResource Show}}" ToolTip="Needs attention" />
                     <TextBlock Grid.Column="1" Text="{Binding PresetName}" VerticalAlignment="Center" Margin="0,0,16,0" />
                     <TextBlock Grid.Column="2" Text="{Binding NeedsText}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" ToolTip="{Binding NeedsText}" />
                   </Grid>
@@ -120,7 +119,7 @@
                 <TextBlock Style="{StaticResource Wrap}" Text="{Binding PresetName}" />
                 <TextBlock Style="{StaticResource Quiet}" FontSize="13" Margin="0,0,0,18" Text="{Binding From}" />
                 <StackPanel Margin="0,0,0,18" Visibility="{Binding HasNeeds, Converter={StaticResource Show}}">
-                  <TextBlock Style="{StaticResource Label}" Margin="0" Text="Players need" />
+                  <TextBlock Style="{StaticResource Label}" Margin="0" Text="Requirements" />
                   <TextBlock Style="{StaticResource Wrap}" Text="{Binding NeedsList}" />
                 </StackPanel>
                 <ItemsControl ItemsSource="{Binding Notes}" Focusable="False">
@@ -177,7 +176,7 @@
               <ColumnDefinition />
               <ColumnDefinition Width="280" />
             </Grid.ColumnDefinitions>
-            <CheckBox x:Name="TickAll" Content="All presets" Click="TickAll_Click" HorizontalAlignment="Left" />
+            <CheckBox x:Name="TickAll" Content="Select all" Click="TickAll_Click" HorizontalAlignment="Left" />
             <TextBox x:Name="AddSearch" Grid.Column="1" Tag="Search presets" MinHeight="36" TextChanged="AddSearch_TextChanged" AutomationProperties.Name="Search presets" />
           </Grid>
         </StackPanel>
@@ -203,7 +202,7 @@
                         <TextBlock Text="{Binding PersonText}" />
                       </DockPanel>
                     </Button>
-                    <TextBlock Text="Replaces their look in this pack" Foreground="{StaticResource Muted}" FontSize="13" Margin="12,4,0,0" Visibility="{Binding Replaces, Converter={StaticResource Show}}" />
+                    <TextBlock Text="Replaces the current preset" Foreground="{StaticResource Muted}" FontSize="13" Margin="12,4,0,0" Visibility="{Binding Replaces, Converter={StaticResource Show}}" />
                   </StackPanel>
                 </Grid>
               </Border>
@@ -230,21 +229,21 @@
           <StackPanel Margin="0,20,12,0">
             <TextBlock Style="{StaticResource Label}" Text="Version" />
             <TextBox x:Name="VersionBox" Width="140" HorizontalAlignment="Left" MaxLength="20" TextChanged="ReleaseForm_Changed" AutomationProperties.Name="Version" />
-            <TextBlock Text="Who made these looks?" FontWeight="SemiBold" Margin="0,22,0,12" />
+            <TextBlock Text="Preset files" FontWeight="SemiBold" Margin="0,22,0,12" />
             <RadioButton x:Name="Mine" GroupName="Maker" Checked="ReleaseForm_Changed">
               <StackPanel>
-                <TextBlock Text="I did, or I have permission to share them" />
-                <TextBlock Style="{StaticResource Quiet}" FontSize="13" Text="The presets go in the download." />
+                <TextBlock Text="Copy presets into the pack" />
+                <TextBlock Style="{StaticResource Quiet}" FontSize="13" Text="For presets you made or have permission to share." />
               </StackPanel>
             </RadioButton>
             <RadioButton x:Name="Theirs" GroupName="Maker" Checked="ReleaseForm_Changed" Margin="0,14,0,0">
               <StackPanel>
-                <TextBlock Text="Some or all are from other mods" />
-                <TextBlock Style="{StaticResource Quiet}" FontSize="13" Text="Those presets stay out of the download. Players install the original mod too." />
+                <TextBlock Text="Reference presets from other mods" />
+                <TextBlock Style="{StaticResource Quiet}" FontSize="13" Text="Links to the CharGenMenu presets folder. Players also need the original mods." />
                 <TextBlock x:Name="IncludedText" Style="{StaticResource Quiet}" FontSize="13" />
               </StackPanel>
             </RadioButton>
-            <TextBlock Text="Players will need" FontWeight="SemiBold" Margin="0,22,0,8" />
+            <TextBlock Text="Requirements" FontWeight="SemiBold" Margin="0,22,0,8" />
             <TextBlock Text="OSF Identity" />
             <ItemsControl x:Name="ReleaseNeeds" Focusable="False">
               <ItemsControl.ItemTemplate>
@@ -267,10 +266,9 @@
     <!-- Release is ready -->
     <Border x:Name="ReadyDialog" Visibility="Collapsed" Background="{StaticResource Dialog}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Width="560" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center" KeyboardNavigation.TabNavigation="Cycle">
       <StackPanel Margin="24">
-        <TextBlock Style="{StaticResource Title}" Text="Your release is ready" />
+        <TextBlock Style="{StaticResource Title}" Text="Release created" />
         <TextBlock x:Name="ReadyFile" Style="{StaticResource Wrap}" FontWeight="SemiBold" Margin="0,16,0,0" />
         <TextBlock x:Name="ReadyFolder" Style="{StaticResource Quiet}" FontSize="13" />
-        <TextBlock Style="{StaticResource Quiet}" Margin="0,16,0,0" Text="Upload this file to Nexus. When players install it, they choose who to change. The description lists what they need and who the pack changes." />
         <DockPanel Margin="0,22,0,0" LastChildFill="False">
           <Button x:Name="ShowFolderButton" DockPanel.Dock="Left" Content="Show in folder" Click="ShowFolder_Click" />
           <Button x:Name="CopyButton" DockPanel.Dock="Left" Content="Copy Nexus description" Margin="12,0,0,0" Click="Copy_Click" />
@@ -282,12 +280,12 @@
     <!-- Closing with unsaved packs -->
     <Border x:Name="CloseDialog" Visibility="Collapsed" Background="{StaticResource Dialog}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Width="480" HorizontalAlignment="Center" VerticalAlignment="Center" KeyboardNavigation.TabNavigation="Cycle">
       <StackPanel Margin="24">
-        <TextBlock Style="{StaticResource Title}" Text="Save before closing?" />
+        <TextBlock Style="{StaticResource Title}" Text="Save changes?" />
         <TextBlock x:Name="CloseText" Style="{StaticResource Quiet}" Margin="0,10,0,0" />
         <DockPanel Margin="0,22,0,0" LastChildFill="False">
           <Button DockPanel.Dock="Left" Content="Don't save" Click="CloseWithoutSaving_Click" />
           <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Save to MO2" Margin="12,0,0,0" Click="SaveAndClose_Click" />
-          <Button DockPanel.Dock="Right" Content="Keep editing" Click="Cancel_Click" />
+          <Button DockPanel.Dock="Right" Content="Cancel" Click="Cancel_Click" />
         </DockPanel>
       </StackPanel>
     </Border>
@@ -296,11 +294,11 @@
     <Grid x:Name="NoMo2" Visibility="Collapsed" Background="{StaticResource Window}">
       <StackPanel Width="520" VerticalAlignment="Center">
         <TextBlock Style="{StaticResource Title}" Text="Start Pack Maker from MO2" />
-        <TextBlock Style="{StaticResource Quiet}" Margin="0,10,0,0" Text="It works with your mod list, so Mod Organizer 2 has to start it." />
         <TextBlock Style="{StaticResource Wrap}" Margin="0,18,0,0" LineHeight="26">
-          1. In MO2, open the list beside the Run button and choose Edit.<LineBreak />
-          2. Click +, choose Add from file, and pick this program.<LineBreak />
-          3. Click OK, choose OSF Identity Pack Maker in the list, and click Run.
+          1. Enable the OSF Identity Pack Maker mod.<LineBreak />
+          2. In the Data tab, open Tools → OSF Identity Pack Maker.<LineBreak />
+          3. Right-click the .exe, choose Add as executable, and click OK.<LineBreak />
+          4. Choose it in the launch list and click Run.
         </TextBlock>
         <TextBlock x:Name="NoMo2Problem" Style="{StaticResource Wrap}" Foreground="{StaticResource Warn}" Margin="0,18,0,0" />
         <Button Content="Open without MO2…" HorizontalAlignment="Left" Margin="0,24,0,0" Click="OpenInstance_Click" ToolTip="Choose the ModOrganizer.ini of your Starfield instance" />
@@ -311,9 +309,9 @@
     <Popup x:Name="PeoplePopup" StaysOpen="False" AllowsTransparency="True" Placement="Bottom" VerticalOffset="4">
       <Border Background="{StaticResource Side}" BorderBrush="{StaticResource FieldLine}" BorderThickness="1" CornerRadius="8" Width="360" Padding="8" TextElement.Foreground="{StaticResource Text}">
         <DockPanel>
-          <TextBox x:Name="PeopleSearch" DockPanel.Dock="Top" Tag="Search people" MinHeight="36" Margin="0,0,0,6" TextChanged="PeopleSearch_TextChanged" PreviewKeyDown="PeopleSearch_PreviewKeyDown" AutomationProperties.Name="Search people" />
-          <TextBlock x:Name="NoPeople" DockPanel.Dock="Top" Style="{StaticResource Quiet}" Margin="12,6" Text="Nobody matches. For an NPC that isn't listed, type its plugin and FormID, like Starfield.esm|5983." />
-          <ListBox x:Name="PeopleList" MaxHeight="300" PreviewMouseLeftButtonUp="PeopleList_MouseUp" PreviewKeyDown="PeopleList_PreviewKeyDown" AutomationProperties.Name="People">
+          <TextBox x:Name="PeopleSearch" DockPanel.Dock="Top" Tag="Search NPCs" MinHeight="36" Margin="0,0,0,6" TextChanged="PeopleSearch_TextChanged" PreviewKeyDown="PeopleSearch_PreviewKeyDown" AutomationProperties.Name="Search NPCs" />
+          <TextBlock x:Name="NoPeople" DockPanel.Dock="Top" Style="{StaticResource Quiet}" Margin="12,6" Text="No matches. You can also enter a plugin and FormID, such as Starfield.esm|5983." />
+          <ListBox x:Name="PeopleList" MaxHeight="300" PreviewMouseLeftButtonUp="PeopleList_MouseUp" PreviewKeyDown="PeopleList_PreviewKeyDown" AutomationProperties.Name="NPCs">
             <ListBox.ItemTemplate>
               <DataTemplate>
                 <DockPanel ToolTip="{Binding EditorId}">

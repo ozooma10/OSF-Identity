@@ -207,7 +207,7 @@ namespace PackMaker.UI
             base.OnClosing(e);
             if (closing || !Unsaved.Any()) return;
             e.Cancel = true;
-            CloseText.Text = $"You have changes in {string.Join(", ", Unsaved.Select(p => p.Title))}.";
+            CloseText.Text = $"Unsaved: {string.Join(", ", Unsaved.Select(p => p.Title))}";
             ShowDialog(CloseDialog);
         }
 

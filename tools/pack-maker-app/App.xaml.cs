@@ -13,7 +13,7 @@ namespace PackMaker
             base.OnStartup(e);
             DispatcherUnhandledException += (_, error) =>
             {
-                MessageBox.Show($"Something went wrong, but your unsaved changes are still here.\n\n{error.Exception.Message}", "Identity Pack Maker", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show($"Unexpected error. Your unsaved changes are still open.\n\n{error.Exception.Message}", "Identity Pack Maker", MessageBoxButton.OK, MessageBoxImage.Error);
                 error.Handled = true;
             };
 

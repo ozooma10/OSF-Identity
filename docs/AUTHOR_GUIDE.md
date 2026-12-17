@@ -47,7 +47,7 @@ Subfolders under `Data/SFSE/Plugins/Chargen/Presets/` are supported (`Subfolder/
 - If the referenced preset is not installed on the player's PC, OSF Identity logs a `referenced_preset_missing` warning, skips that NPC, and lets any alphabetically later valid pack win as a fallback.
 - When the player updates the original CharGenMenu preset mod, OSF Identity automatically loads the updated file on next launch.
 
-In Pack Maker, click **Release** and choose **Some or all are from other mods**. Those looks go in the ZIP as `.ref` files instead of copies, and the Nexus description lists the original mods. In the web version, drop in the preset mod's ZIP and check **Distribution Pack (reference CharGen presets)**.
+In Pack Maker, click **Release** and choose **Reference presets from other mods**. Those presets go in the ZIP as `.ref` files instead of copies, and the Nexus description lists the original mods. In the web version, drop in the preset mod's ZIP and check **Distribution Pack (reference CharGen presets)**.
 
 ## Creating a pack
 

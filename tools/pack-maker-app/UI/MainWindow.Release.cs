@@ -43,12 +43,12 @@ namespace PackMaker.UI
             ReleaseNeeds.ItemsSource = session.Needs.ForPack(pack, session.Presets).Select(n => new Need
             {
                 Name = n.Need.Name,
-                For = Sentence(n.Need.For) + (n.People.Count == pack.Entries.Count ? "" : n.People.Count <= 3 ? $" for {string.Join(", ", n.People)}" : $" for {n.People.Count} people"),
+                For = Sentence(n.Need.For) + (n.People.Count == pack.Entries.Count ? "" : n.People.Count <= 3 ? $" for {string.Join(", ", n.People)}" : $" for {n.People.Count} NPCs"),
             }).ToList();
             string? problem = FindReleaseProblem(pack);
             pack.Linked = before;
             var own = pack.Entries.Where(x => Pack.SourceMod(x, session.Presets) == null).Select(x => x.Person.Name).ToList();
-            IncludedText.Text = own.Count == 0 ? "" : own.Count <= 3 ? $"Still included, as your own: {string.Join(", ", own)}." : $"Still included, as your own: {own.Count} looks.";
+            IncludedText.Text = own.Count == 0 ? "" : own.Count <= 3 ? $"Still copied (not from a mod): {string.Join(", ", own)}." : $"Still copied (not from a mod): {own.Count} presets.";
             IncludedText.Visibility = own.Count > 0 && Theirs.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
 
             ReleaseProblem.Text = problem ?? "";
@@ -56,17 +56,17 @@ namespace PackMaker.UI
             CreateButton.IsEnabled = problem == null;
         }
 
-        static string Sentence(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s.Substring(1);
+        internal static string Sentence(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s.Substring(1);
 
         string? FindReleaseProblem(Pack pack)
         {
             string? version = Core.Release.VersionProblem(VersionBox.Text.Trim());
             if (version != null) return version;
             var broken = pack.Entries.Where(e => e.Preset == null).Select(e => e.Person.Name).ToList();
-            if (broken.Count > 0) return $"Remove or replace the looks that can't be used: {string.Join(", ", broken)}.";
+            if (broken.Count > 0) return $"Remove or replace these unusable presets: {string.Join(", ", broken)}.";
             if (!pack.Linked) return null;
             var changed = pack.Entries.Where(e => Pack.SourceMod(e, session.Presets) != null && !Pack.CanLink(e, session.Presets)).Select(e => e.Person.Name).ToList();
-            return changed.Count == 0 ? null : $"You changed these looks from another mod, so they can't stay out of the download: {string.Join(", ", changed)}. Remove them, or get permission to share them.";
+            return changed.Count == 0 ? null : $"These presets no longer match the original mod, so they can't be referenced: {string.Join(", ", changed)}. Remove them, or copy them if you have permission.";
         }
 
         void Create_Click(object sender, RoutedEventArgs e)

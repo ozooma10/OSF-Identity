@@ -33,7 +33,7 @@ namespace PackMaker.Core
         public List<Need> For(PackEntry entry)
         {
             var needs = new List<Need>();
-            AddPlugin(needs, entry.Person.Plugin, "the person themself");
+            AddPlugin(needs, entry.Person.Plugin, "the NPC");
             var p = entry.Preset;
             if (p == null) return needs;
 

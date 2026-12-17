@@ -31,7 +31,7 @@ namespace PackMaker.Core
 
         public static string? VersionProblem(string version) =>
             version.Length == 0 || version.Length > 20 || version.Any(c => !(char.IsLetterOrDigit(c) && c < 128) && c != '.' && c != '-') || version.EndsWith(".")
-                ? "Give it a version, such as 1.0." : null;
+                ? "Enter a version, such as 1.0." : null;
 
         /// <returns>The path of the ZIP.</returns>
         public string Write(string folder)
@@ -65,16 +65,16 @@ namespace PackMaker.Core
         // ---- Text ----
 
         string NeedFor(List<string> people) =>
-            people.Count == pack.Entries.Count ? "" : people.Count <= 3 ? $" (only for {string.Join(", ", people)})" : $" (for {people.Count} of the {pack.Entries.Count} people)";
+            people.Count == pack.Entries.Count ? "" : people.Count <= 3 ? $" (only for {string.Join(", ", people)})" : $" (for {people.Count} of {pack.Entries.Count} NPCs)";
 
         string Heading => pack.Name + (pack.Version.Length > 0 ? " " + pack.Version : "");
         IEnumerable<string> Names => files.Select(f => f.Entry.Person.Name);
 
         public string Readme()
         {
-            var t = new StringBuilder($"{Heading}\nAn appearance pack for OSF Identity\n\nYou need\n- OSF Identity\n");
+            var t = new StringBuilder($"{Heading}\nAn appearance pack for OSF Identity\n\nRequirements\n- OSF Identity\n");
             foreach (var (need, people) in needs) t.Append($"- {need.Name}: {need.For}{NeedFor(people)}{(need.Url != null ? $"\n  {need.Url}" : "")}\n");
-            t.Append("\nInstall\nInstall the ZIP with Mod Organizer 2 or Vortex and choose who to change.\nThen fully restart Starfield.\n\nWho it changes\n");
+            t.Append("\nInstall\nInstall the ZIP with Mod Organizer 2 or Vortex and choose which NPCs to change.\nThen fully restart Starfield.\n\nNPCs changed\n");
             foreach (var name in Names) t.Append($"- {name}\n");
             t.Append("\nUninstall\nDisable or remove this mod, then fully restart Starfield.\n");
             return t.ToString();
@@ -83,23 +83,23 @@ namespace PackMaker.Core
         /// <summary>Nexus description, in the site's BBCode.</summary>
         public string NexusText()
         {
-            var t = new StringBuilder($"[size=5][b]{pack.Name}[/b][/size]\n\nNew looks for {Names.Count()} {(Names.Count() == 1 ? "person" : "people")} in Starfield, applied by OSF Identity.\n\n[size=4][b]Requirements[/b][/size]\n[list]\n[*]OSF Identity\n");
+            var t = new StringBuilder($"[size=5][b]{pack.Name}[/b][/size]\n\nAn OSF Identity appearance pack for {Names.Count()} {(Names.Count() == 1 ? "NPC" : "NPCs")}.\n\n[size=4][b]Requirements[/b][/size]\n[list]\n[*]OSF Identity\n");
             foreach (var (need, people) in needs) t.Append($"[*]{(need.Url != null ? $"[url={need.Url}]{need.Name}[/url]" : need.Name)}: {need.For}{NeedFor(people)}\n");
-            t.Append("[/list]\n\n[size=4][b]Who it changes[/b][/size]\n[list]\n");
+            t.Append("[/list]\n\n[size=4][b]NPCs changed[/b][/size]\n[list]\n");
             foreach (var name in Names) t.Append($"[*]{name}\n");
-            t.Append("[/list]\n\n[size=4][b]Installation[/b][/size]\nInstall it with Mod Organizer 2 or Vortex and choose who to change. Then fully restart Starfield.\n");
+            t.Append("[/list]\n\n[size=4][b]Installation[/b][/size]\nInstall with Mod Organizer 2 or Vortex and choose which NPCs to change. Then fully restart Starfield.\n");
             return t.ToString();
         }
 
         // ---- Installer (FOMOD 5.0, which MO2 and Vortex both run) ----
 
         static int GroupOf(Person p) => p.Group == "companion" || p.Group == "constellation" ? 0 : p.Group == "crew" ? 1 : p.Group == "named" ? 2 : 3;
-        static readonly string[] GroupNames = { "Companions", "Crew", "Other people", "People from other mods" };
+        static readonly string[] GroupNames = { "Companions", "Crew", "Other NPCs", "NPCs from other mods" };
 
         XElement Info() => new XElement("fomod",
             new XElement("Name", pack.Name),
             new XElement("Version", pack.Version),
-            new XElement("Description", $"New looks for {files.Count} {(files.Count == 1 ? "person" : "people")}. Needs OSF Identity."));
+            new XElement("Description", $"An OSF Identity appearance pack for {files.Count} {(files.Count == 1 ? "NPC" : "NPCs")}."));
 
         XElement Installer()
         {
@@ -122,7 +122,7 @@ namespace PackMaker.Core
                 new XElement("moduleName", pack.Name),
                 new XElement("requiredInstallFiles", FileAt($@"{PackPath}\README.txt")),
                 new XElement("installSteps", new XAttribute("order", "Explicit"),
-                    new XElement("installStep", new XAttribute("name", "Choose who to change"),
+                    new XElement("installStep", new XAttribute("name", "Choose NPCs to change"),
                         new XElement("optionalFileGroups", new XAttribute("order", "Explicit"), groups))));
         }
 
@@ -131,7 +131,7 @@ namespace PackMaker.Core
             var mine = finder.For(e).Select(n => n.Name).ToList();
             if (pack.Linked && Pack.CanLink(e, presets) && Pack.SourceMod(e, presets) is ModFolder source && !mine.Contains(source.Name))
                 mine.Add(source.Name);
-            return $"Changes how {e.Person.Name} looks." + (mine.Count > 0 ? $"\nAlso needs: {string.Join(", ", mine)}." : "");
+            return $"Requires: {string.Join(", ", new[] { "OSF Identity" }.Concat(mine))}";
         }
 
         static byte[] Xml(XElement root) => new UTF8Encoding(false).GetBytes("<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" + root);

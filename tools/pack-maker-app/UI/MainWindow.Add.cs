@@ -107,9 +107,9 @@ namespace PackMaker.UI
             AddList.ItemsSource = rows.Where(r => search.Length == 0 || r.Name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
                 || r.From.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 || (r.Person != null && r.PersonText.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
             AddTools.Visibility = rows.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-            AddHint.Text = rows.Count > 0 ? "CharGenMenu presets from your mod list, newest first."
-                : Open!.Entries.Count > 0 ? "Every preset in your mod list is already in this pack."
-                : "There are no CharGenMenu presets in your mod list. Save one in the game first, or open a file.";
+            AddHint.Visibility = rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+            AddHint.Text = Open!.Entries.Count > 0 ? "Every preset in your mod list is already in this pack."
+                : "No CharGenMenu presets in your mod list.";
             CountRows();
         }
 
@@ -129,7 +129,7 @@ namespace PackMaker.UI
             var ticked = rows.Where(r => r.IsTicked).ToList();
             int waiting = ticked.Count(r => r.Person == null);
             AddConfirm.IsEnabled = ticked.Count > 0 && waiting == 0;
-            AddConfirm.Content = waiting > 0 ? (waiting == 1 ? "Choose 1 person" : $"Choose {waiting} people") : ticked.Count == 0 ? "Add" : ticked.Count == 1 ? "Add 1 person" : $"Add {ticked.Count} people";
+            AddConfirm.Content = waiting > 0 ? (waiting == 1 ? "Choose 1 NPC" : $"Choose {waiting} NPCs") : ticked.Count == 0 ? "Add" : ticked.Count == 1 ? "Add 1 NPC" : $"Add {ticked.Count} NPCs";
             TickAll.IsChecked = ticked.Count > 0 && rows.Where(r => r.Person != null).All(r => r.IsTicked || ticked.Any(t => t.Person?.Key == r.Person!.Key));
         }
 
