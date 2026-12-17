@@ -85,7 +85,8 @@ namespace Runtime
         constexpr std::uint64_t kBodyApparelBipedMask = (1ull << 3) | (1ull << 5);
         constexpr std::uint32_t kSpacesuitBodyKeywordFormID = 0x0023C7C0;
         constexpr std::uint32_t kSpacesuitHelmetKeywordFormID = 0x0023C7C1;
-        constexpr std::uint64_t kState2FallbackNudgeMs = 1500;
+        constexpr std::uint64_t kState2ReadyNudgeMs = 100;
+        constexpr std::uint64_t kState2FallbackNudgeMs = 300;
         constexpr std::uint64_t kHairCheckDelayMs = 300;
         constexpr std::uint64_t kCameraWriteSettleMs = 100;
         constexpr std::uint64_t kCameraAnchorSettleMs = 175;
@@ -104,7 +105,7 @@ namespace Runtime
         constexpr float kApertureFracW = kApertureW / kStageW;
         constexpr float kApertureFracH = kApertureH / kStageH;
 
-        constexpr std::uint64_t kSwitchDebounceMs = 120;
+        constexpr std::uint64_t kSwitchDebounceMs = 70;
         constexpr std::uint64_t kMaxLoadWaitMs = 6000;
         constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
         // MenuPaperDoll spawns the actor facing +Y while its default NiCamera looks along +X,
@@ -881,21 +882,32 @@ namespace Runtime
             }
         }
 
+        const std::uint32_t desiredMask = g_hook.desiredApparelMask.load(std::memory_order_acquire);
         if (preState == 2 && preActor) {
             if (m_state2StartMs == 0) {
                 m_state2StartMs = nowMs;
             }
-            if (GetRefData3D(preActor)) {
+            if (auto data3D = GetRefData3D(preActor)) {
                 if (m_state2Data3DStartMs == 0) {
                     m_state2Data3DStartMs = nowMs;
                 }
-                // Let human MenuActors reach loadedState==3 naturally so async hair/outfit
-                // attachments finish; only nudge as a fallback if a non-standard NPC stalls.
-                if (!m_nudgedState2 &&
-                    nowMs - m_state2Data3DStartMs >= kState2FallbackNudgeMs &&
-                    preActor->GetLoadState() != 3u) {
-                    preActor->SetLoadState(3u);
-                    m_nudgedState2 = true;
+                // MenuActor::GetLoadState() normally stays below 3 in this menu even after
+                // data3D finishes building. Once FaceGen and skeleton nodes are attached,
+                // settle briefly and nudge loadState to 3 (with a fallback for non-humanoids).
+                if (!m_nudgedState2 && preActor->GetLoadState() != 3u) {
+                    const std::uint64_t data3DElapsedMs = nowMs - m_state2Data3DStartMs;
+                    const bool readyToNudge =
+                        data3DElapsedMs >= kState2FallbackNudgeMs ||
+                        (data3DElapsedMs >= kState2ReadyNudgeMs &&
+                            data3D->GetObjectByName(RE::BSFixedString("BSFaceGenNiNodeSkinned")) != nullptr &&
+                            data3D->GetObjectByName(RE::BSFixedString("C_Head")) != nullptr);
+                    if (readyToNudge) {
+                        preActor->SetLoadState(3u);
+                        m_nudgedState2 = true;
+                    }
+                }
+                if (preActor->GetLoadState() == 3u && preActor->visibleApparelMask != desiredMask) {
+                    preActor->requestedApparelMask = desiredMask;
                 }
             }
             if (nowMs - m_state2StartMs >= kMaxLoadWaitMs) {
@@ -908,7 +920,6 @@ namespace Runtime
             }
         }
 
-        const std::uint32_t desiredMask = g_hook.desiredApparelMask.load(std::memory_order_acquire);
         if (preState == 3) {
             doll->rotation = kInitialPortraitYaw - m_yawOffset.load(std::memory_order_acquire);
             if (preActor && GetRefData3D(preActor)) {
