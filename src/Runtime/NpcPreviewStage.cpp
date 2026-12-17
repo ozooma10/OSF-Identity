@@ -4,7 +4,12 @@
 #include "Util/Log.h"
 
 #include "RE/A/Actor.h"
+#include "RE/A/ActorEquipManager.h"
 #include "RE/B/BGSHeadPart.h"
+#include "RE/B/BGSInventoryItem.h"
+#include "RE/B/BGSInventoryList.h"
+#include "RE/B/BGSKeyword.h"
+#include "RE/B/BGSObjectInstance.h"
 #include "RE/B/BGSOutfit.h"
 #include "RE/I/IMenu.h"
 #include "RE/M/MemoryManager.h"
@@ -34,6 +39,7 @@
 #include <numbers>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Runtime
 {
@@ -49,6 +55,7 @@ namespace Runtime
         constexpr REL::ID kActorInitFromNpc{ 100449 };
         constexpr REL::ID kShouldAttachRefInCell{ 62690 };
         constexpr REL::ID kActorFinalizeMenu3D{ 1015336 };
+        constexpr REL::ID kActorInitInventory{ 101312 };        // 0x14195dcc0 (Actor::InitInventory / UpdateEquipment)
         constexpr REL::ID kDrainQueuedEquips{ 102390 };         // 0x1419fa5d0 (AIProcess::DrainQueuedEquips)
         constexpr REL::ID kApplyObjectTemplate{ 41662 };
         constexpr REL::ID kIMenuPushScene{ 44195 };
@@ -164,10 +171,22 @@ namespace Runtime
         constexpr std::ptrdiff_t kActorLoadStateByteOffset = 0xFC;
         constexpr std::ptrdiff_t kNpcTemplateCountOffset = 0x70;
         constexpr std::ptrdiff_t kArmoBipedSlotsOffset = 0x208; // BGSBipedObjectForm::bipedObjectSlots (1.16.244)
-        constexpr std::uint64_t kHeadwearBipedMask = (1ull << 1) | (1ull << 4) | (1ull << 36);
+        constexpr std::ptrdiff_t kMenuActorRequestedApparelMaskOffset = 0x584;
+        // High bits 35..37 are body/hand/face skin pieces (never strip as headwear).
+        constexpr std::uint64_t kSkinBipedMask = (1ull << 35) | (1ull << 36) | (1ull << 37);
+        constexpr std::uint64_t kHeadwearBipedMask = (1ull << 0) | (1ull << 1) | (1ull << 4);
         constexpr std::uint64_t kBodyApparelBipedMask = (1ull << 3) | (1ull << 5);
+        constexpr std::uint32_t kSpacesuitBodyKeywordFormID = 0x0023C7C0;
+        constexpr std::uint32_t kSpacesuitHelmetKeywordFormID = 0x0023C7C1;
         constexpr std::uint32_t kState2FallbackNudgeFrames = 90;
         constexpr std::uint32_t kHairCheckFrame = 18;
+
+        struct RawObjectInstance
+        {
+            RE::TESForm*                          object{ nullptr };
+            RE::BSTSmartPointer<RE::TBO_InstanceData> instanceData{};
+        };
+        static_assert(sizeof(RawObjectInstance) == sizeof(RE::BGSObjectInstance));
 
         // Right-side 3D portrait aperture matching IdentityPanel.as:
         // Left sidebar occupies [0..700], 3D stage occupies [700..1920] x [0..1080].
@@ -328,7 +347,9 @@ namespace Runtime
             if (!a_npc) return false;
             auto parts = a_npc->headParts.Lock();
             for (const auto* part : *parts) {
-                if (part && part->type.get() == RE::BGSHeadPart::HeadPartType::kHair) {
+                if (part &&
+                    part->type.get() == RE::BGSHeadPart::HeadPartType::kHair &&
+                    !part->model.empty()) {
                     return true;
                 }
             }
@@ -401,8 +422,11 @@ namespace Runtime
             !Util::AddressTable::Offset(kActorInitFromNpc.id()) ||
             !Util::AddressTable::Offset(kShouldAttachRefInCell.id()) ||
             !Util::AddressTable::Offset(kActorFinalizeMenu3D.id()) ||
+            !Util::AddressTable::Offset(kActorInitInventory.id()) ||
             !Util::AddressTable::Offset(kDrainQueuedEquips.id()) ||
             !Util::AddressTable::Offset(RE::ID::Actor::EquipItem.id()) ||
+            !Util::AddressTable::Offset(RE::ID::ActorEquipManager::Singleton.id()) ||
+            !Util::AddressTable::Offset(RE::ID::ActorEquipManager::UnequipObject.id()) ||
             !Util::AddressTable::Offset(RE::ID::Actor::UpdateAppearance.id()) ||
             !Util::AddressTable::Offset(kIMenuPushScene.id()) ||
             !Util::AddressTable::Offset(kIMenuClearScenes.id()) ||
@@ -515,43 +539,105 @@ namespace Runtime
         }
         g_hook.liveMenuActor.store(reinterpret_cast<std::uintptr_t>(menuActor), std::memory_order_release);
 
-        // Equip the NPC's own default outfit (skipping pure headwear/helmets so face and hair
-        // remain unobstructed) and fall back to the race/NPC body skin so the entire body renders.
+        // Initialize the MenuActor's inventory from its target TESNPC's default/sleep outfit
+        // (natively resolving LVLI leveled lists and OMODs via Actor::InitInventory), then strip
+        // pure headwear/helmets so face and hair remain unobstructed, and fall back to body skin
+        // if the NPC has no body outfit.
         try {
-            if (auto* npc = reinterpret_cast<RE::TESNPC*>(g_hook.targetNpcPtr)) {
-                bool equippedBody = false;
-                if (auto* outfit = npc->defaultOutfit) {
-                    for (auto* item : outfit->outfitItems) {
-                        if (!item || item->GetFormType() != RE::FormType::kARMO) {
-                            continue;
-                        }
-                        const auto bipedMask = MemberAt<std::uint64_t>(item, kArmoBipedSlotsOffset);
-                        const bool pureHeadwear = (bipedMask & kHeadwearBipedMask) != 0 &&
-                                                  (bipedMask & kBodyApparelBipedMask) == 0;
-                        if (pureHeadwear) {
-                            continue;
-                        }
-                        if (auto* bound = item->As<RE::TESBoundObject>()) {
-                            menuActor->EquipItem(bound, false, true);
-                            if ((bipedMask & kBodyApparelBipedMask) != 0) {
-                                equippedBody = true;
-                            }
-                        }
-                    }
-                }
-                if (!equippedBody) {
-                    if (auto* skin = npc->GetSkin()) {
-                        menuActor->EquipItem(skin, false, true);
-                    }
-                }
-            }
+            static REL::Relocation<void (*)(RE::Actor*, bool, bool)> actorInitInventory{ kActorInitInventory };
+            actorInitInventory(menuActor, false, true);
 
-            // Drain queued equip ops synchronously (matching vanilla CopyPlayerInventory's tail)
-            // because the pausing menu suspends normal AI equip-queue processing.
             if (menuActor->currentProcess) {
                 static REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*)> drainQueuedEquips{ kDrainQueuedEquips };
                 drainQueuedEquips(menuActor->currentProcess, menuActor);
             }
+
+            auto* suitBodyKw = RE::TESForm::LookupByID<RE::BGSKeyword>(kSpacesuitBodyKeywordFormID);
+            auto* suitHelmKw = RE::TESForm::LookupByID<RE::BGSKeyword>(kSpacesuitHelmetKeywordFormID);
+            auto* helmKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("ArmorTypeHelmet");
+            auto* apparelHeadKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("ArmorTypeApparelHead");
+            auto* apparelBodyKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("ArmorTypeApparelBody");
+
+            std::vector<RawObjectInstance> headwearToUnequip;
+            std::size_t totalItems = 0;
+            std::size_t wornBodyItems = 0;
+            bool wornCasualBody = false;
+            bool wornSpacesuitBody = false;
+
+            {
+                const auto invLock = menuActor->inventoryList.LockRead();
+                if (const auto* list = *invLock) {
+                    totalItems = list->data.size();
+                    for (const auto& item : list->data) {
+                        if (!item.object || !item.IsEquipped() || item.object->GetFormType() != RE::FormType::kARMO) {
+                            continue;
+                        }
+                        auto* armor = item.object->As<RE::TESObjectARMO>();
+                        const auto bipedMask = MemberAt<std::uint64_t>(item.object, kArmoBipedSlotsOffset);
+                        const bool isSkin = (bipedMask & kSkinBipedMask) != 0 && (bipedMask & ~kSkinBipedMask) == 0;
+                        const bool isSuitBody = armor && suitBodyKw && armor->HasKeyword(suitBodyKw);
+                        const bool isApparelBody =
+                            (armor && apparelBodyKw && armor->HasKeyword(apparelBodyKw)) ||
+                            (bipedMask & kBodyApparelBipedMask) != 0;
+                        const bool isHeadKw = armor && (
+                            (suitHelmKw && armor->HasKeyword(suitHelmKw)) ||
+                            (helmKw && armor->HasKeyword(helmKw)) ||
+                            (apparelHeadKw && armor->HasKeyword(apparelHeadKw)));
+                        const bool isPureHeadwear =
+                            !isSkin && !isSuitBody && !isApparelBody &&
+                            (isHeadKw || (bipedMask & kHeadwearBipedMask) != 0);
+
+                        if (isPureHeadwear) {
+                            headwearToUnequip.push_back(RawObjectInstance{ item.object, item.instanceData });
+                        } else {
+                            ++wornBodyItems;
+                            if (isSuitBody) {
+                                wornSpacesuitBody = true;
+                            } else if (isApparelBody) {
+                                wornCasualBody = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!headwearToUnequip.empty()) {
+                if (auto* equipMgr = RE::ActorEquipManager::GetSingleton()) {
+                    for (const auto& inst : headwearToUnequip) {
+                        equipMgr->UnequipObject(
+                            menuActor,
+                            reinterpret_cast<const RE::BGSObjectInstance&>(inst),
+                            nullptr,
+                            false,
+                            true,
+                            false,
+                            false,
+                            nullptr);
+                    }
+                }
+            }
+
+            if (wornBodyItems == 0) {
+                if (auto* npc = reinterpret_cast<RE::TESNPC*>(g_hook.targetNpcPtr)) {
+                    if (auto* skin = npc->GetSkin()) {
+                        menuActor->EquipItem(skin, false, true);
+                        if (menuActor->currentProcess) {
+                            static REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*)> drainQueuedEquips{ kDrainQueuedEquips };
+                            drainQueuedEquips(menuActor->currentProcess, menuActor);
+                        }
+                        ++wornBodyItems;
+                    }
+                }
+            }
+
+            // If the NPC only wears a spacesuit (no casual apparel underneath), enable suit+pack
+            // visibility on MenuActor while leaving the helmet bit clear.
+            if (wornSpacesuitBody && !wornCasualBody) {
+                MemberAt<std::uint32_t>(menuActor, kMenuActorRequestedApparelMaskOffset) = 0x05u;
+            }
+
+            REX::DEBUG("[NpcPreviewStage] MenuActor outfit init: inv={} wornBody={} strippedHead={} suitOnly={}",
+                totalItems, wornBodyItems, headwearToUnequip.size(), wornSpacesuitBody && !wornCasualBody);
         } catch (...) {
             REX::WARN("[NpcPreviewStage] exception while equipping NPC outfit on MenuActor");
         }
