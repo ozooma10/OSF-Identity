@@ -93,6 +93,15 @@ function Get-IdentityPayload {
             if ($relative -ceq "$fallbackPack\Starfield.esm\$fallbackFile") { $phases += 'fallback' }
             @{source=$file.FullName; relative="SFSE\Plugins\OSFIdentity\Packs\$relative"; phases=$phases}
         }
+        $(
+            $cgRoot = Join-Path $script:Run.path 'chargen'
+            if (Test-Path -LiteralPath $cgRoot -PathType Container) {
+                foreach ($file in Get-ChildItem -LiteralPath $cgRoot -Recurse -File) {
+                    $relative = [IO.Path]::GetRelativePath($cgRoot, $file.FullName)
+                    @{source=$file.FullName; relative="SFSE\Plugins\Chargen\Presets\$relative"; phases=@('active')}
+                }
+            }
+        )
     )
     foreach ($entry in $entries) {
         $entry.sha256 = (Get-FileHash -LiteralPath $entry.source).Hash

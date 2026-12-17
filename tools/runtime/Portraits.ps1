@@ -7,14 +7,21 @@ $portraitTargets = [ordered]@{
 }
 $portraitPack = 'starwars-test'
 $portraitExtension = '.npc'
+$portraitExtensions = @{}
+$portraitRefs = @{}
+$portraitChargen = @()
 $portraitData = @()
 
-# A private folder holding one pack: presets\<FormID>.json for Starfield.esm NPCs, and
+# A private folder holding one pack: presets\<FormID>.json (or .ref) for Starfield.esm NPCs,
+# optional chargen\ presets staged into SFSE\Plugins\Chargen\Presets\, and
 # data\ with the plugins, archives and loose meshes or textures those presets require.
 function Initialize-PackPortraits([string]$Folder) {
     $root = (Resolve-Path -LiteralPath $Folder).Path
     $script:portraitPack = 'portrait-pack'
     $script:portraitExtension = '.json'
+    $script:portraitExtensions = @{}
+    $script:portraitRefs = @{}
+    $script:portraitChargen = @()
     $names = @{}
     $catalog = Join-Path $repoRoot 'tools\pack-maker\catalog.json'
     if (Test-Path -LiteralPath $catalog) {
@@ -24,11 +31,27 @@ function Initialize-PackPortraits([string]$Folder) {
     }
     $script:portraitTargets = [ordered]@{}
     foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'presets') -File | Sort-Object Name) {
-        if ($file.Name -cnotmatch '^00[0-9A-F]{6}\.json$') { throw "[blocked] Unexpected preset name: $($file.Name)" }
+        if ($file.Name -cnotmatch '^00[0-9A-F]{6}\.(json|ref)$') { throw "[blocked] Unexpected preset name: $($file.Name)" }
         $id = $file.BaseName
         $portraitTargets[$id] = if ($names[$id] -match '^\w+$') { $names[$id] } else { $id }
+        $portraitExtensions[$id] = $file.Extension
+        if ($file.Extension -ceq '.ref') {
+            $refText = ([IO.File]::ReadAllText($file.FullName, [Text.Encoding]::UTF8)).Trim().Replace('\', '/')
+            if (-not $refText) { throw "[blocked] Empty reference file: $($file.Name)" }
+            $portraitRefs[$id] = $refText
+        }
     }
     if ($portraitTargets.Count -notin 1..16) { throw '[blocked] Pack portraits need 1 to 16 presets.' }
+    $chargen = Join-Path $root 'chargen'
+    if (Test-Path -LiteralPath $chargen) {
+        $script:portraitChargen = @(foreach ($file in Get-ChildItem -LiteralPath $chargen -Recurse -File | Sort-Object FullName) {
+            $relative = [IO.Path]::GetRelativePath($chargen, $file.FullName)
+            if ($file.Extension.ToLowerInvariant() -notin '.json','.npc') {
+                throw "[blocked] Unexpected chargen preset file: $relative"
+            }
+            @{source=$file.FullName; relative=$relative; sha256=(Get-FileHash -LiteralPath $file.FullName).Hash}
+        })
+    }
     $data = Join-Path $root 'data'
     if (Test-Path -LiteralPath $data) {
         $script:portraitData = @(foreach ($file in Get-ChildItem -LiteralPath $data -Recurse -File) {
@@ -64,7 +87,18 @@ function Copy-IdentityPortraits([string]$Root) {
         $dest = Join-Path $Root "$portraitPack\Starfield.esm"
         $null = [IO.Directory]::CreateDirectory($dest)
         foreach ($id in $portraitTargets.Keys) {
-            [IO.File]::Copy((Join-Path $PackPortraits "presets\$id.json"), (Join-Path $dest "$id.json"))
+            $ext = if ($portraitExtensions.ContainsKey($id)) { $portraitExtensions[$id] } else { $portraitExtension }
+            [IO.File]::Copy((Join-Path $PackPortraits "presets\$id$ext"), (Join-Path $dest "$id$ext"))
+        }
+        if ($portraitChargen.Count) {
+            $cgRoot = Join-Path $script:Run.path 'chargen'
+            $null = [IO.Directory]::CreateDirectory($cgRoot)
+            foreach ($file in $portraitChargen) {
+                $cgDest = Assert-ChildPath $cgRoot (Join-Path $cgRoot $file.relative)
+                $null = [IO.Directory]::CreateDirectory((Split-Path $cgDest -Parent))
+                [IO.File]::Copy($file.source, $cgDest, $false)
+                Assert-Test ((Get-FileHash -LiteralPath $cgDest).Hash -ceq $file.sha256) "Verified chargen $($file.relative)"
+            }
         }
         return
     }
@@ -142,7 +176,10 @@ function Invoke-PortraitSession([string]$Phase) {
         Assert-IdentityLog $startup
         if (!$ReleasePackage) {
             foreach ($id in $portraitTargets.Keys) {
-                Assert-Test ($startup.Contains("preset winner: base=0x$id target Starfield.esm:$id pack='$portraitPack' preset='$id$portraitExtension'")) "Selected $id"
+                $ext = if ($portraitExtensions.ContainsKey($id)) { $portraitExtensions[$id] } else { $portraitExtension }
+                $expectedPreset = if ($portraitRefs.ContainsKey($id)) { "$portraitPack\Starfield.esm\$id.ref -> $($portraitRefs[$id])" } else { "$portraitPack\Starfield.esm\$id$ext" }
+                Assert-Test ($startup.Contains("preset winner: base=0x$id target Starfield.esm:$id pack='$portraitPack' preset='$expectedPreset'") -or
+                    $startup.Contains("preset winner: base=0x$id target Starfield.esm:$id pack='$portraitPack' preset='$id$ext'")) "Selected $id"
             }
         }
         if ($PackPortraits) {

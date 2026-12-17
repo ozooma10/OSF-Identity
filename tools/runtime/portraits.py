@@ -74,7 +74,13 @@ def score(folder):
             validate_appearance(actor["appearance"], name)
             faces.append(actor["appearance"])
         if pack.is_dir():
-            result[name] = compare_pack(read(f"packs/portrait-pack/Starfield.esm/{target}.json"), int(target, 16),
+            ref_file = pack / f"{target}.ref"
+            if ref_file.is_file():
+                ref_rel = ref_file.read_text(encoding="utf-8-sig").strip().replace("\\", "/")
+                preset = read(f"chargen/{ref_rel}")
+            else:
+                preset = read(f"packs/portrait-pack/Starfield.esm/{target}.json")
+            result[name] = compare_pack(preset, int(target, 16),
                                         *faces, records[1]["actors"][name]["observed"]["base"])
             continue
         preset = read(f"packs/starwars-test/Starfield.esm/{target}.npc")
