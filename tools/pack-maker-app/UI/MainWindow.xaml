@@ -150,7 +150,7 @@
 
         <Border Grid.Row="2" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="28,14">
           <DockPanel>
-            <Button x:Name="SaveButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Save to MO2" Margin="12,0,0,0" Click="Save_Click" ToolTip="Ctrl+S" />
+            <Button x:Name="SaveButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Save" Margin="12,0,0,0" Click="Save_Click" ToolTip="Ctrl+S" />
             <Button x:Name="ReleaseButton" DockPanel.Dock="Right" Content="Release…" Margin="24,0,0,0" Click="Release_Click" />
             <TextBlock x:Name="Status" Style="{StaticResource Wrap}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
           </DockPanel>
@@ -284,24 +284,27 @@
         <TextBlock x:Name="CloseText" Style="{StaticResource Quiet}" Margin="0,10,0,0" />
         <DockPanel Margin="0,22,0,0" LastChildFill="False">
           <Button DockPanel.Dock="Left" Content="Don't save" Click="CloseWithoutSaving_Click" />
-          <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Save to MO2" Margin="12,0,0,0" Click="SaveAndClose_Click" />
+          <Button x:Name="CloseSaveButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Save" Margin="12,0,0,0" Click="SaveAndClose_Click" />
           <Button DockPanel.Dock="Right" Content="Cancel" Click="Cancel_Click" />
         </DockPanel>
       </StackPanel>
     </Border>
 
-    <!-- Not started from MO2 -->
-    <Grid x:Name="NoMo2" Visibility="Collapsed" Background="{StaticResource Window}">
-      <StackPanel Width="520" VerticalAlignment="Center">
-        <TextBlock Style="{StaticResource Title}" Text="Start Pack Maker from MO2" />
-        <TextBlock Style="{StaticResource Wrap}" Margin="0,18,0,0" LineHeight="26">
-          1. Enable the OSF Identity Pack Maker mod.<LineBreak />
-          2. In the Data tab, open Tools → OSF Identity Pack Maker.<LineBreak />
-          3. Right-click the .exe, choose Add as executable, and click OK.<LineBreak />
-          4. Choose it in the launch list and click Run.
+    <!-- Not connected to MO2 or Vortex -->
+    <Grid x:Name="NoManager" Visibility="Collapsed" Background="{StaticResource Window}">
+      <StackPanel Width="580" VerticalAlignment="Center">
+        <TextBlock Style="{StaticResource Title}" Text="Connect to MO2 or Vortex" />
+        <TextBlock Style="{StaticResource Quiet}" Margin="0,10,0,0" Text="Pack Maker works with your Starfield mod list in Mod Organizer 2 or Vortex." />
+        <TextBlock Style="{StaticResource Wrap}" Margin="0,20,0,0" LineHeight="24">
+          <Run FontWeight="SemiBold">Mod Organizer 2:</Run> Enable the OSF Identity Pack Maker mod, open MO2's Data tab → Tools → OSF Identity Pack Maker, right-click the .exe → Add as executable, then run it from MO2.<LineBreak /><LineBreak />
+          <Run FontWeight="SemiBold">Vortex:</Run> Deploy your mods in Vortex, then run Pack Maker from Vortex's Dashboard or open your Starfield folder below.
         </TextBlock>
-        <TextBlock x:Name="NoMo2Problem" Style="{StaticResource Wrap}" Foreground="{StaticResource Warn}" Margin="0,18,0,0" />
-        <Button Content="Open without MO2…" HorizontalAlignment="Left" Margin="0,24,0,0" Click="OpenInstance_Click" ToolTip="Choose the ModOrganizer.ini of your Starfield instance" />
+        <TextBlock x:Name="NoManagerProblem" Style="{StaticResource Wrap}" Foreground="{StaticResource Warn}" Margin="0,18,0,0" />
+        <WrapPanel Margin="0,24,0,0">
+          <Button x:Name="OpenDetectedVortexButton" Style="{StaticResource Primary}" Content="Open Vortex" Margin="0,0,12,12" Visibility="Collapsed" Click="OpenDetectedVortex_Click" />
+          <Button Content="Open MO2 instance…" Margin="0,0,12,12" Click="OpenMo2_Click" ToolTip="Choose the ModOrganizer.ini of your Starfield instance" />
+          <Button Content="Open Vortex / Starfield…" Margin="0,0,0,12" Click="OpenVortex_Click" ToolTip="Choose Starfield.exe or a vortex.deployment.json file" />
+        </WrapPanel>
       </StackPanel>
     </Grid>
 

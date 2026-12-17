@@ -1,58 +1,20 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Management;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace PackMaker.Core
 {
-    /// <summary>One folder that MO2 (or the game) loads files from.</summary>
-    public sealed class ModFolder
-    {
-        public enum Source { Mod, Overwrite, Game }
-        public string Name = "";
-        public string Path = "";
-        public Source Kind;
-
-        IniFile? meta;
-        public string NexusId
-        {
-            get
-            {
-                meta ??= IniFile.Read(System.IO.Path.Combine(Path, "meta.ini"));
-                return int.TryParse(meta["General", "modid"], out int id) && id > 0 ? id.ToString(CultureInfo.InvariantCulture) : "";
-            }
-        }
-        public string? Url => NexusId.Length > 0 ? $"https://www.nexusmods.com/starfield/mods/{NexusId}" : null;
-        public override string ToString() => Kind == Source.Overwrite ? "MO2 Overwrite" : Kind == Source.Game ? "Game folder" : Name;
-    }
-
-    /// <summary>A preset CharGenMenu would list in game.</summary>
-    public sealed class PresetFile
-    {
-        /// <summary>Path under Chargen/Presets, with forward slashes.</summary>
-        public string Relative = "";
-        public string Path = "";
-        public ModFolder Folder = new ModFolder();
-        public DateTime Saved;
-        public string Name => System.IO.Path.GetFileNameWithoutExtension(Relative);
-    }
-
     /// <summary>The MO2 instance this app was started from, seen the way the game sees it.</summary>
-    public sealed class Mo2
+    public sealed class Mo2 : ModManager
     {
-        public const string PresetRoot = @"SFSE\Plugins\Chargen\Presets";
+        public override ModManagerKind Kind => ModManagerKind.Mo2;
 
         public string InstanceDir = "";
-        public string ModsDir = "";
-        public string ProfileName = "";
         /// <summary>Where files load from, strongest first: Overwrite, enabled mods, then the game.</summary>
         public List<ModFolder> Folders = new List<ModFolder>();
         readonly HashSet<string> enabledPlugins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -95,7 +57,11 @@ namespace PackMaker.Core
                 if (line[0] == '+' && !name.EndsWith("_separator", StringComparison.OrdinalIgnoreCase) && Directory.Exists(path)) mo2.Folders.Add(new ModFolder { Name = name, Path = path });
             }
             string gamePath = ini["General", "gamePath"];
-            if (gamePath.Length > 0) mo2.Folders.Add(new ModFolder { Kind = ModFolder.Source.Game, Path = Path.Combine(gamePath, "Data") });
+            if (gamePath.Length > 0)
+            {
+                mo2.GameDataDir = Path.Combine(gamePath, "Data");
+                mo2.Folders.Add(new ModFolder { Kind = ModFolder.Source.Game, Path = mo2.GameDataDir });
+            }
 
             string plugins = Path.Combine(profileDir, "plugins.txt");
             if (File.Exists(plugins))
@@ -109,15 +75,15 @@ namespace PackMaker.Core
         // ---- Looking things up ----
 
         /// <summary>The folder that provides a file under Data, or null.</summary>
-        public ModFolder? Provider(string relative) =>
+        public override ModFolder? Provider(string relative) =>
             providers.GetOrAdd(relative, r => Folders.FirstOrDefault(f => File.Exists(Path.Combine(f.Path, r))));
         readonly ConcurrentDictionary<string, ModFolder?> providers = new ConcurrentDictionary<string, ModFolder?>(StringComparer.OrdinalIgnoreCase);
 
-        public bool IsPluginOn(string plugin) => enabledPlugins.Contains(plugin);
+        public override bool IsPluginOn(string plugin) => enabledPlugins.Contains(plugin);
 
-        public IEnumerable<string> EnabledPlugins => enabledPlugins;
+        public override IEnumerable<string> EnabledPlugins => enabledPlugins;
 
-        public List<PresetFile> Presets()
+        public override List<PresetFile> Presets()
         {
             var found = new Dictionary<string, PresetFile>(StringComparer.OrdinalIgnoreCase);
             foreach (var folder in Folders)
@@ -133,28 +99,55 @@ namespace PackMaker.Core
             return found.Values.OrderByDescending(p => p.Saved).ThenBy(p => p.Relative, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        /// <summary>Slider IDs that the active face slider file defines, and the mod it comes from.</summary>
-        public ModFolder? SliderProvider(char sex, ICollection<uint> ids)
+        // ---- Packs ----
+
+        public override IEnumerable<(string ModDir, string PackDir)> OwnPackDirectories()
         {
-            string file = @"meshes\actors\human\characterassets\" + (sex == 'F' ? @"female\humanracefacialboneregionsfemale.txt" : "humanracefacialboneregionsmale.txt");
-            var folder = Provider(file);
-            if (folder == null) return null;
-            string key = folder.Path + sex;
-            if (!sliderFiles.TryGetValue(key, out var known))
+            if (!Directory.Exists(ModsDir)) yield break;
+            foreach (var modDir in Directory.EnumerateDirectories(ModsDir))
             {
-                known = new HashSet<uint>();
-                try
-                {
-                    foreach (var region in JsonNode.Parse(File.ReadAllText(Path.Combine(folder.Path, file), Encoding.UTF8))["Regions"]?.Items ?? new List<JsonNode>())
-                        foreach (var slider in region["SlidersA"]?.Items ?? new List<JsonNode>())
-                            if (slider["ID"] is JsonNode n && n.TryInteger(out long id)) known.Add(unchecked((uint)id));
-                }
-                catch (FormatException) { }
-                sliderFiles[key] = known;
+                string root = Path.Combine(modDir, Pack.Root);
+                if (!Directory.Exists(root)) continue;
+                bool downloaded = new ModFolder { Path = modDir }.NexusId.Length > 0;
+                foreach (var dir in Directory.EnumerateDirectories(root))
+                    if (!downloaded || File.Exists(Path.Combine(dir, Pack.NotesFile))) yield return (modDir, dir);
             }
-            return ids.All(known.Contains) ? folder : null;
         }
-        readonly Dictionary<string, HashSet<uint>> sliderFiles = new Dictionary<string, HashSet<uint>>();
+
+        public override IEnumerable<string> ActivePackDirectories()
+        {
+            foreach (var folder in Folders)
+            {
+                string root = Path.Combine(folder.Path, Pack.Root);
+                // The game folder also shows MO2's mods while this app runs under MO2, so a pack can turn up twice.
+                if (!Directory.Exists(root)) continue;
+                foreach (var dir in Directory.EnumerateDirectories(root)) yield return dir;
+            }
+        }
+
+        public override bool HasPackNameConflict(string name) =>
+            Directory.Exists(Path.Combine(ModsDir, name));
+
+        public override (string ModDir, string PackDir) PrepareNewPackPaths(string name)
+        {
+            string modDir = Path.Combine(ModsDir, name);
+            if (Directory.Exists(modDir)) throw new IOException($"MO2 already has a mod called “{name}”. Pick another name.");
+            return (modDir, Path.Combine(modDir, Pack.Root, name));
+        }
+
+        public override void AfterSavePack(string modDir, string packDir)
+        {
+            string meta = Path.Combine(modDir, "meta.ini");
+            if (!File.Exists(meta)) File.WriteAllText(meta, "[General]\r\ngameName=Starfield\r\nmodid=0\r\nversion=\r\nnewestVersion=\r\ncategory=0\r\ninstallationFile=\r\n");
+        }
+
+        public override string SavedStatus(Pack pack)
+        {
+            string mod = pack.ModName;
+            return !IsModKnown(mod) ? $"Saved. Close Pack Maker, press F5 in MO2, and enable “{mod}”."
+                : !IsModEnabled(mod) ? $"Saved. Enable “{mod}” in MO2."
+                : "Saved. Restart Starfield to see the changes.";
+        }
 
         // ---- Finding the instance that started us ----
 
@@ -164,13 +157,18 @@ namespace PackMaker.Core
             foreach (var (pid, name) in Parents())
             {
                 if (!name.Equals("ModOrganizer.exe", StringComparison.OrdinalIgnoreCase)) continue;
-                string? exe = ExePath(pid);
-                if (exe == null) return null;
-                string registry = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Mod Organizer Team\Mod Organizer", "CurrentInstance", "") as string ?? "";
-                var (instance, profile) = ReadArguments(CommandLine(pid));
-                return Open(InstanceFolder(Path.GetDirectoryName(exe)!, instance ?? registry), profile);
+                return FromProcess(pid);
             }
             return null;
+        }
+
+        internal static Mo2? FromProcess(uint pid)
+        {
+            string? exe = ExePath(pid);
+            if (exe == null) return null;
+            string registry = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Mod Organizer Team\Mod Organizer", "CurrentInstance", "") as string ?? "";
+            var (instance, profile) = ReadArguments(CommandLine(pid));
+            return Open(InstanceFolder(Path.GetDirectoryName(exe)!, instance ?? registry), profile);
         }
 
         /// <summary>MO2 can be told which instance and profile to use on its command line.</summary>
@@ -191,65 +189,6 @@ namespace PackMaker.Core
             if (name.Length == 0 || File.Exists(Path.Combine(exeDir, "portable.txt"))) return exeDir;
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ModOrganizer", name);
         }
-
-        static IEnumerable<(uint Pid, string Name)> Parents()
-        {
-            var all = new Dictionary<uint, (uint Parent, string Name)>();
-            IntPtr snapshot = CreateToolhelp32Snapshot(2, 0);
-            if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) yield break;
-            var entry = new ProcessEntry { Size = (uint)Marshal.SizeOf(typeof(ProcessEntry)) };
-            try
-            {
-                for (bool more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry)) all[entry.Id] = (entry.ParentId, entry.Exe);
-            }
-            finally { CloseHandle(snapshot); }
-
-            uint pid = (uint)Process.GetCurrentProcess().Id;
-            for (int i = 0; i < 8 && all.TryGetValue(pid, out var me) && all.TryGetValue(me.Parent, out var parent); i++)
-            {
-                pid = me.Parent;
-                yield return (pid, parent.Name);
-            }
-        }
-
-        static string? ExePath(uint pid)
-        {
-            IntPtr handle = OpenProcess(0x1000, false, pid);
-            if (handle == IntPtr.Zero) return null;
-            var path = new StringBuilder(32768);
-            int length = path.Capacity;
-            bool ok = QueryFullProcessImageNameW(handle, 0, path, ref length);
-            CloseHandle(handle);
-            return ok ? path.ToString() : null;
-        }
-
-        static string CommandLine(uint pid)
-        {
-            try
-            {
-                using (var search = new ManagementObjectSearcher($"SELECT CommandLine FROM Win32_Process WHERE ProcessId = {pid}"))
-                    return search.Get().Cast<ManagementBaseObject>().Select(o => o["CommandLine"] as string).FirstOrDefault() ?? "";
-            }
-            catch (Exception e) when (e is ManagementException || e is COMException || e is UnauthorizedAccessException) { return ""; }
-        }
-
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        struct ProcessEntry
-        {
-            public uint Size, Usage, Id;
-            public IntPtr Heap;
-            public uint Module, Threads, ParentId;
-            public int Priority;
-            public uint Flags;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Exe;
-        }
-
-        [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
-        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder path, ref int length);
-        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     }
 
     /// <summary>Reads the INI files MO2 writes through Qt. Read only: MO2 owns them.</summary>

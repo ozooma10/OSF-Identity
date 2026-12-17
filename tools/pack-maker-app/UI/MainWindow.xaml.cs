@@ -21,11 +21,12 @@ namespace PackMaker.UI
     {
         readonly ObservableCollection<PackView> packs = new ObservableCollection<PackView>();
         Session session = null!;
+        string? detectedVortexPath;
         bool closing;
 
         PackView? Open => PackList.SelectedItem as PackView;
 
-        public MainWindow(Mo2? mo2, string? problem)
+        public MainWindow(ModManager? manager, string? problem)
         {
             InitializeComponent();
             PackList.ItemsSource = packs;
@@ -36,8 +37,8 @@ namespace PackMaker.UI
             };
             Loaded += async (_, __) =>
             {
-                if (mo2 != null) await Start(mo2);
-                else ShowNoMo2(problem);
+                if (manager != null) await Start(manager);
+                else ShowNoManager(problem);
             };
         }
 
@@ -50,31 +51,43 @@ namespace PackMaker.UI
 
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
-        void ShowNoMo2(string? problem)
+        void ShowNoManager(string? problem)
         {
-            NoMo2Problem.Text = problem ?? "";
-            NoMo2Problem.Visibility = problem == null ? Visibility.Collapsed : Visibility.Visible;
-            NoMo2.Visibility = Visibility.Visible;
+            var vortex = Vortex.ProbeDefault();
+            detectedVortexPath = vortex?.Path;
+            if (vortex != null)
+            {
+                OpenDetectedVortexButton.Content = $"Open {vortex.Value.Label}";
+                OpenDetectedVortexButton.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                OpenDetectedVortexButton.Visibility = Visibility.Collapsed;
+            }
+            NoManagerProblem.Text = problem ?? "";
+            NoManagerProblem.Visibility = problem == null ? Visibility.Collapsed : Visibility.Visible;
+            NoManager.Visibility = Visibility.Visible;
         }
 
-        async Task Start(Mo2 mo2)
+        async Task Start(ModManager manager)
         {
-            NoMo2.Visibility = Visibility.Collapsed;
+            NoManager.Visibility = Visibility.Collapsed;
             NewPackButton.IsEnabled = false;
-            Title = $"Identity Pack Maker: {mo2.ProfileName} profile";
+            Title = manager.WindowTitle;
+            SaveButton.Content = CloseSaveButton.Content = manager.SaveButtonText;
             Cursor = Cursors.Wait;
             List<PackView> found;
             try
             {
                 (session, found) = await Task.Run(() =>
                 {
-                    var s = new Session(mo2);
-                    return (s, Pack.FindOwn(mo2, s.Catalog).Select(p => new PackView(p, s, false)).ToList());
+                    var s = new Session(manager);
+                    return (s, Pack.FindOwn(manager, s.Catalog).Select(p => new PackView(p, s, false)).ToList());
                 });
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
-                ShowNoMo2(e.Message);
+                ShowNoManager(e.Message);
                 return;
             }
             finally { Cursor = null; }
@@ -86,12 +99,31 @@ namespace PackMaker.UI
             else Welcome.Visibility = Visibility.Visible;
         }
 
-        async void OpenInstance_Click(object sender, RoutedEventArgs e)
+        async void OpenDetectedVortex_Click(object sender, RoutedEventArgs e)
+        {
+            if (detectedVortexPath == null) return;
+            try { await Start(Vortex.Open(detectedVortexPath)); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { ShowNoManager(error.Message); }
+        }
+
+        async void OpenMo2_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog { Title = "Choose your MO2 instance", Filter = "MO2 instance|ModOrganizer.ini" };
             if (dialog.ShowDialog(this) != true) return;
             try { await Start(Mo2.Open(Path.GetDirectoryName(dialog.FileName)!)); }
-            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { ShowNoMo2(error.Message); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { ShowNoManager(error.Message); }
+        }
+
+        async void OpenVortex_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "Choose Starfield or a Vortex deployment",
+                Filter = "Starfield or Vortex|Starfield.exe;vortex.deployment*.json;__vortex_staging_folder|All files|*.*",
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            try { await Start(Vortex.Open(dialog.FileName)); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { ShowNoManager(error.Message); }
         }
 
         // ---- Packs ----
@@ -105,7 +137,7 @@ namespace PackMaker.UI
         void NewPack_Click(object sender, RoutedEventArgs e)
         {
             string name = "My pack";
-            for (int i = 2; packs.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) || Directory.Exists(Path.Combine(session.Mo2.ModsDir, name)); i++) name = $"My pack {i}";
+            for (int i = 2; packs.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) || session.Manager.HasPackNameConflict(name); i++) name = $"My pack {i}";
             var pack = new PackView(new Pack { Name = name }, session, true);
             Show(pack);
             PackList.SelectedItem = pack;

@@ -41,7 +41,8 @@ namespace PackMaker.Tests
         static int Main(string[] args)
         {
             if (args.Length == 2 && args[0] == "--check") return CheckFolder(args[1]);
-            if (args.Length == 2 && args[0] == "--mo2") return Describe(args[1]);
+            if (args.Length == 2 && args[0] == "--mo2") return Describe(Mo2.Open(args[1]));
+            if (args.Length == 2 && args[0] == "--vortex") return Describe(Vortex.Open(args[1]));
 
             string root = Path.Combine(Path.GetTempPath(), "pack-maker-app-tests-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
@@ -51,6 +52,7 @@ namespace PackMaker.Tests
                 Presets();
                 People();
                 Instance(root);
+                VortexTests(root);
             }
             finally { Directory.Delete(root, true); }
             Console.WriteLine(failures == 0 ? $"All {checks} checks passed." : $"{failures} of {checks} checks failed.");
@@ -74,26 +76,26 @@ namespace PackMaker.Tests
             return 0;
         }
 
-        /// <summary>Read-only look at a real MO2 instance.</summary>
-        static int Describe(string dir)
+        /// <summary>Read-only look at a real MO2 or Vortex installation.</summary>
+        static int Describe(ModManager manager)
         {
             Console.OutputEncoding = Encoding.UTF8;
-            var mo2 = Mo2.Open(dir);
-            Console.WriteLine($"{mo2.ProfileName}: {mo2.Mods.Count()} mods on");
-            var finder = new NeedFinder(mo2, Catalog);
+            int modCount = manager is Mo2 m ? m.Mods.Count() : manager is Vortex v ? v.Mods.Count() : 0;
+            Console.WriteLine($"{manager.ManagerName} ({manager.ProfileName}): {modCount} mods, data={manager.GameDataDir}");
+            var finder = new NeedFinder(manager, Catalog);
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            foreach (var plugin in mo2.EnabledPlugins.Where(p => !Catalog.Official.ContainsKey(p)))
+            foreach (var plugin in manager.EnabledPlugins.Where(p => !Catalog.Official.ContainsKey(p)))
             {
-                var from = mo2.Provider(plugin);
+                var from = manager.Provider(plugin);
                 if (from == null) continue;
-                var scan = PluginScanner.Scan(Path.Combine(from.Path, plugin));
+                var scan = PluginScanner.Scan(manager.FilePath(from, plugin));
                 Catalog.People.AddRange(scan.People);
                 foreach (var id in scan.HeadPartIds) finder.HeadPartPlugins[id] = plugin;
                 if (scan.People.Count + scan.HeadPartIds.Count > 0)
                     Console.WriteLine($"  {plugin} ({from}): {scan.People.Count} people ({string.Join(", ", scan.People.Take(4).Select(p => $"{p.Name} {p.Sex}{(p.IsHuman ? "" : " not human")}"))}), {scan.HeadPartIds.Count} head parts");
             }
             Console.WriteLine($"plugins scanned in {watch.ElapsedMilliseconds} ms");
-            foreach (var f in mo2.Presets())
+            foreach (var f in manager.Presets())
             {
                 try
                 {
@@ -103,7 +105,7 @@ namespace PackMaker.Tests
                 }
                 catch (PresetException e) { Console.WriteLine($"  {f.Relative}: {e.Message}"); }
             }
-            foreach (var p in Pack.FindOwn(mo2, Catalog)) Console.WriteLine($"  pack {p.Name}: {p.Entries.Count} people");
+            foreach (var p in Pack.FindOwn(manager, Catalog)) Console.WriteLine($"  pack {p.Name}: {p.Entries.Count} people");
             return 0;
         }
 
@@ -425,6 +427,384 @@ namespace PackMaker.Tests
                 var plugins = XDocument.Parse(xml).Descendants("plugin").ToDictionary(p => (string)p.Attribute("name"), p => (string)p.Element("description")!);
                 Check(plugins["Guard (New Atlantis, 00001001)"].Contains("Hair Mod"), "twin A lists its own mod need");
                 Check(!plugins["Guard (Neon, 00001002)"].Contains("Hair Mod"), "twin B does not inherit twin A's mod need");
+            }
+        }
+
+        // ---- Vortex (LevelDB state, deployment manifest, saving, purged fallback) ----
+
+        static void VortexTests(string root)
+        {
+            Equal(("Lovely Companions", "12345"), VortexState.ParseNexusFolderName("Lovely Companions-12345-1-0-1700000000"), "Vortex Nexus folder name");
+            Equal(("All Females - Vanilla Style", "6864"), VortexState.ParseNexusFolderName("All Females - Vanilla Style-6864-1-2-1701378460"), "Vortex multi-hyphen Nexus folder");
+            Equal(("OSF Animation", ""), VortexState.ParseNexusFolderName("OSF Animation"), "Vortex local folder name");
+
+            string vRoot = Path.Combine(root, "vortex-test");
+            string gameDir = Path.Combine(vRoot, "Starfield");
+            string dataDir = Path.Combine(gameDir, "Data");
+            string vortexApp = Path.Combine(vRoot, "VortexData");
+            string staging = Path.Combine(vortexApp, "starfield", "mods");
+            string localApp = Path.Combine(vRoot, "LocalStarfield");
+            const string presetsAt = ModManager.PresetRoot;
+
+            Put(Path.Combine(gameDir, "Starfield.exe"), "exe");
+            Directory.CreateDirectory(dataDir);
+            Put(Path.Combine(staging, "__vortex_staging_folder"), "{\"instance\":\"inst-1\",\"game\":\"starfield\"}");
+
+            // Build synthetic LevelDB state.v2 (MANIFEST + obsolete SST + Snappy SST + WAL override & tombstone).
+            string dbDir = Path.Combine(vortexApp, "state.v2");
+            Directory.CreateDirectory(dbDir);
+            Put(Path.Combine(dbDir, "CURRENT"), "MANIFEST-000001\n");
+            WriteLevelDbManifest(Path.Combine(dbDir, "MANIFEST-000001"), logNumber: 3, addedTables: new ulong[] { 1, 2 }, deletedTables: new ulong[] { 1 });
+
+            // Obsolete table 1 (deleted in MANIFEST — must not be read).
+            WriteLevelDbSst(Path.Combine(dbDir, "000001.ldb"), compressSnappy: false, new (string Key, ulong Seq, byte Type, string Val)[]
+            {
+                ("persistent###profiles###p1###name", 1, 1, "\"Ghost Profile\""),
+            });
+
+            // Live Snappy-compressed table 2.
+            string Esc(string s) => JsonNode.Of(s).Write();
+            WriteLevelDbSst(Path.Combine(dbDir, "000002.ldb"), compressSnappy: true, new (string Key, ulong Seq, byte Type, string Val)[]
+            {
+                ("persistent###mods###starfield###DeletedMod###installationPath", 10, 1, "\"DeletedMod\""),
+                ("persistent###mods###starfield###DeletedMod###state", 11, 1, "\"installed\""),
+                ("persistent###mods###starfield###HairMod-8364-1-0-1700000000###attributes###customFileName", 12, 1, "\"Old Hair Name\""),
+                ("persistent###mods###starfield###HairMod-8364-1-0-1700000000###attributes###modId", 13, 1, "8364"),
+                ("persistent###mods###starfield###HairMod-8364-1-0-1700000000###attributes###source", 14, 1, "\"nexus\""),
+                ("persistent###mods###starfield###HairMod-8364-1-0-1700000000###installationPath", 15, 1, "\"HairMod-8364-1-0-1700000000\""),
+                ("persistent###mods###starfield###HairMod-8364-1-0-1700000000###state", 16, 1, "\"installed\""),
+                ("persistent###mods###starfield###HairMod-8364-1-0-1700000000###type", 17, 1, "\"starfield-data-folder\""),
+                ("persistent###mods###starfield###OffMod###installationPath", 18, 1, "\"OffMod\""),
+                ("persistent###mods###starfield###OffMod###state", 19, 1, "\"installed\""),
+                ("persistent###mods###starfield###OffMod###type", 20, 1, "\"starfield-data-folder\""),
+                ("persistent###mods###starfield###PresetMod###attributes###logicalFileName", 21, 1, "\"Lovely Presets.zip\""),
+                ("persistent###mods###starfield###PresetMod###attributes###modId", 22, 1, "77"),
+                ("persistent###mods###starfield###PresetMod###attributes###source", 23, 1, "\"nexus\""),
+                ("persistent###mods###starfield###PresetMod###installationPath", 24, 1, "\"PresetMod\""),
+                ("persistent###mods###starfield###PresetMod###state", 25, 1, "\"installed\""),
+                ("persistent###mods###starfield###PresetMod###type", 26, 1, "\"starfield-data-folder\""),
+                ("persistent###profiles###p1###gameId", 27, 1, "\"starfield\""),
+                ("persistent###profiles###p1###modState###HairMod-8364-1-0-1700000000###enabled", 28, 1, "true"),
+                ("persistent###profiles###p1###modState###OffMod###enabled", 29, 1, "false"),
+                ("persistent###profiles###p1###modState###PresetMod###enabled", 30, 1, "true"),
+                ("persistent###profiles###p1###name", 31, 1, "\"Vortex Starfield\""),
+                ("settings###gameMode###discovered###starfield###path", 32, 1, Esc(gameDir)),
+                ("settings###mods###installPath###starfield", 33, 1, "\"{USERDATA}\\\\{GAME}\\\\mods\""),
+                ("settings###profiles###activeProfileId", 34, 1, "\"p1\""),
+            });
+
+            // Live WAL 3: renames HairMod display name and deletes DeletedMod installationPath.
+            WriteLevelDbWal(Path.Combine(dbDir, "000003.log"), baseSeq: 40, new (byte Type, string Key, string Val)[]
+            {
+                (1, "persistent###mods###starfield###HairMod-8364-1-0-1700000000###attributes###customFileName", "\"Hair Studio\""),
+                (0, "persistent###mods###starfield###DeletedMod###installationPath", ""),
+            });
+
+            var state = VortexState.TryRead(vortexApp);
+            Check(state != null, "VortexState read synthetic LevelDB");
+            Equal(Path.GetFullPath(gameDir), state!.GamePath, "VortexState game path");
+            Equal(Path.GetFullPath(staging), state.StagingPath, "VortexState expanded staging path");
+            Equal("Vortex Starfield", state.ProfileName, "VortexState profile name");
+            Equal("Hair Studio", state.ModsByInstallPath["HairMod-8364-1-0-1700000000"].DisplayName, "VortexState WAL override");
+            Equal("8364", state.ModsByInstallPath["HairMod-8364-1-0-1700000000"].NexusId, "VortexState Nexus ID");
+            Equal("Lovely Presets", state.ModsByInstallPath["PresetMod"].DisplayName, "VortexState logicalFileName stripped");
+            Check(!state.ModsByInstallPath.ContainsKey("DeletedMod") || state.ModsByInstallPath["DeletedMod"].InstallPath == "DeletedMod", "VortexState deletion tombstone");
+            Check(state.ModsByInstallPath["PresetMod"].Enabled && !state.ModsByInstallPath["OffMod"].Enabled, "VortexState enabled flags");
+
+            // Prepare staged + deployed files.
+            var sarahPreset = Sample();
+            sarahPreset.Set("Dependencies", JsonNode.Parse("[\"Starfield.esm\", \"Hair.esm\"]"));
+            sarahPreset.Set("HeadParts", JsonNode.Parse("[\"Hair.esm|803\"]"));
+            sarahPreset.Set("HeadPartData", JsonNode.Parse("[{\"Color\":{\"a\":1,\"b\":1,\"g\":1,\"r\":1},\"Group\":\"g\",\"Intensity\":1,\"Name\":\"n\",\"Texture\":\"textures/actors/custom/face.dds\",\"Type\":1,\"unk04\":0}]"));
+            sarahPreset.Set("AdditionalSliders", JsonNode.Parse("{\"4000000002\": 0.5}"));
+            byte[] sarahBytes = Bytes(sarahPreset);
+            byte[] barrettBytes = Bytes(Sample("Male"));
+            string sliderJson = "{\"Regions\":[{\"SlidersA\":[{\"ID\":4000000002}]}]}";
+
+            // Staged copies (used by purged fallback and FilePath).
+            Put(Path.Combine(staging, "PresetMod", presetsAt, "Sarah.json"), sarahBytes);
+            Put(Path.Combine(staging, "PresetMod", @"meshes\actors\human\characterassets\female\humanracefacialboneregionsfemale.txt"), sliderJson);
+            Put(Path.Combine(staging, "HairMod-8364-1-0-1700000000", "Hair.esm"), Plugin());
+            Put(Path.Combine(staging, "HairMod-8364-1-0-1700000000", @"textures\actors\custom\face.dds"), "dds");
+            Put(Path.Combine(staging, "QuietMod-555-1-0-1700000000", "Quiet.esm"), "disabled plugin");
+            Put(Path.Combine(staging, "OffMod", presetsAt, "OffPreset.json"), Bytes(Sample()));
+
+            Put(Path.Combine(localApp, "plugins.txt"), "# Starfield\n*Hair.esm\n");
+
+            // 1. Test purged / undeployed Vortex fallback (no manifest in Data yet).
+            var purged = Vortex.Open(vortexApp, vortexApp, localApp);
+            Check(!purged.HasDeploymentManifest, "purged Vortex has no deployment manifest");
+            Equal("Vortex Starfield", purged.ProfileName, "purged Vortex profile");
+            Equal("Sarah.json", string.Join(",", purged.Presets().Select(p => p.Relative)), "purged Vortex sees enabled staged presets and skips disabled OffMod");
+            Equal("Lovely Presets", purged.Presets().Single().Folder.Name, "purged Vortex mod display name");
+            Equal("Hair Studio", purged.Provider("Hair.esm")?.Name, "purged Vortex plugin provider");
+
+            // 2. Test deployed Vortex (vortex.deployment.starfield-data-folder.json in Data\).
+            Put(Path.Combine(dataDir, presetsAt, "Sarah.json"), sarahBytes);
+            Put(Path.Combine(dataDir, presetsAt, "Barrett.json"), barrettBytes); // Author's own loose preset (NOT in manifest).
+            Put(Path.Combine(dataDir, @"meshes\actors\human\characterassets\female\humanracefacialboneregionsfemale.txt"), sliderJson);
+            Put(Path.Combine(dataDir, "Hair.esm"), Plugin());
+            Put(Path.Combine(dataDir, @"textures\actors\custom\face.dds"), "dds");
+            Put(Path.Combine(dataDir, "Quiet.esm"), "disabled plugin");
+            Put(Path.Combine(dataDir, Pack.Root, @"Their Pack\Starfield.esm\00005983.json"), Bytes(Sample()));
+
+            string manifestJson = "{"
+                + "\"version\":1,\"instance\":\"inst-1\",\"gameId\":\"starfield\","
+                + $"\"stagingPath\":{Esc(staging)},\"targetPath\":{Esc(dataDir)},"
+                + "\"files\":["
+                + "{\"relPath\":\"SFSE\\\\Plugins\\\\Chargen\\\\Presets\\\\Sarah.json\",\"source\":\"PresetMod\",\"time\":1},"
+                + "{\"relPath\":\"meshes\\\\actors\\\\human\\\\characterassets\\\\female\\\\humanracefacialboneregionsfemale.txt\",\"source\":\"PresetMod\",\"time\":1},"
+                + "{\"relPath\":\"Hair.esm\",\"source\":\"HairMod-8364-1-0-1700000000\",\"time\":1},"
+                + "{\"relPath\":\"textures\\\\actors\\\\custom\\\\face.dds\",\"source\":\"HairMod-8364-1-0-1700000000\",\"time\":1},"
+                + "{\"relPath\":\"Quiet.esm\",\"source\":\"QuietMod-555-1-0-1700000000\",\"time\":1},"
+                + "{\"relPath\":\"SFSE\\\\Plugins\\\\OSF\\\\Identity\\\\Packs\\\\Their Pack\\\\Starfield.esm\\\\00005983.json\",\"source\":\"TheirPack-999-1-0-1700000000\",\"time\":1}"
+                + "]}";
+            string manifestPath = Path.Combine(dataDir, "vortex.deployment.starfield-data-folder.json");
+            Put(manifestPath, manifestJson);
+
+            var vortex = Vortex.Open(manifestPath, vortexApp, localApp);
+            Check(vortex.HasDeploymentManifest, "deployed Vortex loaded manifest");
+            Equal("Vortex", vortex.ManagerName, "Vortex manager name");
+            Equal("Save to Starfield", vortex.SaveButtonText, "Vortex save button text");
+            Equal("Identity Pack Maker: Vortex (Vortex Starfield)", vortex.WindowTitle, "Vortex window title");
+
+            var presets = vortex.Presets();
+            Equal("Lovely Presets", presets.Single(p => p.Relative == "Sarah.json").Folder.Name, "Vortex deployed preset mod name");
+            Equal("https://www.nexusmods.com/starfield/mods/77", presets.Single(p => p.Relative == "Sarah.json").Folder.Url, "Vortex deployed preset Nexus URL");
+            Equal(ModFolder.Source.Game, presets.Single(p => p.Relative == "Barrett.json").Folder.Kind, "Vortex loose in-game preset is author's own");
+
+            // Check plugin scanning and NeedFinder (including disabled plugin wording and fallback Nexus folder parsing).
+            var finder = new NeedFinder(vortex, Catalog);
+            var sarahEntry = PackEntry.FromBytes(Catalog.Find("Starfield.esm", 0x5983), "Sarah.json", sarahBytes, "Sarah.json");
+            var barrettPerson = Catalog.People.First(p => p.Name == "Barrett");
+            var barrettEntry = PackEntry.FromBytes(barrettPerson, "Barrett.json", barrettBytes, "Barrett.json");
+            var sarahNeeds = finder.For(sarahEntry);
+            Equal("Hair Studio: hair and head parts, face textures,Lovely Presets: face sliders",
+                string.Join(",", sarahNeeds.Select(n => $"{n.Name}: {n.For}")), "Vortex needs attribution");
+            Equal("https://www.nexusmods.com/starfield/mods/8364", sarahNeeds[0].Url, "Vortex need Nexus URL");
+
+            var quietPreset = Sample();
+            quietPreset.Set("Dependencies", JsonNode.Parse("[\"Quiet.esm\"]"));
+            quietPreset.Set("HeadParts", JsonNode.Parse("[\"Quiet.esm|1\"]"));
+            var quietNeed = finder.For(PackEntry.FromBytes(sarahEntry.Person, "q.json", Bytes(quietPreset))).Single();
+            Equal("QuietMod", quietNeed.Name, "fallback Nexus folder display name");
+            Equal("https://www.nexusmods.com/starfield/mods/555", quietNeed.Url, "fallback Nexus folder URL");
+            Equal("Quiet.esm is turned off in Vortex", quietNeed.Problem, "Vortex disabled plugin message");
+
+            // Vortex-managed packs are excluded from FindOwn, included in ActivePackPeople, and protected from overwrite.
+            Equal(0, Pack.FindOwn(vortex, Catalog).Count, "Vortex-managed packs aren't editable");
+            Equal("Their Pack", Pack.ActivePackPeople(vortex)[sarahEntry.Person.Key].Single(), "Vortex-managed packs show in conflict list");
+            Throws<IOException>(() => new Pack { Name = "Their Pack" }.Save(vortex), "saving over a Vortex-managed pack");
+
+            // Save a brand-new pack directly into Starfield\Data\SFSE\Plugins\OSF\Identity\Packs\.
+            var myPack = new Pack { Name = "Vortex Pack", Version = "1.0", Linked = true };
+            myPack.Entries.Add(sarahEntry);
+            myPack.Entries.Add(barrettEntry);
+            myPack.Save(vortex);
+
+            string savedDir = Path.Combine(dataDir, Pack.Root, "Vortex Pack");
+            Check(Directory.Exists(savedDir), "Vortex pack saved under Data\\SFSE\\Plugins\\OSF\\Identity\\Packs");
+            Check(!File.Exists(Path.Combine(dataDir, "meta.ini")), "Vortex does not write MO2 meta.ini into Data");
+            Check(vortex.SavedStatus(myPack).Contains("Restart Starfield"), "Vortex saved status");
+
+            var reloaded = Pack.FindOwn(vortex, Catalog).Single();
+            Equal("Vortex Pack", reloaded.Name, "Vortex own pack reloaded");
+            Equal("Barrett,Sarah Morgan", string.Join(",", reloaded.Entries.Select(e => e.Person.Name).OrderBy(n => n, StringComparer.Ordinal)), "Vortex pack entries reloaded");
+
+            // Rename own pack cleanly; refuse rename onto Vortex-managed pack.
+            reloaded.Name = "Their Pack";
+            Throws<IOException>(() => reloaded.Save(vortex), "renaming onto Vortex-managed pack");
+            reloaded.Name = "Vortex Pack Two";
+            reloaded.Save(vortex);
+            Check(!Directory.Exists(savedDir) && Directory.Exists(Path.Combine(dataDir, Pack.Root, "Vortex Pack Two")), "Vortex pack renamed");
+
+            // Release ZIP from Vortex: Sarah (from Vortex mod) links via .ref, Barrett (loose in Data) embeds .json.
+            var release = new Release(reloaded, finder, presets);
+            string zipPath = release.Write(Path.Combine(vRoot, "out"));
+            using (var zip = new ZipArchive(File.OpenRead(zipPath), ZipArchiveMode.Read))
+            {
+                var names = zip.Entries.Select(e => e.FullName).ToList();
+                string at = "SFSE/Plugins/OSF/Identity/Packs/Vortex Pack Two/";
+                Check(names.Contains(at + "Starfield.esm/00005983.ref"), "Vortex release links mod preset via .ref");
+                Check(names.Contains(at + $"Starfield.esm/{barrettPerson.FormId:X8}.json"), "Vortex release embeds own loose preset");
+                Check(release.NexusText().Contains("[url=https://www.nexusmods.com/starfield/mods/77]Lovely Presets[/url]"), "Vortex release Nexus BBCode link");
+                Check(release.NexusText().Contains("[url=https://www.nexusmods.com/starfield/mods/8364]Hair Studio[/url]"), "Vortex release Hair Studio link");
+            }
+
+            // Open by Starfield.exe works too.
+            var viaExe = Vortex.Open(Path.Combine(gameDir, "Starfield.exe"), vortexApp, localApp);
+            Check(viaExe.HasDeploymentManifest && viaExe.Presets().Count == 2, "Vortex.Open accepts Starfield.exe");
+
+            // Reject non-Starfield Vortex manifest.
+            string skyrimDir = Path.Combine(vRoot, "SkyrimData");
+            Put(Path.Combine(skyrimDir, "vortex.deployment.json"), "{\"version\":1,\"gameId\":\"skyrimse\",\"files\":[]}");
+            Throws<IOException>(() => Vortex.Open(skyrimDir, "", localApp), "non-Starfield Vortex manifest");
+        }
+
+        // ---- Tiny synthetic LevelDB writers for VortexState tests ----
+
+        static void WriteVarint(MemoryStream ms, ulong v)
+        {
+            while (v >= 0x80) { ms.WriteByte((byte)((v & 0x7f) | 0x80)); v >>= 7; }
+            ms.WriteByte((byte)v);
+        }
+
+        static void WriteUInt32LE(MemoryStream ms, uint v)
+        {
+            ms.WriteByte((byte)v); ms.WriteByte((byte)(v >> 8)); ms.WriteByte((byte)(v >> 16)); ms.WriteByte((byte)(v >> 24));
+        }
+
+        static void WriteUInt64LE(MemoryStream ms, ulong v) { WriteUInt32LE(ms, (uint)v); WriteUInt32LE(ms, (uint)(v >> 32)); }
+
+        static void WriteSlice(MemoryStream ms, byte[] bytes) { WriteVarint(ms, (ulong)bytes.Length); ms.Write(bytes, 0, bytes.Length); }
+
+        static void WriteWalFile(string path, params byte[][] records)
+        {
+            using (var ms = new MemoryStream())
+            {
+                foreach (var rec in records)
+                {
+                    WriteUInt32LE(ms, 0); // CRC not validated by reader
+                    ms.WriteByte((byte)(rec.Length & 0xff));
+                    ms.WriteByte((byte)((rec.Length >> 8) & 0xff));
+                    ms.WriteByte(1); // Full record
+                    ms.Write(rec, 0, rec.Length);
+                }
+                Put(path, ms.ToArray());
+            }
+        }
+
+        static void WriteLevelDbManifest(string path, ulong logNumber, ulong[] addedTables, ulong[] deletedTables)
+        {
+            using (var ms = new MemoryStream())
+            {
+                WriteVarint(ms, 2); WriteVarint(ms, logNumber);
+                foreach (var f in addedTables)
+                {
+                    WriteVarint(ms, 7); WriteVarint(ms, 0); WriteVarint(ms, f); WriteVarint(ms, 100);
+                    WriteSlice(ms, Encoding.UTF8.GetBytes("a")); WriteSlice(ms, Encoding.UTF8.GetBytes("z"));
+                }
+                foreach (var f in deletedTables)
+                {
+                    WriteVarint(ms, 6); WriteVarint(ms, 0); WriteVarint(ms, f);
+                }
+                WriteWalFile(path, ms.ToArray());
+            }
+        }
+
+        static void WriteLevelDbWal(string path, ulong baseSeq, (byte Type, string Key, string Val)[] ops)
+        {
+            using (var ms = new MemoryStream())
+            {
+                WriteUInt64LE(ms, baseSeq);
+                WriteUInt32LE(ms, (uint)ops.Length);
+                foreach (var (type, key, val) in ops)
+                {
+                    ms.WriteByte(type);
+                    WriteSlice(ms, Encoding.UTF8.GetBytes(key));
+                    if (type == 1) WriteSlice(ms, Encoding.UTF8.GetBytes(val));
+                }
+                WriteWalFile(path, ms.ToArray());
+            }
+        }
+
+        static byte[] BuildBlock(IEnumerable<(byte[] Key, byte[] Val)> entries)
+        {
+            using (var ms = new MemoryStream())
+            {
+                foreach (var (k, v) in entries)
+                {
+                    WriteVarint(ms, 0); WriteVarint(ms, (ulong)k.Length); WriteVarint(ms, (ulong)v.Length);
+                    ms.Write(k, 0, k.Length);
+                    ms.Write(v, 0, v.Length);
+                }
+                WriteUInt32LE(ms, 0); // restart offset 0
+                WriteUInt32LE(ms, 1); // 1 restart
+                return ms.ToArray();
+            }
+        }
+
+        static byte[] SnappyCompressLiteralsAndCopy(byte[] raw)
+        {
+            // Emit valid Snappy stream using literals + back-reference copies when repeating bytes exist.
+            using (var ms = new MemoryStream())
+            {
+                WriteVarint(ms, (ulong)raw.Length);
+                int pos = 0;
+                while (pos < raw.Length)
+                {
+                    // Emit a 1-byte copy-2 back-reference when a matching 8-byte run appears earlier, exercising copy decoding.
+                    int matchOff = -1;
+                    if (pos >= 16 && pos + 8 <= raw.Length)
+                    {
+                        for (int back = Math.Max(0, pos - 2000); back <= pos - 8; back++)
+                        {
+                            bool eq = true;
+                            for (int j = 0; j < 8; j++) if (raw[back + j] != raw[pos + j]) { eq = false; break; }
+                            if (eq) { matchOff = pos - back; break; }
+                        }
+                    }
+                    if (matchOff > 0)
+                    {
+                        // Copy-2 tag: len = 8 -> ((8 - 1) << 2) | 2
+                        ms.WriteByte((byte)(((8 - 1) << 2) | 2));
+                        ms.WriteByte((byte)(matchOff & 0xff));
+                        ms.WriteByte((byte)((matchOff >> 8) & 0xff));
+                        pos += 8;
+                        continue;
+                    }
+                    int litLen = Math.Min(32, raw.Length - pos);
+                    ms.WriteByte((byte)((litLen - 1) << 2));
+                    ms.Write(raw, pos, litLen);
+                    pos += litLen;
+                }
+                return ms.ToArray();
+            }
+        }
+
+        static void WriteLevelDbSst(string path, bool compressSnappy, (string Key, ulong Seq, byte Type, string Val)[] entries)
+        {
+            var encoded = entries.Select(e =>
+            {
+                var kb = Encoding.UTF8.GetBytes(e.Key);
+                var ik = new byte[kb.Length + 8];
+                Buffer.BlockCopy(kb, 0, ik, 0, kb.Length);
+                ulong tag = (e.Seq << 8) | e.Type;
+                for (int i = 0; i < 8; i++) ik[kb.Length + i] = (byte)(tag >> (8 * i));
+                return (Key: ik, Val: Encoding.UTF8.GetBytes(e.Val));
+            }).ToList();
+
+            byte[] dataRaw = BuildBlock(encoded);
+            byte[] dataPayload = compressSnappy ? SnappyCompressLiteralsAndCopy(dataRaw) : dataRaw;
+
+            using (var ms = new MemoryStream())
+            {
+                ulong dataOff = 0, dataSize = (ulong)dataPayload.Length;
+                ms.Write(dataPayload, 0, dataPayload.Length);
+                ms.WriteByte((byte)(compressSnappy ? 1 : 0));
+                WriteUInt32LE(ms, 0);
+
+                byte[] handle;
+                using (var h = new MemoryStream()) { WriteVarint(h, dataOff); WriteVarint(h, dataSize); handle = h.ToArray(); }
+                byte[] idxRaw = BuildBlock(new[] { (encoded.Last().Key, handle) });
+                ulong idxOff = (ulong)ms.Position, idxSize = (ulong)idxRaw.Length;
+                ms.Write(idxRaw, 0, idxRaw.Length);
+                ms.WriteByte(0);
+                WriteUInt32LE(ms, 0);
+
+                // 48-byte footer: metaindex handle (0,0), index handle, padding, magic.
+                var footer = new byte[48];
+                using (var fm = new MemoryStream())
+                {
+                    WriteVarint(fm, 0); WriteVarint(fm, 0);
+                    WriteVarint(fm, idxOff); WriteVarint(fm, idxSize);
+                    var fb = fm.ToArray();
+                    Buffer.BlockCopy(fb, 0, footer, 0, fb.Length);
+                }
+                ulong magic = 0xdb4775248b80fb57UL;
+                for (int i = 0; i < 8; i++) footer[40 + i] = (byte)(magic >> (8 * i));
+                ms.Write(footer, 0, 48);
+                Put(path, ms.ToArray());
             }
         }
     }

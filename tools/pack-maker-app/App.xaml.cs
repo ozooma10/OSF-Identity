@@ -13,20 +13,23 @@ namespace PackMaker
             base.OnStartup(e);
             DispatcherUnhandledException += (_, error) =>
             {
-                MessageBox.Show($"Unexpected error. Your unsaved changes are still open.\n\n{error.Exception.Message}", "Identity Pack Maker", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show($"Something went wrong, but your unsaved changes are still here.\n\n{error.Exception.Message}", "Identity Pack Maker", MessageBoxButton.OK, MessageBoxImage.Error);
                 error.Handled = true;
             };
 
-            Mo2? mo2 = null;
+            ModManager? manager = null;
             string? problem = null;
             try
             {
-                // "--mo2 <folder>" opens an instance without starting from MO2.
-                int at = Array.IndexOf(e.Args, "--mo2");
-                mo2 = at >= 0 && at + 1 < e.Args.Length ? Mo2.Open(e.Args[at + 1]) : Mo2.FromParent();
+                // "--mo2 <folder>" or "--vortex <folder>" opens a specific mod manager directly.
+                int mo2At = Array.IndexOf(e.Args, "--mo2");
+                int vortexAt = Array.IndexOf(e.Args, "--vortex");
+                if (mo2At >= 0 && mo2At + 1 < e.Args.Length) manager = Mo2.Open(e.Args[mo2At + 1]);
+                else if (vortexAt >= 0 && vortexAt + 1 < e.Args.Length) manager = Vortex.Open(e.Args[vortexAt + 1]);
+                else manager = ModManager.AutoDetect();
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { problem = error.Message; }
-            new MainWindow(mo2, problem).Show();
+            new MainWindow(manager, problem).Show();
         }
     }
 }

@@ -46,7 +46,7 @@ namespace PackMaker.UI
             AddButton.IsEnabled = false;
             (session.Presets, rows) = await Task.Run(() =>
             {
-                var presets = session.Mo2.Presets();
+                var presets = session.Manager.Presets();
                 return (presets, presets.Where(p => !used.Contains(p.Relative)).Select(ReadPreset).OfType<AddRow>().OrderBy(r => !r.IsUsable).ToList());
             });
             AddButton.IsEnabled = true;
@@ -82,8 +82,8 @@ namespace PackMaker.UI
             foreach (var path in files.Where(f => File.Exists(f) && Preset.IsPresetName(f)))
             {
                 // A file from a presets folder is the same preset as the one in the list.
-                int at = path.IndexOf(Mo2.PresetRoot + "\\", StringComparison.OrdinalIgnoreCase);
-                string relative = at < 0 ? "" : path.Substring(at + Mo2.PresetRoot.Length + 1).Replace('\\', '/');
+                int at = path.IndexOf(ModManager.PresetRoot + "\\", StringComparison.OrdinalIgnoreCase);
+                string relative = at < 0 ? "" : path.Substring(at + ModManager.PresetRoot.Length + 1).Replace('\\', '/');
                 var row = session.FindPreset(relative) == null ? null : rows.FirstOrDefault(r => r.Source.Equals(relative, StringComparison.OrdinalIgnoreCase));
                 if (row == null)
                 {

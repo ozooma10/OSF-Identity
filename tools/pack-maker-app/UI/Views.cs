@@ -14,34 +14,34 @@ namespace PackMaker.UI
         protected void Changed() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
     }
 
-    /// <summary>Everything read from MO2, shared by the views.</summary>
+    /// <summary>Everything read from the mod manager, shared by the views.</summary>
     public sealed class Session
     {
-        public readonly Mo2 Mo2;
+        public readonly ModManager Manager;
         public readonly Catalog Catalog = new Catalog();
         public readonly NeedFinder Needs;
         public List<PresetFile> Presets;
         public readonly Dictionary<string, List<string>> OtherPacks;
 
-        public Session(Mo2 mo2)
+        public Session(ModManager manager)
         {
-            Mo2 = mo2;
-            Needs = new NeedFinder(mo2, Catalog);
-            foreach (var plugin in mo2.EnabledPlugins.Where(p => !Catalog.Official.ContainsKey(p)))
+            Manager = manager;
+            Needs = new NeedFinder(manager, Catalog);
+            foreach (var plugin in manager.EnabledPlugins.Where(p => !Catalog.Official.ContainsKey(p)))
             {
-                var folder = mo2.Provider(plugin);
+                var folder = manager.Provider(plugin);
                 if (folder == null) continue;
                 try
                 {
-                    var scan = PluginScanner.Scan(Path.Combine(folder.Path, plugin));
+                    var scan = PluginScanner.Scan(manager.FilePath(folder, plugin));
                     Catalog.People.AddRange(scan.People);
                     foreach (var id in scan.HeadPartIds) Needs.HeadPartPlugins[id] = plugin;
                 }
                 // A plugin that can't be read only loses its NPCs from the list.
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException) { }
             }
-            Presets = mo2.Presets();
-            OtherPacks = Pack.ActivePackPeople(mo2);
+            Presets = manager.Presets();
+            OtherPacks = Pack.ActivePackPeople(manager);
         }
 
         public PresetFile? FindPreset(string relative) =>
@@ -266,7 +266,7 @@ namespace PackMaker.UI
         {
             try
             {
-                Pack.Save(session.Mo2);
+                Pack.Save(session.Manager);
                 IsDirty = false;
                 Problem = null;
             }
@@ -279,10 +279,7 @@ namespace PackMaker.UI
         {
             if (Problem != null) return Problem;
             if (IsDirty) return Entries.Count == 0 && !Pack.IsSaved ? "" : "Unsaved changes.";
-            string mod = Pack.ModName;
-            return !session.Mo2.IsModKnown(mod) ? $"Saved. Close Pack Maker, press F5 in MO2, and enable “{mod}”."
-                : !session.Mo2.IsModEnabled(mod) ? $"Saved. Enable “{mod}” in MO2."
-                : "Saved. Restart Starfield to see the changes.";
+            return session.Manager.SavedStatus(Pack);
         }
     }
 

@@ -40,7 +40,7 @@ namespace PackMaker.Core
     {
         public const string Root = @"SFSE\Plugins\OSF\Identity\Packs";
         // Identity ignores files directly in a pack folder, so the app's notes can live with the pack.
-        const string NotesFile = "pack-maker.json";
+        internal const string NotesFile = "pack-maker.json";
 
         public string Name = "";
         public string Version = "";
@@ -58,19 +58,13 @@ namespace PackMaker.Core
 
         // ---- Finding and loading ----
 
-        /// <summary>Packs in MO2's mods folder that were made here, not downloaded from Nexus.</summary>
-        public static List<Pack> FindOwn(Mo2 mo2, Catalog catalog)
+        /// <summary>Packs owned by the author, not downloaded from Nexus or managed by Vortex.</summary>
+        public static List<Pack> FindOwn(ModManager manager, Catalog catalog)
         {
-            var presets = mo2.Presets();
+            var presets = manager.Presets();
             var packs = new List<Pack>();
-            foreach (var modDir in Directory.EnumerateDirectories(mo2.ModsDir))
-            {
-                string root = Path.Combine(modDir, Root);
-                if (!Directory.Exists(root)) continue;
-                bool downloaded = new ModFolder { Path = modDir }.NexusId.Length > 0;
-                foreach (var dir in Directory.EnumerateDirectories(root))
-                    if (!downloaded || File.Exists(Path.Combine(dir, NotesFile))) packs.Add(Load(modDir, dir, presets, catalog));
-            }
+            foreach (var (modDir, dir) in manager.OwnPackDirectories())
+                packs.Add(Load(modDir, dir, presets, catalog));
             return packs.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
@@ -139,22 +133,16 @@ namespace PackMaker.Core
         }
 
         /// <summary>Other active packs that change the same people, by <see cref="Person.Key"/>.</summary>
-        public static Dictionary<string, List<string>> ActivePackPeople(Mo2 mo2)
+        public static Dictionary<string, List<string>> ActivePackPeople(ModManager manager)
         {
             var result = new Dictionary<string, List<string>>();
-            foreach (var folder in mo2.Folders)
-            {
-                string root = Path.Combine(folder.Path, Root);
-                // The game folder also shows MO2's mods while this app runs under MO2, so a pack can turn up twice.
-                if (!Directory.Exists(root)) continue;
-                foreach (var dir in Directory.EnumerateDirectories(root))
-                    foreach (var (plugin, id, _) in PresetFiles(dir))
-                    {
-                        string key = Person.KeyOf(plugin, id);
-                        if (!result.TryGetValue(key, out var names)) result[key] = names = new List<string>();
-                        if (!names.Contains(Path.GetFileName(dir), StringComparer.OrdinalIgnoreCase)) names.Add(Path.GetFileName(dir));
-                    }
-            }
+            foreach (var dir in manager.ActivePackDirectories())
+                foreach (var (plugin, id, _) in PresetFiles(dir))
+                {
+                    string key = Person.KeyOf(plugin, id);
+                    if (!result.TryGetValue(key, out var names)) result[key] = names = new List<string>();
+                    if (!names.Contains(Path.GetFileName(dir), StringComparer.OrdinalIgnoreCase)) names.Add(Path.GetFileName(dir));
+                }
             return result;
         }
 
@@ -181,21 +169,26 @@ namespace PackMaker.Core
             return (e, $@"{e.Person.Plugin}\{e.Person.FormId:X8}{ext}", bytes);
         }).ToList();
 
-        /// <summary>Saves the pack as a mod in MO2.</summary>
+        /// <summary>Saves the pack to MO2 (as its own mod) or Vortex (under Starfield Data).</summary>
         /// <exception cref="IOException">Nothing can be saved under this name, or a file couldn't be written.</exception>
-        public void Save(Mo2 mo2)
+        public void Save(ModManager manager)
         {
             string? problem = Person.PackNameProblem(Name);
             if (problem != null) throw new IOException(problem);
 
-            string modDir = IsSaved ? ModDir : Path.Combine(mo2.ModsDir, Name);
-            string packDir = Path.Combine(modDir, Root, Name);
-            if (!IsSaved && Directory.Exists(modDir)) throw new IOException($"MO2 already has a mod called “{Name}”. Pick another name.");
+            string modDir, packDir;
+            if (!IsSaved)
+                (modDir, packDir) = manager.PrepareNewPackPaths(Name);
+            else
+            {
+                modDir = ModDir;
+                packDir = Path.Combine(modDir, Root, Name);
+            }
             if (IsSaved && !Name.Equals(savedName, StringComparison.Ordinal))
             {
-                // Only the pack folder changes name: renaming the mod would make MO2 drop it from the mod list.
+                // Only the pack folder changes name: in MO2 renaming the mod would drop it from the mod list.
                 string old = Path.Combine(modDir, Root, savedName);
-                if (!Name.Equals(savedName, StringComparison.OrdinalIgnoreCase) && Directory.Exists(packDir)) throw new IOException($"This mod already has a pack called “{Name}”.");
+                if (!Name.Equals(savedName, StringComparison.OrdinalIgnoreCase) && Directory.Exists(packDir)) throw new IOException($"There's already a pack called “{Name}”. Pick another name.");
                 if (Directory.Exists(old))
                 {
                     string temp = old + ".renaming";
@@ -211,7 +204,7 @@ namespace PackMaker.Core
                 savedName = Name;
             }
 
-            var files = Files(mo2.Presets()).ToDictionary(f => Path.Combine(packDir, f.Path), f => f.Bytes, StringComparer.OrdinalIgnoreCase);
+            var files = Files(manager.Presets()).ToDictionary(f => Path.Combine(packDir, f.Path), f => f.Bytes, StringComparer.OrdinalIgnoreCase);
             Directory.CreateDirectory(packDir);
             ModDir = modDir;
             savedName = Name;
@@ -229,8 +222,7 @@ namespace PackMaker.Core
             savedFiles = new HashSet<string>(files.Keys, StringComparer.OrdinalIgnoreCase);
             File.WriteAllText(Path.Combine(packDir, NotesFile), Notes().Write());
 
-            string meta = Path.Combine(modDir, "meta.ini");
-            if (!File.Exists(meta)) File.WriteAllText(meta, "[General]\r\ngameName=Starfield\r\nmodid=0\r\nversion=\r\nnewestVersion=\r\ncategory=0\r\ninstallationFile=\r\n");
+            manager.AfterSavePack(modDir, packDir);
         }
 
         JsonNode Notes()

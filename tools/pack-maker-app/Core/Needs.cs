@@ -19,14 +19,14 @@ namespace PackMaker.Core
     /// <summary>Works out which mods a look depends on from the author's own mod list.</summary>
     public sealed class NeedFinder
     {
-        readonly Mo2 mo2;
+        readonly ModManager manager;
         readonly Catalog catalog;
         /// <summary>Head part editor ID to the mod plugin that adds it. Filled by the plugin scan.</summary>
         public readonly Dictionary<string, string> HeadPartPlugins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        public NeedFinder(Mo2 mo2, Catalog catalog)
+        public NeedFinder(ModManager manager, Catalog catalog)
         {
-            this.mo2 = mo2;
+            this.manager = manager;
             this.catalog = catalog;
         }
 
@@ -44,10 +44,10 @@ namespace PackMaker.Core
             {
                 string? owner = catalog.TextureOwner(texture);
                 if (owner != null) AddPlugin(needs, owner, "face textures");
-                else Add(needs, mo2.Provider(texture.Replace('/', '\\')), "A face texture mod", "face textures");
+                else Add(needs, manager.Provider(texture.Replace('/', '\\')), "A face texture mod", "face textures");
             }
             var sliders = catalog.ExtraSliders(p);
-            if (sliders.Count > 0) Add(needs, mo2.SliderProvider(p.Sex, sliders), "A face slider mod", "face sliders");
+            if (sliders.Count > 0) Add(needs, manager.SliderProvider(p.Sex, sliders), "A face slider mod", "face sliders");
             return needs;
         }
 
@@ -55,8 +55,8 @@ namespace PackMaker.Core
         {
             if (plugin.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase)) return;
             if (catalog.Official.TryGetValue(plugin, out var label)) { Add(needs, null, label, use); return; }
-            var folder = mo2.Provider(plugin);
-            string? problem = folder == null ? $"{plugin} isn't in your mod list" : !mo2.IsPluginOn(plugin) ? $"{plugin} is turned off in MO2" : null;
+            var folder = manager.Provider(plugin);
+            string? problem = folder == null ? $"{plugin} isn't in your mod list" : !manager.IsPluginOn(plugin) ? $"{plugin} is turned off in {manager.ManagerName}" : null;
             Add(needs, folder?.Kind == ModFolder.Source.Mod ? folder : null, plugin, use, problem);
         }
 
