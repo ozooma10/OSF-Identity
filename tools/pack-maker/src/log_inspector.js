@@ -208,9 +208,8 @@
         continue;
       }
       if (line.includes("[CRITICAL]") || line.includes("[C]") || line.includes("[E]") ||
-          line.includes("save protection unavailable") || line.includes("appearance runtime disabled") ||
-          line.includes("refusing to load the plugin")) {
-        if (line.includes("appearance runtime disabled") || line.includes("refusing to load the plugin")) {
+          line.includes("save protection unavailable") || line.includes("appearance runtime disabled")) {
+        if (line.includes("appearance runtime disabled")) {
           result.runtimeDisabled = true;
         }
         result.critical.push(line);

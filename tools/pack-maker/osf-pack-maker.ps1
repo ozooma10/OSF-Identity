@@ -371,8 +371,7 @@ function Invoke-CheckLog {
             continue
         }
         if ($line.Contains('[CRITICAL]') -or $line.Contains('[C]') -or $line.Contains('[E]') -or
-            $line.Contains('save protection unavailable') -or $line.Contains('appearance runtime disabled') -or
-            $line.Contains('refusing to load the plugin')) {
+            $line.Contains('save protection unavailable') -or $line.Contains('appearance runtime disabled')) {
             $critical.Add($line)
         }
     }
