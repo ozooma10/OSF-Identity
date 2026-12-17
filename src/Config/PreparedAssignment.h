@@ -5,6 +5,7 @@
 #include "Resolver.h"
 
 #include <memory>
+#include <string>
 #include <unordered_map>
 
 namespace Config
@@ -13,6 +14,7 @@ namespace Config
     {
         Target target;
         std::string packID;
+        std::string presetLabel;
         std::shared_ptr<const AppearancePreset> preset;
         ResolvedAppearanceDependencies dependencies;
     };
