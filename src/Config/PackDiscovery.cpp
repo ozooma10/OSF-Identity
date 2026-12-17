@@ -31,8 +31,8 @@ namespace Config
 
         struct PresetsRootState
         {
-            std::filesystem::path configuredRoot;
-            std::filesystem::path canonicalRoot;
+            std::filesystem::path configuredRoot{};
+            std::filesystem::path canonicalRoot{};
             bool resolved{ false };
             bool available{ false };
 
