@@ -21,7 +21,8 @@ try {
         'OSFIdentityObserver',
         'OSFIdentityMenuLoad',
         'npc-appearance-config-tests',
-        'npc-appearance-preset-tests'
+        'npc-appearance-preset-tests',
+        'identity-manager-tests'
     )) {
         & xmake build $target
         if ($LASTEXITCODE -ne 0) {
@@ -31,10 +32,18 @@ try {
 
     $configTests = Join-Path $repoRoot 'build\windows\x64\debug\npc-appearance-config-tests.exe'
     $presetTests = Join-Path $repoRoot 'build\windows\x64\debug\npc-appearance-preset-tests.exe'
-    foreach ($test in @($configTests, $presetTests)) {
+    $managerTests = Join-Path $repoRoot 'build\windows\x64\debug\identity-manager-tests.exe'
+    foreach ($test in @($configTests, $presetTests, $managerTests)) {
         if (-not (Test-Path -LiteralPath $test)) { throw "Missing test executable: $test" }
         & $test
         if ($LASTEXITCODE -ne 0) { throw "Test failed with exit code ${LASTEXITCODE}: $test" }
+    }
+
+    foreach ($swf in 'OSFIdentityManagerMenu.swf', 'OSFIdentityManagerMenu_LRG.swf') {
+        $swfPath = Join-Path $repoRoot "build\windows\x64\debug\$swf"
+        if (-not (Test-Path -LiteralPath $swfPath -PathType Leaf)) {
+            throw "Missing built Scaleform menu SWF: $swfPath"
+        }
     }
 
     & python -m unittest tools.tests.npc_appearance_fixture_check_tests tools.tests.runtime_compare_tests tools.tests.runtime_runner_tests tools.tests.performance_tests tools.tests.city_frame_tests tools.tests.pack_maker_tests

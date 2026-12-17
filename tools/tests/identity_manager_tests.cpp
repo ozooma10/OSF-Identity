@@ -1,0 +1,509 @@
+#include "Config/AssignmentSelection.h"
+#include "Config/IdentityCatalog.h"
+#include "Config/ManagerConfig.h"
+#include "Runtime/OverlayPlan.h"
+#include "UI/ManagerViewModel.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace
+{
+    int g_failures = 0;
+
+    void Check(const bool a_cond, const char* a_expr, const int a_line)
+    {
+        if (!a_cond) {
+            std::cerr << "[FAIL] line " << a_line << ": " << a_expr << "\n";
+            ++g_failures;
+        }
+    }
+
+#define EXPECT(expr) Check(static_cast<bool>(expr), #expr, __LINE__)
+
+    std::filesystem::path MakeTempDir(const std::string& a_name)
+    {
+        const auto dir = std::filesystem::temp_directory_path() / ("osf_identity_mgr_test_" + a_name);
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        std::filesystem::create_directories(dir, ec);
+        return dir;
+    }
+
+    void TestCanonicalTargetKey()
+    {
+        const Config::Target t{ "Starfield.esm", 0x5983 };
+        const auto key = Config::CanonicalTargetKey(t);
+        EXPECT(key == "Starfield.esm:00005983");
+
+        Config::Target parsed{};
+        EXPECT(Config::ParseCanonicalTargetKey("Starfield.esm:00005983", parsed));
+        EXPECT(parsed.plugin == "Starfield.esm");
+        EXPECT(parsed.localFormID == 0x5983);
+
+        EXPECT(Config::ParseCanonicalTargetKey("MyMod.esl:80A", parsed));
+        EXPECT(parsed.plugin == "MyMod.esl");
+        EXPECT(parsed.localFormID == 0x80A);
+
+        EXPECT(!Config::ParseCanonicalTargetKey("NotAPlugin.txt:00005983", parsed));
+        EXPECT(!Config::ParseCanonicalTargetKey("Starfield.esm:0x5983", parsed));
+        EXPECT(!Config::ParseCanonicalTargetKey("Starfield.esm:01000000", parsed));
+        EXPECT(!Config::ParseCanonicalTargetKey("no_colon", parsed));
+    }
+
+    void TestManagerConfigPersistence()
+    {
+        const auto dir = MakeTempDir("persistence");
+        const auto path = dir / "manager.json";
+
+        Config::ManagerConfig cfg{};
+        cfg.packOrder = { "Pack_B", "Pack_A", "pack_b" };
+        cfg.SetPackDisabled("Pack_C", true);
+        cfg.SetNpcOverride(Config::Target{ "Starfield.esm", 0x5983 },
+            Config::NpcOverride{ Config::NpcOverrideMode::kPack, "Pack_B" });
+        cfg.SetNpcOverride(Config::Target{ "Starfield.esm", 0x5998 },
+            Config::NpcOverride{ Config::NpcOverrideMode::kVanilla, {} });
+
+        std::string err;
+        EXPECT(Config::SaveManagerConfigAtomic(path, cfg, err));
+        EXPECT(err.empty());
+
+        // Confirm no stray temporary files remain after atomic replace.
+        std::size_t fileCount = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+            ++fileCount;
+            EXPECT(entry.path().filename() == "manager.json");
+        }
+        EXPECT(fileCount == 1);
+
+        const auto loaded = Config::LoadManagerConfig(path);
+        EXPECT(loaded.existed && loaded.loaded && !loaded.unsupportedVersion);
+        EXPECT(loaded.config.packOrder.size() == 2);
+        EXPECT(loaded.config.packOrder[0] == "Pack_B");
+        EXPECT(loaded.config.packOrder[1] == "Pack_A");
+        EXPECT(loaded.config.IsPackDisabled("pack_c"));
+        EXPECT(loaded.config.GetNpcOverride("starfield.esm:00005983").mode == Config::NpcOverrideMode::kPack);
+        EXPECT(loaded.config.GetNpcOverride("starfield.esm:00005983").pack == "Pack_B");
+        EXPECT(loaded.config.GetNpcOverride("Starfield.esm:00005998").mode == Config::NpcOverrideMode::kVanilla);
+
+        // Unsupported future schemaVersion must fail cleanly and flag unsupportedVersion.
+        const auto futurePath = dir / "future.json";
+        {
+            std::ofstream out{ futurePath, std::ios::binary };
+            out << R"({"schemaVersion": 99, "packOrder": []})";
+        }
+        const auto futureRes = Config::LoadManagerConfig(futurePath);
+        EXPECT(futureRes.existed && !futureRes.loaded && futureRes.unsupportedVersion);
+
+        // Async coalesced writer must flush the latest config cleanly.
+        const auto asyncPath = dir / "async_manager.json";
+        {
+            Config::AsyncManagerConfigWriter writer{ asyncPath };
+            cfg.SetPackDisabled("Pack_C", false);
+            writer.ScheduleSave(cfg);
+            cfg.SetPackDisabled("Pack_A", true);
+            writer.ScheduleSave(cfg);
+            writer.Flush();
+            EXPECT(writer.LastError().empty());
+        }
+        const auto asyncLoaded = Config::LoadManagerConfig(asyncPath);
+        EXPECT(asyncLoaded.loaded);
+        EXPECT(!asyncLoaded.config.IsPackDisabled("Pack_C"));
+        EXPECT(asyncLoaded.config.IsPackDisabled("Pack_A"));
+
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    void TestPriorityAndSelection()
+    {
+        const std::vector<Config::ResolvedAssignmentIdentity> candidates{
+            { 0x00005983, "AlphaPack", "Starfield.esm", 0x5983 },
+            { 0x00005983, "BetaPack", "Starfield.esm", 0x5983 },
+            { 0x00005983, "GammaPack", "Starfield.esm", 0x5983 },
+            { 0x00005998, "AlphaPack", "Starfield.esm", 0x5998 },
+            { 0x00005998, "BetaPack", "Starfield.esm", 0x5998 },
+        };
+
+        // Empty config matches alphabetical order identically.
+        const Config::ManagerConfig empty{};
+        const auto alphaRes = Config::SelectAlphabeticalAssignments(candidates);
+        const auto cfgDefaultRes = Config::SelectConfiguredAssignments(candidates, empty);
+        EXPECT(alphaRes.winnerIndices == cfgDefaultRes.winnerIndices);
+        EXPECT(alphaRes.winnerForCandidate == cfgDefaultRes.winnerForCandidate);
+
+        // Reordering packs via MovePack promotes BetaPack above AlphaPack.
+        Config::ManagerConfig cfg{};
+        const std::vector<std::string> installed{ "AlphaPack", "BetaPack", "GammaPack" };
+        EXPECT(cfg.MovePack(installed, "BetaPack", -1));
+        EXPECT(cfg.ComparePacks("BetaPack", "AlphaPack"));
+        const auto reordered = Config::SelectConfiguredAssignments(candidates, cfg);
+        EXPECT(reordered.winnerForCandidate[0] == 1); // BetaPack wins 5983
+        EXPECT(reordered.winnerForCandidate[3] == 4); // BetaPack wins 5998
+
+        // Per-NPC pin overrides pack order; per-NPC vanilla forces kNoWinner.
+        cfg.SetNpcOverride("Starfield.esm:00005983", { Config::NpcOverrideMode::kPack, "GammaPack" });
+        cfg.SetNpcOverride("Starfield.esm:00005998", { Config::NpcOverrideMode::kVanilla, {} });
+        const auto pinned = Config::SelectConfiguredAssignments(candidates, cfg);
+        EXPECT(pinned.winnerForCandidate[0] == 2); // GammaPack pinned on 5983
+        EXPECT(pinned.winnerForCandidate[3] == Config::AssignmentSelectionResult::kNoWinner);
+        EXPECT(pinned.winnerIndices.size() == 1 && pinned.winnerIndices[0] == 2);
+
+        // Disabling the pinned pack falls back to next enabled pack in priority order.
+        cfg.SetPackDisabled("GammaPack", true);
+        const auto fallback = Config::SelectConfiguredAssignments(candidates, cfg);
+        EXPECT(fallback.winnerForCandidate[0] == 1); // BetaPack wins 5983
+
+        // ResetPackOrder restores alphabetical priority.
+        cfg.ResetPackOrder();
+        EXPECT(cfg.ComparePacks("AlphaPack", "BetaPack"));
+    }
+
+    void TestOverlayPlanLiveTransitionsAndMenuSuspend()
+    {
+        using Plan = Runtime::OverlayPlan;
+        Plan plan;
+        const auto t0 = Plan::Clock::now();
+
+        // Add base 1 with 2 AVM layers, observe actor ref 0x100 -> enters Submit.
+        plan.Add(0x5983, 0x1111, 2);
+        const Plan::Binding actor{ 0x100, 0x5983, 0x5983, 0xAAAA, 0x1111 };
+        EXPECT(plan.Observe(actor, true));
+        EXPECT(plan.StageOf(0x5983) == Plan::Stage::Submit);
+
+        // Take Submit -> Finish Submitted -> Compose.
+        auto step = plan.TakeReady(t0);
+        EXPECT(step.has_value() && step->stage == Plan::Stage::Submit);
+        EXPECT(plan.Finish(*step, Plan::Result::Submitted, t0));
+        EXPECT(plan.StageOf(0x5983) == Plan::Stage::Compose);
+
+        // Opening pausing menu suspends dispatch and shifts deadline forward on close.
+        plan.SetMenuSuspended(true, t0 + std::chrono::seconds(5));
+        EXPECT(plan.MenuSuspended());
+        EXPECT(!plan.Dispatchable());
+        EXPECT(!plan.TakeReady(t0 + std::chrono::seconds(40)).has_value());
+
+        // Resume after 45 seconds in menu: deadline must NOT have expired.
+        const auto resumeAt = t0 + std::chrono::seconds(50);
+        plan.SetMenuSuspended(false, resumeAt);
+        EXPECT(!plan.MenuSuspended());
+        auto resumedStep = plan.TakeReady(resumeAt);
+        EXPECT(resumedStep.has_value() && resumedStep->stage == Plan::Stage::Compose);
+        EXPECT(!resumedStep->Expired(resumeAt));
+
+        // Live switch to an unlayered preset detaches the active compositor slot cleanly.
+        // Without forceRefresh, an unlayered unique NPC at Stage::Ready stays bind-only (no redundant work).
+        EXPECT(plan.ReplaceSlot(0x5983, 0x1111, 0));
+        EXPECT(plan.StageOf(0x5983) == Plan::Stage::Ready);
+        EXPECT(!plan.Observe(actor, true, false));
+        // With forceRefresh=true (live switch/revert reconcile), the actor is queued for RefreshAppearance.
+        EXPECT(plan.Observe(actor, true, true));
+        auto readyStep = plan.TakeReady(resumeAt);
+        EXPECT(readyStep.has_value() && readyStep->stage == Plan::Stage::Ready);
+        EXPECT(plan.Finish(*readyStep, Plan::Result::Applied, resumeAt));
+
+        // Live revert to vanilla removes the slot and clears finished receipt.
+        EXPECT(!plan.RemoveSlot(0x5983));
+        EXPECT(!plan.StageOf(0x5983).has_value());
+        EXPECT(!plan.Outcome(actor).has_value());
+    }
+
+    void TestFriendlyNamesAndPlainIssues()
+    {
+        EXPECT(UI::FriendlyDisplayName("01_Frontier_Sarah") == "Frontier Sarah");
+        EXPECT(UI::FriendlyDisplayName("00-Lovely_Andreja") == "Lovely Andreja");
+        EXPECT(UI::FriendlyDisplayName("Weathered_Sam") == "Weathered Sam");
+        EXPECT(UI::FriendlyDisplayName("PlainPack") == "PlainPack");
+        EXPECT(UI::FriendlyDisplayName("").empty());
+
+        Config::CatalogIssue sliderIssue{};
+        sliderIssue.code = "bone_slider_not_found";
+        const auto sliderPlain = UI::PlainIssueSummary(sliderIssue);
+        EXPECT(sliderPlain.find("slider") != std::string::npos);
+
+        Config::CatalogIssue pluginIssue{};
+        pluginIssue.code = "plugin_not_loaded";
+        pluginIssue.value = "CustomHair.esm";
+        const auto pluginPlain = UI::PlainIssueSummary(pluginIssue);
+        EXPECT(pluginPlain.find("CustomHair.esm") != std::string::npos);
+    }
+
+    void TestManagerViewModelFlow()
+    {
+        Config::IdentityCatalog catalog{};
+        catalog.packs.push_back(Config::CatalogPack{ .id = "01_Frontier_Sarah" });
+        catalog.packs.push_back(Config::CatalogPack{ .id = "02_Lovely_Companions" });
+        catalog.packs.push_back(Config::CatalogPack{ .id = "03_Weathered_Sam" });
+
+        Config::CatalogNpc sam{};
+        sam.canonicalKey = "Starfield.esm:0029D488";
+        sam.target = { "Starfield.esm", 0x29D488 };
+        sam.runtimeFormID = 0x0029D488;
+        sam.displayName = "Sam Coe";
+        sam.editorID = "MQ101SamCoe";
+        sam.raceName = "Human";
+        sam.sex = "Male";
+        sam.isUnique = true;
+        sam.targetResolved = true;
+        sam.candidates.push_back(Config::CatalogCandidate{
+            .packID = "03_Weathered_Sam",
+            .relativeLabel = "03_Weathered_Sam/Starfield.esm/0029D488.npc",
+            .fileName = "0029D488.npc",
+            .format = ".npc",
+            .status = Config::CandidateStatus::kDependencyFailed,
+            .issues = { Config::CatalogIssue{
+                .severity = Config::IssueSeverity::kError,
+                .code = "bone_slider_not_found",
+                .packID = "03_Weathered_Sam",
+                .targetKey = "Starfield.esm:0029D488",
+                .npcName = "Sam Coe",
+                .fileLabel = "03_Weathered_Sam/Starfield.esm/0029D488.npc",
+                .value = "Jaw_Width_Extra",
+                .message = "Missing slider",
+                .hint = Config::DiagnosticHintForCode("bone_slider_not_found")
+            } }
+        });
+        catalog.npcs.push_back(sam);
+
+        Config::CatalogNpc sarah{};
+        sarah.canonicalKey = "Starfield.esm:00005983";
+        sarah.target = { "Starfield.esm", 0x5983 };
+        sarah.runtimeFormID = 0x00005983;
+        sarah.displayName = "Sarah Morgan";
+        sarah.editorID = "MQ101SarahMorgan";
+        sarah.raceName = "Human";
+        sarah.sex = "Female";
+        sarah.isUnique = true;
+        sarah.targetResolved = true;
+        sarah.candidates.push_back(Config::CatalogCandidate{
+            .packID = "01_Frontier_Sarah",
+            .relativeLabel = "01_Frontier_Sarah/Starfield.esm/00005983.json",
+            .fileName = "00005983.json",
+            .format = ".json",
+            .parsed = true,
+            .avmLayerCount = 4,
+            .headPartCount = 6
+        });
+        sarah.candidates.push_back(Config::CatalogCandidate{
+            .packID = "02_Lovely_Companions",
+            .relativeLabel = "02_Lovely_Companions/Starfield.esm/00005983.ref -> Sarah_Studio_V2.json",
+            .fileName = "00005983.ref",
+            .format = ".ref",
+            .referencedPreset = "Sarah_Studio_V2.json"
+        });
+        catalog.npcs.push_back(sarah);
+
+        Config::CatalogNpc amelia{};
+        amelia.canonicalKey = "Starfield.esm:00226761";
+        amelia.target = { "Starfield.esm", 0x226761 };
+        amelia.runtimeFormID = 0x00226761;
+        amelia.displayName = "Amelia Earhart";
+        amelia.raceName = "Human";
+        amelia.sex = "Female";
+        amelia.isUnique = true;
+        amelia.targetResolved = true;
+        amelia.candidates.push_back(Config::CatalogCandidate{
+            .packID = "02_Lovely_Companions",
+            .relativeLabel = "02_Lovely_Companions/Starfield.esm/00226761.json",
+            .fileName = "00226761.json",
+            .format = ".json",
+            .parsed = true
+        });
+        catalog.npcs.push_back(amelia);
+
+        Config::ManagerConfig cfg{};
+        Config::RecomputeCatalogState(catalog, cfg);
+
+        std::size_t pendingChanges = 0;
+        std::uint32_t lastPreviewReloaded = 0;
+        const auto buildData = [&]() {
+            Config::RecomputeCatalogState(catalog, cfg);
+            UI::ManagerDataSource ds{};
+            ds.catalog = catalog;
+            ds.config = cfg;
+            ds.nearbyBases.insert(0x00005983);
+            ds.runtimeStages.emplace(0x00005983, Runtime::OverlayPlan::Stage::Ready);
+            ds.pendingLiveChanges = pendingChanges;
+            return ds;
+        };
+
+        UI::ManagerViewModel vm{ UI::ManagerCallbacks{
+            .togglePack = [&](std::string_view p, std::string& fb) {
+                cfg.SetPackDisabled(p, !cfg.IsPackDisabled(p));
+                ++pendingChanges;
+                fb = "Toggled";
+                return true;
+            },
+            .movePack = [&](std::string_view p, int d, std::string& fb) {
+                std::vector<std::string> ids{ "01_Frontier_Sarah", "02_Lovely_Companions", "03_Weathered_Sam" };
+                if (!cfg.MovePack(ids, p, d)) return false;
+                ++pendingChanges;
+                fb = "Moved";
+                return true;
+            },
+            .resetPackOrder = [&](std::string& fb) {
+                cfg.ResetPackOrder();
+                fb = "Order reset";
+                return true;
+            },
+            .resetAllOverrides = [&](std::string& fb) {
+                cfg.ResetAll();
+                pendingChanges = 0;
+                fb = "All reset";
+                return true;
+            },
+            .setNpcOverride = [&](std::string_view key, const Config::NpcOverride& ov, std::string& fb) {
+                cfg.SetNpcOverride(key, ov);
+                ++pendingChanges;
+                fb = "Updated look";
+                return true;
+            },
+            .onPreviewAppearanceChanged = [&](std::uint32_t baseID) {
+                lastPreviewReloaded = baseID;
+            },
+            .refreshData = buildData
+        } };
+        vm.SetData(buildData());
+
+        // Initial People list groups into: Needs attention (Sam), Nearby (Sarah), Elsewhere (Amelia).
+        auto snap = vm.BuildSnapshot();
+        EXPECT(snap.tab == UI::ManagerTab::kPeople);
+        EXPECT(snap.mode == UI::ViewMode::kList);
+        EXPECT(snap.packCount == 3);
+        EXPECT(snap.peopleCount == 3);
+        EXPECT(snap.attentionCount == 1);
+        EXPECT(snap.nearbyCount == 1);
+        EXPECT(snap.selectableCount == 3);
+        EXPECT(snap.rows.size() == 6); // 3 section headers + 3 people
+        EXPECT(snap.rows[0].isHeader && snap.rows[0].title == "Needs attention");
+        EXPECT(!snap.rows[1].isHeader && snap.rows[1].title == "Sam Coe");
+        EXPECT(snap.rows[1].subtitle == "Weathered Sam can't load");
+        EXPECT(snap.rows[1].subtitleKind == UI::StatusKind::kWarning);
+        EXPECT(snap.rows[2].isHeader && snap.rows[2].title == "Nearby");
+        EXPECT(!snap.rows[3].isHeader && snap.rows[3].title == "Sarah Morgan");
+        EXPECT(snap.rows[3].subtitle == "Frontier Sarah");
+        EXPECT(snap.rows[3].rightTag == "2 packs");
+        EXPECT(snap.rows[4].isHeader && snap.rows[4].title == "Elsewhere");
+        EXPECT(!snap.rows[5].isHeader && snap.rows[5].title == "Amelia Earhart");
+        EXPECT(snap.previewNpcFormID == 0x0029D488); // Sam selected first
+
+        // Hovering Sarah updates the 3D portrait target without leaving the list.
+        EXPECT(vm.HandleCommand("hoverRow", "1"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.mode == UI::ViewMode::kList);
+        EXPECT(snap.previewNpcFormID == 0x00005983);
+        EXPECT(snap.previewNpcName == "Sarah Morgan");
+        EXPECT(snap.previewLookName == "Frontier Sarah");
+
+        // Opening Sarah enters detail drawer with technical details hidden by default.
+        EXPECT(vm.HandleCommand("openRow", "1"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.mode == UI::ViewMode::kDetail);
+        EXPECT(snap.backLabel == "People");
+        EXPECT(snap.detailTitle == "Sarah Morgan");
+        EXPECT(snap.detailSubtitle == "Nearby");
+        EXPECT(!snap.showTechnical);
+        EXPECT(snap.hasTechnical);
+        EXPECT(!snap.technicalRows.empty());
+        EXPECT(snap.choices.size() == 3); // Frontier Sarah, Lovely Companions, Original look
+
+        // Toggle technical details open and closed.
+        EXPECT(vm.HandleCommand("toggleTechnical"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.showTechnical);
+        EXPECT(vm.HandleCommand("toggleTechnical"));
+        snap = vm.BuildSnapshot();
+        EXPECT(!snap.showTechnical);
+
+        // Pick Lovely Companions (choice 1) -> fires preview reload callback + sets active.
+        EXPECT(vm.HandleCommand("clickChoice", "1"));
+        snap = vm.BuildSnapshot();
+        EXPECT(lastPreviewReloaded == 0x00005983);
+        EXPECT(snap.pendingLiveChanges == 1);
+        EXPECT(snap.choices[1].active);
+        EXPECT(snap.previewLookName == "Lovely Companions");
+        EXPECT(snap.choices.size() == 4); // Automatic choice appears once manually overridden
+
+        // Switch Sarah to Original look (choice 2).
+        EXPECT(vm.HandleCommand("clickChoice", "2"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.choices[2].active);
+        EXPECT(snap.previewLookName == "Original look");
+
+        // Back returns to People list.
+        EXPECT(vm.HandleCommand("back"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.mode == UI::ViewMode::kList);
+
+        // Open Sam Coe -> plain-English attention banner appears while technical error stays tucked away.
+        EXPECT(vm.HandleCommand("openRow", "0"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.detailTitle == "Sam Coe");
+        EXPECT(!snap.attentionBanner.empty());
+        EXPECT(snap.attentionBanner.find("slider") != std::string::npos);
+        EXPECT(!snap.showTechnical);
+
+        // Switch to Packs tab -> lists friendly pack names with priority #1..#3.
+        EXPECT(vm.HandleCommand("tab", "1"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.tab == UI::ManagerTab::kPacks);
+        EXPECT(snap.mode == UI::ViewMode::kList);
+        EXPECT(snap.selectableCount == 3);
+        EXPECT(snap.rows[0].title == "Frontier Sarah");
+        EXPECT(snap.rows[0].rightTag == "#1");
+        EXPECT(snap.rows[1].title == "Lovely Companions");
+        EXPECT(snap.rows[1].rightTag == "#2");
+
+        // Open Lovely Companions, move it higher in priority, then jump to its people.
+        EXPECT(vm.HandleCommand("openRow", "1"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.mode == UI::ViewMode::kDetail);
+        EXPECT(snap.detailTitle == "Lovely Companions");
+        EXPECT(vm.HandleCommand("clickChoice", "1")); // Move higher in priority
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.detailSubtitle.find("#1") != std::string::npos);
+
+        // "See people in this pack" switches to People filtered to 02_Lovely_Companions (Sarah + Amelia).
+        EXPECT(vm.HandleCommand("clickChoice", "3"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.tab == UI::ManagerTab::kPeople);
+        EXPECT(snap.mode == UI::ViewMode::kList);
+        EXPECT(snap.packFilter == "02_Lovely_Companions");
+        EXPECT(snap.packFilterFriendly == "Lovely Companions");
+        EXPECT(snap.selectableCount == 2);
+
+        // Clear pack filter restores all 3 people.
+        EXPECT(vm.HandleCommand("clearPackFilter"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.packFilter.empty());
+        EXPECT(snap.selectableCount == 3);
+
+        // Search filters by name or pack name.
+        EXPECT(vm.HandleCommand("search", "amelia"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.selectableCount == 1);
+        EXPECT(snap.rows[1].title == "Amelia Earhart");
+    }
+}
+
+int main()
+{
+    TestCanonicalTargetKey();
+    TestManagerConfigPersistence();
+    TestPriorityAndSelection();
+    TestOverlayPlanLiveTransitionsAndMenuSuspend();
+    TestFriendlyNamesAndPlainIssues();
+    TestManagerViewModelFlow();
+
+    if (g_failures > 0) {
+        std::cerr << g_failures << " test check(s) failed.\n";
+        return EXIT_FAILURE;
+    }
+    std::cout << "[identity-manager-tests] all checks passed\n";
+    return EXIT_SUCCESS;
+}

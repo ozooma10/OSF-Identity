@@ -35,7 +35,9 @@ target("OSF Identity")
         "src/main.cpp",
         "src/Util/*.cpp",
         "src/Config/*.cpp",
-        "src/Runtime/*.cpp"
+        "src/Runtime/*.cpp",
+        "src/UI/*.cpp",
+        "src/Integration/*.cpp"
     )
     add_headerfiles("src/**.h")
     add_includedirs("src")
@@ -45,10 +47,29 @@ target("OSF Identity")
     add_packages("glaze")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
 
+    before_build(function(target)
+        os.execv("python", { "-B", path.join(os.projectdir(), "tools", "build-manager-menu.py"), target:targetdir() })
+    end)
+
     if is_mode("debug") and has_config("recovery_tests") then
         add_defines("OSF_IDENTITY_RECOVERY")
         set_targetdir("$(builddir)/recovery")
+        add_installfiles(
+            "$(builddir)/recovery/OSFIdentityManagerMenu.swf",
+            "$(builddir)/recovery/OSFIdentityManagerMenu_LRG.swf",
+            { prefixdir = "Interface" }
+        )
+    else
+        add_installfiles(
+            "$(builddir)/$(plat)/$(arch)/$(mode)/OSFIdentityManagerMenu.swf",
+            "$(builddir)/$(plat)/$(arch)/$(mode)/OSFIdentityManagerMenu_LRG.swf",
+            { prefixdir = "Interface" }
+        )
     end
+    add_installfiles(
+        "assets/SFSE/Plugins/OSF/Settings/schemas/osf.identity.json",
+        { prefixdir = "SFSE/Plugins/OSF/Settings/schemas" }
+    )
 
     if has_config("test_fixtures") then
         add_installfiles(
@@ -78,6 +99,22 @@ target("npc-appearance-preset-tests")
         "tools/tests/npc_appearance_preset_tests.cpp",
         "src/Config/ConfigDetail.cpp",
         "src/Config/Preset.cpp"
+    )
+    add_includedirs("src")
+    add_packages("glaze")
+
+target("identity-manager-tests")
+    set_kind("binary")
+    set_default(false)
+    set_rundir(os.projectdir())
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+    add_files(
+        "tools/tests/identity_manager_tests.cpp",
+        "src/Config/AssignmentSelection.cpp",
+        "src/Config/ConfigDetail.cpp",
+        "src/Config/IdentityCatalog.cpp",
+        "src/Config/ManagerConfig.cpp",
+        "src/UI/ManagerViewModel.cpp"
     )
     add_includedirs("src")
     add_packages("glaze")
@@ -134,7 +171,7 @@ target("identity-profile")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "NOGDI", "OSF_IDENTITY_PROFILE")
     set_pcxxheader("src/pch.h")
     add_files("src/main.cpp", "src/Util/*.cpp", "src/Config/*.cpp", "src/Runtime/*.cpp",
-        "tools/profiling/Trace.cpp")
+        "src/UI/*.cpp", "src/Integration/*.cpp", "tools/profiling/Trace.cpp")
 
 target("identity-trace-check")
     set_kind("binary")

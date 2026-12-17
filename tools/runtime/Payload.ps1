@@ -6,13 +6,21 @@ function Get-IdentityRelease([string]$Path) {
     $dest = Join-Path $script:Run.path 'OSF Identity.dll'
     $archive = [IO.Compression.ZipFile]::OpenRead($package.FullName)
     try {
+        $allowedNonDoc = @(
+            'SFSE/Plugins/OSF Identity.dll',
+            'Interface/OSFIdentityManagerMenu.swf',
+            'Interface/OSFIdentityManagerMenu_LRG.swf',
+            'SFSE/Plugins/OSF/Settings/schemas/osf.identity.json'
+        )
         $entries = @($archive.Entries | Where-Object Name -ne '' |
             Where-Object { $_.FullName.Replace('\','/') -notlike 'Docs/*' })
-        if ($entries.Count -ne 1 -or $entries[0].FullName.Replace('\','/') -cne 'SFSE/Plugins/OSF Identity.dll' -or
-            $entries[0].Length -le 0 -or $entries[0].Length -ne (Get-Item -LiteralPath $built).Length) {
+        $unexpected = @($entries | Where-Object { $allowedNonDoc -cnotcontains $_.FullName.Replace('\','/') })
+        $dllEntries = @($entries | Where-Object { $_.FullName.Replace('\','/') -ceq 'SFSE/Plugins/OSF Identity.dll' })
+        if ($unexpected.Count -ne 0 -or $dllEntries.Count -ne 1 -or
+            $dllEntries[0].Length -le 0 -or $dllEntries[0].Length -ne (Get-Item -LiteralPath $built).Length) {
             throw '[blocked] Unexpected Identity release payload.'
         }
-        [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $dest)
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($dllEntries[0], $dest)
         $sha = (Get-FileHash -LiteralPath $dest).Hash
         if ($sha -cne (Get-FileHash -LiteralPath $built).Hash) { throw '[blocked] Release DLL hash mismatch.' }
         $script:Run.release = @{

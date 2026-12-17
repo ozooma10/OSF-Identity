@@ -408,10 +408,19 @@ try {
         }
     }
     $unexpectedPrivatePreset = Get-ChildItem -LiteralPath $privateModsDir -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Extension -in @('.npc', '.json') } |
+        Where-Object { $_.FullName -like '*\OSFIdentity\Packs\*' -or $_.Extension -in @('.npc', '.ref') } |
         Select-Object -First 1
     if ($unexpectedPrivatePreset) {
         throw "Production build unexpectedly installed a preset fixture: $($unexpectedPrivatePreset.FullName)"
+    }
+
+    $swfNormal = Join-Path $repoRoot 'build\windows\x64\releasedbg\OSFIdentityManagerMenu.swf'
+    $swfLarge = Join-Path $repoRoot 'build\windows\x64\releasedbg\OSFIdentityManagerMenu_LRG.swf'
+    $settingsSchema = Join-Path $repoRoot 'assets\SFSE\Plugins\OSF\Settings\schemas\osf.identity.json'
+    foreach ($requiredAsset in @($swfNormal, $swfLarge, $settingsSchema)) {
+        if (-not (Test-Path -LiteralPath $requiredAsset -PathType Leaf)) {
+            throw "Required built UI asset not found: $requiredAsset"
+        }
     }
 
     # Retain matching PDB privately outside release archives.
@@ -442,6 +451,9 @@ try {
     Reset-Directory -Path $mainStage -AllowedRoot $stageBase -Label 'staging directory'
 
     Copy-FileAllowlist -Source $dll -Destination (Join-Path $mainStage 'SFSE\Plugins\OSF Identity.dll')
+    Copy-FileAllowlist -Source $swfNormal -Destination (Join-Path $mainStage 'Interface\OSFIdentityManagerMenu.swf')
+    Copy-FileAllowlist -Source $swfLarge -Destination (Join-Path $mainStage 'Interface\OSFIdentityManagerMenu_LRG.swf')
+    Copy-FileAllowlist -Source $settingsSchema -Destination (Join-Path $mainStage 'SFSE\Plugins\OSF\Settings\schemas\osf.identity.json')
     Copy-FileAllowlist -Source (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $mainStage 'Docs\OSF Identity\LICENSE.txt')
     Copy-FileAllowlist -Source (Join-Path $repoRoot 'docs\AUTHOR_GUIDE.md') -Destination (Join-Path $mainStage 'Docs\OSF Identity\AUTHOR_GUIDE.md')
     Copy-FileAllowlist -Source (Join-Path $repoRoot 'docs\TROUBLESHOOTING.md') -Destination (Join-Path $mainStage 'Docs\OSF Identity\TROUBLESHOOTING.md')
@@ -465,8 +477,13 @@ One example path for Sarah Morgan is:
 Creation Kit / CharGenMenu .npc exports, CharGenMenu Version 2 .json exports,
 and .ref distribution pointers to Data/SFSE/Plugins/Chargen/Presets/ are
 supported. The NPC's name, dialogue, and quest role stay the same.
-If multiple valid packs target the same NPC, the alphabetically earliest pack
-folder wins. Fully quit Starfield before adding, removing, or editing packs.
+By default, if multiple valid packs target the same NPC, the alphabetically
+earliest pack folder wins. You can inspect installed packs, preview NPCs in
+3D, reorder or toggle packs, switch looks, and revert NPCs to their original
+look in game using the built-in Identity Manager (accessible from optional
+OSF Settings Home launcher, Settings page, or hotkey). User overrides save to:
+  My Games/Starfield/SFSE/OSFIdentity/manager.json
+Fully quit Starfield before adding, removing, or editing pack files on disk.
 
 See TROUBLESHOOTING.md and check the log under Documents at:
   My Games/Starfield/SFSE/Logs/OSF Identity.log
@@ -481,7 +498,7 @@ as OSF-Identity-$version-Source.zip.
         throw 'Main staging unexpectedly contains a runtime Packs directory.'
     }
     $mainPresetLeak = Get-ChildItem -LiteralPath $mainStage -Recurse -File |
-        Where-Object { $_.Extension -in @('.npc', '.json', '.pdb') } |
+        Where-Object { $_.Extension -in @('.npc', '.ref', '.pdb') } |
         Select-Object -First 1
     if ($mainPresetLeak) {
         throw "Main staging unexpectedly contains disallowed file: $($mainPresetLeak.FullName)"
@@ -497,14 +514,17 @@ as OSF-Identity-$version-Source.zip.
         'Docs/OSF Identity/README.txt',
         'Docs/OSF Identity/Third Party Notices.txt',
         'Docs/OSF Identity/TROUBLESHOOTING.md',
-        'SFSE/Plugins/OSF Identity.dll'
+        'Interface/OSFIdentityManagerMenu.swf',
+        'Interface/OSFIdentityManagerMenu_LRG.swf',
+        'SFSE/Plugins/OSF Identity.dll',
+        'SFSE/Plugins/OSF/Settings/schemas/osf.identity.json'
     ) | Sort-Object { $_.ToLowerInvariant() }, { $_ }
     $actualMainNames = @($mainEntries | ForEach-Object { $_.EntryName })
     if (($actualMainNames -join "`n") -cne ($expectedMainEntries -join "`n")) {
         throw "Main archive entry allowlist mismatch.`nExpected:`n$($expectedMainEntries -join "`n")`nActual:`n$($actualMainNames -join "`n")"
     }
-    $nonDocMain = @($mainEntries | Where-Object { $_.EntryName -notlike 'Docs/*' })
-    if ($nonDocMain.Count -ne 1 -or $nonDocMain[0].EntryName -cne 'SFSE/Plugins/OSF Identity.dll' -or $nonDocMain[0].Sha256 -cne $builtDllHash) {
+    $dllEntry = @($mainEntries | Where-Object { $_.EntryName -ceq 'SFSE/Plugins/OSF Identity.dll' })
+    if ($dllEntry.Count -ne 1 -or $dllEntry[0].Sha256 -cne $builtDllHash) {
         throw 'Main archive DLL verification failed.'
     }
 
@@ -594,7 +614,10 @@ as OSF-Identity-$version-Source.zip.
         Copy-FileAllowlist -Source (Join-Path $repoRoot 'docs\AUTHOR_GUIDE.md') -Destination (Join-Path $sourceStage 'docs\AUTHOR_GUIDE.md')
         Copy-FileAllowlist -Source (Join-Path $repoRoot 'docs\TROUBLESHOOTING.md') -Destination (Join-Path $sourceStage 'docs\TROUBLESHOOTING.md')
         Copy-FileAllowlist -Source (Join-Path $repoRoot 'tools\build-release.ps1') -Destination (Join-Path $sourceStage 'tools\build-release.ps1')
+        Copy-FileAllowlist -Source (Join-Path $repoRoot 'tools\build-manager-menu.py') -Destination (Join-Path $sourceStage 'tools\build-manager-menu.py')
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'src') -DestinationDir (Join-Path $sourceStage 'src')
+        Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'scaleform') -DestinationDir (Join-Path $sourceStage 'scaleform')
+        Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'assets') -DestinationDir (Join-Path $sourceStage 'assets')
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'packaging\licenses') -DestinationDir (Join-Path $sourceStage 'packaging\licenses')
         if (Test-Path -LiteralPath (Join-Path $repoRoot 'tools\pack-maker') -PathType Container) {
             Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'tools\pack-maker') -DestinationDir (Join-Path $sourceStage 'tools\pack-maker')
@@ -694,6 +717,9 @@ their notices for reference. Xmake fetches these packages separately.
             'docs/AUTHOR_GUIDE.md',
             'docs/TROUBLESHOOTING.md',
             'tools/build-release.ps1',
+            'tools/build-manager-menu.py',
+            'scaleform/OSFIdentityManagerMenu.as',
+            'assets/SFSE/Plugins/OSF/Settings/schemas/osf.identity.json',
             'tools/pack-maker/build.py',
             'tools/pack-maker/OSF-Identity-Pack-Maker.html',
             'tools/pack-maker/osf-pack-maker.ps1',
