@@ -30,6 +30,7 @@ package
         private var selectedItem:int = 1;     // Sarah Morgan selected initially
         private var detailPerson:String = "sarah";
         private var showTech:Boolean = false;
+        private var choiceSelected:int = 0;
         private var sarahLook:String = "frontier";
         private var pending:int = 0;
         private var dirty:Boolean = true;
@@ -88,6 +89,7 @@ package
                 selectedItem = int(arg);
                 currentMode = 1;
                 showTech = false;
+                choiceSelected = 0;
                 if (currentTab == 0) {
                     detailPerson = (selectedItem == 0) ? "sam" : "sarah";
                 }
@@ -98,6 +100,20 @@ package
                 selectedItem = int(arg);
                 dirty = true;
                 return true;
+            }
+            if (cmd == "move") {
+                var d:int = int(arg);
+                if (currentMode == 1) {
+                    var maxIdx:int = detailPerson == "sarah" ? 3 : 2;
+                    choiceSelected = Math.max(0, Math.min(maxIdx, choiceSelected + d));
+                    dirty = true;
+                    return true;
+                }
+            }
+            if (cmd == "activate") {
+                if (currentMode == 1) {
+                    return handleCommand("clickChoice", String(choiceSelected));
+                }
             }
             if (cmd == "back") {
                 if (currentMode == 1) {
@@ -114,14 +130,18 @@ package
                 return true;
             }
             if (cmd == "clickChoice") {
+                var idx:int = int(arg);
+                choiceSelected = idx;
                 if (currentTab == 0 && detailPerson == "sarah") {
-                    var idx:int = int(arg);
                     if (idx == 0) sarahLook = "frontier";
                     else if (idx == 1) sarahLook = "lovely";
                     else if (idx == 2) sarahLook = "vanilla";
+                    else if (idx == 3) { showTech = !showTech; dirty = true; return true; }
                     pending = (sarahLook == "frontier") ? 0 : 1;
                     dirty = true;
                     return true;
+                } else if (currentTab == 0 && detailPerson == "sam") {
+                    if (idx == 2) { showTech = !showTech; dirty = true; return true; }
                 }
             }
             return false;
@@ -142,7 +162,6 @@ package
                 gamepad: false,
                 tab: currentTab,
                 mode: currentMode,
-                search: "",
                 packFilter: "",
                 packFilterFriendly: "",
                 pendingChanges: pending,
@@ -180,24 +199,24 @@ package
                 if (currentTab == 0) {
                     base.rows = [
                         { isHeader: true, title: "Needs attention" },
-                        { isHeader: false, itemIndex: 0, title: "Sam Coe", subtitle: "Weathered Sam can't load", rightTag: "", subtitleKind: 2, rightTagKind: 5, avatar: 3, avatarHue: 0, selected: selectedItem == 0, active: false },
+                        { isHeader: false, itemIndex: 0, title: "Sam Coe", subtitle: "Weathered Sam can't load", rightTag: "", subtitleKind: 2, rightTagKind: 5, selected: selectedItem == 0, active: false, needsAttention: true },
                         { isHeader: true, title: "Nearby" },
-                        { isHeader: false, itemIndex: 1, title: "Sarah Morgan", subtitle: sarahSubtitle, rightTag: "2 packs", subtitleKind: 4, rightTagKind: 5, avatar: 1, avatarHue: 2, selected: selectedItem == 1, active: sarahLook != "vanilla" },
-                        { isHeader: false, itemIndex: 2, title: "Andreja", subtitle: "Lovely Andreja", rightTag: "", subtitleKind: 4, rightTagKind: 5, avatar: 1, avatarHue: 5, selected: selectedItem == 2, active: true },
-                        { isHeader: false, itemIndex: 3, title: "Barrett", subtitle: "Frontier Barrett", rightTag: "", subtitleKind: 4, rightTagKind: 5, avatar: 2, avatarHue: 3, selected: selectedItem == 3, active: true },
+                        { isHeader: false, itemIndex: 1, title: "Sarah Morgan", subtitle: sarahSubtitle, rightTag: "2 packs", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 1, active: sarahLook != "vanilla", needsAttention: false },
+                        { isHeader: false, itemIndex: 2, title: "Andreja", subtitle: "Lovely Andreja", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 2, active: true, needsAttention: false },
+                        { isHeader: false, itemIndex: 3, title: "Barrett", subtitle: "Frontier Barrett", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 3, active: true, needsAttention: false },
                         { isHeader: true, title: "Elsewhere" },
-                        { isHeader: false, itemIndex: 4, title: "Amelia Earhart", subtitle: "Lovely Amelia", rightTag: "", subtitleKind: 4, rightTagKind: 5, avatar: 1, avatarHue: 1, selected: selectedItem == 4, active: true },
-                        { isHeader: false, itemIndex: 5, title: "Andromeda Kepler", subtitle: "Lovely Andromeda", rightTag: "", subtitleKind: 4, rightTagKind: 5, avatar: 1, avatarHue: 4, selected: selectedItem == 5, active: true },
-                        { isHeader: false, itemIndex: 6, title: "Autumn MacMillan", subtitle: "Lovely Autumn", rightTag: "", subtitleKind: 4, rightTagKind: 5, avatar: 1, avatarHue: 0, selected: selectedItem == 6, active: true },
-                        { isHeader: false, itemIndex: 7, title: "Betty Howser", subtitle: "Lovely Betty", rightTag: "", subtitleKind: 4, rightTagKind: 5, avatar: 1, avatarHue: 2, selected: selectedItem == 7, active: true },
-                        { isHeader: false, itemIndex: 8, title: "Hadrian", subtitle: "Lovely Hadrian", rightTag: "", subtitleKind: 4, rightTagKind: 5, avatar: 1, avatarHue: 3, selected: selectedItem == 8, active: true }
+                        { isHeader: false, itemIndex: 4, title: "Amelia Earhart", subtitle: "Lovely Amelia", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 4, active: true, needsAttention: false },
+                        { isHeader: false, itemIndex: 5, title: "Andromeda Kepler", subtitle: "Lovely Andromeda", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 5, active: true, needsAttention: false },
+                        { isHeader: false, itemIndex: 6, title: "Autumn MacMillan", subtitle: "Lovely Autumn", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 6, active: true, needsAttention: false },
+                        { isHeader: false, itemIndex: 7, title: "Betty Howser", subtitle: "Lovely Betty", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 7, active: true, needsAttention: false },
+                        { isHeader: false, itemIndex: 8, title: "Hadrian", subtitle: "Lovely Hadrian", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 8, active: true, needsAttention: false }
                     ];
                 } else {
                     base.rows = [
-                        { isHeader: false, itemIndex: 0, title: "Frontier Sarah", subtitle: "2 people", rightTag: "#1", subtitleKind: 4, rightTagKind: 5, avatar: 4, avatarHue: 2, selected: selectedItem == 0, active: true },
-                        { isHeader: false, itemIndex: 1, title: "Lovely Companions", subtitle: "6 active  \u00B7  1 overridden", rightTag: "#2", subtitleKind: 4, rightTagKind: 5, avatar: 4, avatarHue: 5, selected: selectedItem == 1, active: true },
-                        { isHeader: false, itemIndex: 2, title: "Weathered Sam", subtitle: "0 people  \u00B7  1 needs attention", rightTag: "#3", subtitleKind: 2, rightTagKind: 2, avatar: 4, avatarHue: 0, selected: selectedItem == 2, active: true },
-                        { isHeader: false, itemIndex: 3, title: "Classic Constellation", subtitle: "Turned off", rightTag: "Off", subtitleKind: 4, rightTagKind: 4, avatar: 4, avatarHue: 3, selected: selectedItem == 3, active: false }
+                        { isHeader: false, itemIndex: 0, title: "Frontier Sarah", subtitle: "2 people", rightTag: "#1", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 0, active: true, needsAttention: false },
+                        { isHeader: false, itemIndex: 1, title: "Lovely Companions", subtitle: "6 active  \u00B7  1 overridden", rightTag: "#2", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 1, active: true, needsAttention: false },
+                        { isHeader: false, itemIndex: 2, title: "Weathered Sam", subtitle: "0 people  \u00B7  1 needs attention", rightTag: "#3", subtitleKind: 2, rightTagKind: 2, selected: selectedItem == 2, active: true, needsAttention: true },
+                        { isHeader: false, itemIndex: 3, title: "Classic Constellation", subtitle: "Turned off", rightTag: "Off", subtitleKind: 4, rightTagKind: 4, selected: selectedItem == 3, active: false, needsAttention: false }
                     ];
                 }
             } else if (detailPerson == "sarah") {
@@ -205,11 +224,12 @@ package
                 base.detailSubtitle = "Nearby";
                 base.detailSubtitleKind = 1;
                 base.choicesHeading = "CHOOSE A LOOK";
-                base.choiceTotal = 3;
+                base.choiceTotal = 4;
                 base.choices = [
-                    { index: 0, label: "Frontier Sarah", sublabel: "", rightTag: sarahLook == "frontier" ? "Active" : "", kind: sarahLook == "frontier" ? 1 : 4, active: sarahLook == "frontier", enabled: true, selected: sarahLook == "frontier" },
-                    { index: 1, label: "Lovely Companions", sublabel: "Preset: Sarah Studio V2", rightTag: sarahLook == "lovely" ? "Active" : "", kind: sarahLook == "lovely" ? 1 : 4, active: sarahLook == "lovely", enabled: true, selected: sarahLook == "lovely" },
-                    { index: 2, label: "Original look", sublabel: "Use the character's unmodified appearance", rightTag: sarahLook == "vanilla" ? "Active" : "", kind: sarahLook == "vanilla" ? 1 : 4, active: sarahLook == "vanilla", enabled: true, selected: sarahLook == "vanilla" }
+                    { index: 0, label: "Frontier Sarah", sublabel: "", rightTag: sarahLook == "frontier" ? "Active" : "", kind: sarahLook == "frontier" ? 1 : 4, active: sarahLook == "frontier", enabled: true, selected: choiceSelected == 0, isTechnical: false },
+                    { index: 1, label: "Lovely Companions", sublabel: "Preset: Sarah Studio V2", rightTag: sarahLook == "lovely" ? "Active" : "", kind: sarahLook == "lovely" ? 1 : 4, active: sarahLook == "lovely", enabled: true, selected: choiceSelected == 1, isTechnical: false },
+                    { index: 2, label: "Original look", sublabel: "Use the character's unmodified appearance", rightTag: sarahLook == "vanilla" ? "Active" : "", kind: sarahLook == "vanilla" ? 1 : 4, active: sarahLook == "vanilla", enabled: true, selected: choiceSelected == 2, isTechnical: false },
+                    { index: 3, label: showTech ? "Hide technical details" : "Technical details", sublabel: showTech ? "Collapse IDs and diagnostics" : "Form ID, preset path, and diagnostics", rightTag: showTech ? "HIDE" : "SHOW", kind: 5, active: showTech, enabled: true, selected: choiceSelected == 3, isTechnical: true }
                 ];
                 if (showTech) {
                     base.technicalRows = [
@@ -228,10 +248,11 @@ package
                 base.detailSubtitleKind = 2;
                 base.attentionBanner = "Needs a face slider mod that isn't installed.";
                 base.choicesHeading = "CHOOSE A LOOK";
-                base.choiceTotal = 2;
+                base.choiceTotal = 3;
                 base.choices = [
-                    { index: 0, label: "Weathered Sam", sublabel: "Needs a face slider mod that isn't installed.", rightTag: "Can't load", kind: 2, active: false, enabled: false, selected: false },
-                    { index: 1, label: "Original look", sublabel: "Use the character's unmodified appearance", rightTag: "", kind: 4, active: false, enabled: true, selected: true }
+                    { index: 0, label: "Weathered Sam", sublabel: "Needs a face slider mod that isn't installed.", rightTag: "Can't load", kind: 2, active: false, enabled: false, selected: choiceSelected == 0, isTechnical: false },
+                    { index: 1, label: "Original look", sublabel: "Use the character's unmodified appearance", rightTag: "", kind: 4, active: false, enabled: true, selected: choiceSelected == 1, isTechnical: false },
+                    { index: 2, label: showTech ? "Hide technical details" : "Technical details", sublabel: showTech ? "Collapse IDs and diagnostics" : "Form ID, preset path, and diagnostics", rightTag: showTech ? "HIDE" : "SHOW", kind: 5, active: showTech, enabled: true, selected: choiceSelected == 2, isTechnical: true }
                 ];
                 if (showTech) {
                     base.technicalRows = [
@@ -239,8 +260,8 @@ package
                         { label: "Editor ID", value: "MQ101SamCoe" },
                         { label: "Traits", value: "Human / Male / Unique" },
                         { label: "Error code", value: "bone_slider_not_found" },
-                        { label: "Missing item", value: "Jaw_Width_Extra" },
-                        { label: "Detail", value: "Facial bone slider 'Jaw_Width_Extra' not found" }
+                        { label: "Missing IDs", value: "92, 93, 94, 95, 97, 102 (+6 more)" },
+                        { label: "Detail", value: "ID is absent from the race/sex chargen descriptor map" }
                     ];
                 }
             }
@@ -259,7 +280,8 @@ package
                 trace("[verify] OK person-detail");
                 handleCommand("back", "");
                 handleCommand("openRow", "0"); // Sam detail
-                handleCommand("toggleTechnical", "");
+                handleCommand("move", "2");    // Navigate down onto Technical details via D-pad/arrows
+                handleCommand("activate", ""); // Activate Technical details via A/Enter
             } else if (step == 12) {
                 if (captureMode) capturePng("person-detail-tech");
                 trace("[verify] OK person-detail-tech");

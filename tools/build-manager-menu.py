@@ -17,15 +17,34 @@ def tag(code, data=b""):
     return header + (struct.pack("<I", size) if size >= 63 else b"") + data
 
 
-def text_symbol():
-    # DefineEditText referencing Starfield's $NB_Grotesk_Semibold with no embedded glyphs.
+def text_symbols():
+    # DefineEditText referencing Starfield's native shared fonts with no embedded glyphs.
+    bindings = (
+        (1, 3, b"IdentityLabelField", b"$MAIN_Font_Bold"),
+        (2, 4, b"IdentityBodyField", b"$NB_Grotesk_Semibold"),
+    )
     bits = "10000" + "".join(f"{v:016b}" for v in (0, 20000, 0, 2000)) + "000"
     rect = int(bits, 2).to_bytes(9, "big")
-    field = tag(37, b"\x01\x00" + rect + b"\x8c\xb1$NB_Grotesk_Semibold\0"
-                + struct.pack("<HI", 560, 0xffffffff) + bytes(11))
-    place = tag(26, b"\x26\x01\x00\x01\x00\x00textField\0")
-    sprite = tag(39, struct.pack("<HH", 2, 1) + place + tag(1) + tag(0))
-    return field + sprite + tag(76, struct.pack("<HH", 1, 2) + b"IdentityBodyField\0")
+    out = bytearray()
+    for text_id, sprite_id, _cls_name, font_name in bindings:
+        field = tag(
+            37,
+            struct.pack("<H", text_id)
+            + rect
+            + b"\x8c\xb1"
+            + font_name
+            + b"\0"
+            + struct.pack("<HI", 560, 0xFFFFFFFF)
+            + bytes(11),
+        )
+        place = tag(26, b"\x26\x01\x00" + struct.pack("<H", text_id) + b"\x00textField\0")
+        sprite = tag(39, struct.pack("<HH", sprite_id, 1) + place + tag(1) + tag(0))
+        out += field + sprite
+    symbol_entries = struct.pack("<H", len(bindings))
+    for _text_id, sprite_id, cls_name, _font_name in bindings:
+        symbol_entries += struct.pack("<H", sprite_id) + cls_name + b"\0"
+    out += tag(76, symbol_entries)
+    return bytes(out)
 
 
 def link_movie(raw, suffix):
@@ -35,7 +54,7 @@ def link_movie(raw, suffix):
     first = (5 + 4 * (body[0] >> 3) + 7) // 8 + 4
     if len(body) + 8 != int.from_bytes(raw[4:8], "little") or body[first:first + 2] != tag(69, bytes(4))[:2]:
         raise ValueError("Invalid SWF length or FileAttributes")
-    # Flex must emit code only. Reserve character IDs 1 and 2 for the font symbol.
+    # Flex must emit code only. Reserve character IDs 1..4 for the font symbols.
     offset = first
     frame = None
     while offset < len(body):
@@ -55,7 +74,7 @@ def link_movie(raw, suffix):
         tag(71, name.encode("ascii") + b"\0\x01\0\0\0")
         for name in ("fonts_en.swf", f"SettingsPanel{suffix}.swf")
     )
-    body = body[:first + 6] + imports + body[first + 6:frame] + text_symbol() + body[frame:]
+    body = body[:first + 6] + imports + body[first + 6:frame] + text_symbols() + body[frame:]
     return b"FWS" + raw[3:4] + struct.pack("<I", len(body) + 8) + body
 
 

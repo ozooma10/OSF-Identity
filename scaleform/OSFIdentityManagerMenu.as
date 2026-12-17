@@ -7,7 +7,7 @@ package
     import flash.events.KeyboardEvent;
     import flash.ui.Keyboard;
 
-    [SWF(width="1920", height="1080", frameRate="60", backgroundColor="#0C0F13")]
+    [SWF(width="1920", height="1080", frameRate="60", backgroundColor="#0A161D")]
     public final class OSFIdentityManagerMenu extends MovieClip
     {
         public var BGSCodeObj:Object = {};
@@ -69,22 +69,6 @@ package
         {
             if (!panel || closing) return;
             var down:Boolean = (event.type == KeyboardEvent.KEY_DOWN);
-
-            if (panel.isSearchActive()) {
-                event.stopImmediatePropagation();
-                event.preventDefault();
-                if (down) {
-                    panel.handleSearchKey(event.keyCode, event.charCode);
-                }
-                return;
-            }
-
-            if (down && (event.charCode == 47 || event.keyCode == 191)) {
-                event.stopImmediatePropagation();
-                event.preventDefault();
-                panel.setSearchActive(true);
-                return;
-            }
 
             var name:String;
             switch (event.keyCode) {
