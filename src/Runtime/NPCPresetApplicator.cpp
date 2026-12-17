@@ -222,8 +222,6 @@ namespace Runtime
             return Application::Applied;
         } catch (const std::exception& error) {
             REX::ERROR("[NPCPresetApplicator] applying preset to base=0x{:08X} threw: {}", a_target->GetFormID(), error.what());
-        } catch (...) {
-            REX::ERROR("[NPCPresetApplicator] applying preset to base=0x{:08X} threw an unknown exception", a_target->GetFormID());
         }
         return Application::Retry;
     }

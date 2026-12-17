@@ -116,8 +116,6 @@ namespace Runtime
             return true;
         } catch (const std::exception& e) {
             REX::ERROR("[VanillaSnapshot] capture threw for base=0x{:08X}: {}", a_target->GetFormID(), e.what());
-        } catch (...) {
-            REX::ERROR("[VanillaSnapshot] capture threw for base=0x{:08X}", a_target->GetFormID());
         }
         return false;
     }
@@ -249,8 +247,6 @@ namespace Runtime
             return true;
         } catch (const std::exception& e) {
             REX::ERROR("[VanillaSnapshot] restore threw for base=0x{:08X}: {}", a_target->GetFormID(), e.what());
-        } catch (...) {
-            REX::ERROR("[VanillaSnapshot] restore threw for base=0x{:08X}", a_target->GetFormID());
         }
         return false;
     }

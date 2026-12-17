@@ -95,16 +95,11 @@ namespace
             RunStartupScan();
         } catch (const std::exception& e) {
             REX::ERROR("[PackScanner] exception during startup scan: {}", e.what());
-        } catch (...) {
-            REX::ERROR("[PackScanner] unknown exception during startup scan");
         }
     }
 
     void OnSFSEMessage(SFSE::MessagingInterface::Message* a_message) noexcept
     {
-        if (!a_message) {
-            return;
-        }
         if (a_message->type == SFSE::MessagingInterface::kPostLoad) {
             // Install MenuPaperDoll preview detours single-threaded at kPostLoad,
             // after all plugins' SFSE_PLUGIN_LOAD (so we chain cleanly over earlier

@@ -387,19 +387,7 @@ namespace Config
     catch (const std::exception& e)
     {
         PresetResult result;
-        try {
-            result.issues.push_back({ a_path, 0, "parser_exception", "preset parser exception: " + std::string{ e.what() } });
-        } catch (...) {
-        }
-        return result;
-    }
-    catch (...)
-    {
-        PresetResult result;
-        try {
-            result.issues.push_back({ a_path, 0, "parser_exception", "preset parser unknown exception" });
-        } catch (...) {
-        }
+        result.issues.push_back({ a_path, 0, "parser_exception", "preset parser exception: " + std::string{ e.what() } });
         return result;
     }
 
@@ -588,19 +576,7 @@ namespace Config
     catch (const std::exception& e)
     {
         PresetResult result;
-        try {
-            result.issues.push_back({ a_path, 0, "parser_exception", "preset parser exception: " + std::string{ e.what() } });
-        } catch (...) {
-        }
-        return result;
-    }
-    catch (...)
-    {
-        PresetResult result;
-        try {
-            result.issues.push_back({ a_path, 0, "parser_exception", "preset parser unknown exception" });
-        } catch (...) {
-        }
+        result.issues.push_back({ a_path, 0, "parser_exception", "preset parser exception: " + std::string{ e.what() } });
         return result;
     }
 

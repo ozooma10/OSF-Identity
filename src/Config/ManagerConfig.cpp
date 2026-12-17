@@ -609,11 +609,7 @@ namespace Config
             try {
                 saved = SaveManagerConfigAtomic(m_path, *next, error);
             } catch (const std::exception& e) {
-                saved = false;
                 error = e.what();
-            } catch (...) {
-                saved = false;
-                error = "unknown error saving manager config";
             }
 
             {
