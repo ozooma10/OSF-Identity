@@ -79,6 +79,18 @@ Both modes expose the same live features inside Pack Maker:
 
 The Windows helper also provides standalone CLI commands (`-FindPresets`, `-CheckLog`, `-CheckConflicts`, `-InstallZip`, `-ExtractArchive`, `-Menu`) and drag-and-drop shortcuts on `OSF-Identity-Pack-Maker.cmd`.
 
+### Running Pack Maker from Vortex
+
+1. Extract the Pack Maker ZIP to a folder outside the game. Don't install it as a mod.
+2. On Vortex's Dashboard or Tools page, add a new tool.
+3. Set **Target** to `OSF-Identity-Pack-Maker.cmd` and **Command Line** to `-Serve`.
+4. Turn on **Run in shell** and save.
+5. Deploy your mods, then run the tool. Click **Finish** in Pack Maker when you're done.
+
+Download the pack and install the ZIP in Vortex. **Save Pack to MO2 / Data** writes straight into the game's `Data` folder, where Vortex can't manage or remove it.
+
+If the tool's window says the Data folder wasn't found, add its path to **Command Line**, for example `-Serve -GameDataPath "D:\SteamLibrary\steamapps\common\Starfield\Data"`.
+
 ### Assembling a pack manually
 
 1. Export either a supported `.npc` or CharGenMenu Version 2 `.json` preset.

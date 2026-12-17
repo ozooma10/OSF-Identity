@@ -3012,7 +3012,7 @@
                     ? "New files written under MO2 land in Overwrite (or update the owning mod). Right-click Overwrite → Create Mod in MO2 to keep packs separated."
                     : "Pack is already in place inside your Starfield Data folder."
                 ),
-                el("li", null, el("strong", { text: "Finish & launch: " }), "Click 'Finish & Unlock MO2' above, then launch Starfield through SFSE.")
+                el("li", null, el("strong", { text: "Finish & launch: " }), `Click '${state.lastBuilt.usvfsDetected ? "Finish & Unlock MO2" : "Finish"}' above, then launch Starfield through SFSE.`)
               )
             )
           );
@@ -3723,9 +3723,11 @@
               className: "btn btn-sm btn-ghost",
               title: st && st.nativeMo2Plugin
                 ? "Stop the local bridge server inside Mod Organizer 2"
-                : "Stop the local helper process so Mod Organizer 2 unlocks immediately",
+                : (st && st.usvfsDetected
+                    ? "Stop the local helper process so Mod Organizer 2 unlocks immediately"
+                    : "Stop the local helper process"),
               onClick: disconnectLiveBridge
-            }, st && st.nativeMo2Plugin ? "Stop MO2 Bridge" : "Finish & Unlock MO2")
+            }, st && st.nativeMo2Plugin ? "Stop MO2 Bridge" : (st && st.usvfsDetected ? "Finish & Unlock MO2" : "Finish"))
           )
         ),
         drawerNode

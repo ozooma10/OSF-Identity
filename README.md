@@ -2,17 +2,12 @@
 
 # OSF Identity
 
-[![CI](https://github.com/ozooma10/OSF-Identity/actions/workflows/ci.yml/badge.svg)](https://github.com/ozooma10/OSF-Identity/actions/workflows/ci.yml)
-
-OSF Identity is an SFSE plugin that applies CharGenMenu and Creation Kit appearance presets to Starfield NPCs. It works on companions, crew, shopkeepers and NPCs added by other mods, and it doesn't need a patch plugin or console commands.
-
-The mod doesn't include any presets. You'll need to install an appearance pack or make one yourself.
+OSF Identity applies CharGenMenu and Creation Kit appearance presets to Starfield NPCs. It works on any vanilla or mod-provided NPC, without requiring a patch plugin or console commands.
 
 ## Install
 
 You need:
 
-- Starfield on Steam, version 1.16.244.0
 - [SFSE](https://sfse.silverlock.org/)
 - [Address Library for SFSE Plugins](https://www.nexusmods.com/starfield/mods/3256)
 
@@ -22,31 +17,47 @@ You need:
 
 Packs are only read at startup, so fully restart the game after adding, changing or removing one.
 
-## Make a pack
+## How packs work
 
-Pack Maker is an HTML tool that turns presets into an installable pack. It runs locally in your browser and lets you pick NPCs by name instead of looking up FormIDs.
-
-1. Export a look from CharGenMenu (`.json`) or the Creation Kit (`.npc`), or download a preset.
-2. Open [`OSF-Identity-Pack-Maker.html`](tools/pack-maker/OSF-Identity-Pack-Maker.html) from your copy of this repository (or use the [hosted copy](https://ozooma10.github.io/OSF-Identity/)).
-3. Drop in the preset, choose the NPC and download the pack.
-4. Install the ZIP with your mod manager.
-
-Pack Maker can also inspect and fix common preset errors (including stripping unused extra face sliders), add a per-NPC FOMOD installer to multi-NPC packs, mix and resolve conflicts between multiple packs, generate Nexus requirements BBCode, and inspect `OSF Identity.log`.
-
-If you use Mod Organizer 2, you can either copy [`osf_identity_pack_maker.py`](tools/pack-maker/mo2-plugin/osf_identity_pack_maker.py) into `MO2\plugins\` for a **Tools → OSF Identity Pack Maker** menu entry (keeps MO2 unlocked and saves packs straight as enabled MO2 mods), or add [`OSF-Identity-Pack-Maker.cmd`](tools/pack-maker/OSF-Identity-Pack-Maker.cmd) as an MO2 executable. Either way, Pack Maker checks required plugins, loose face textures and active pack conflicts directly against your active profile and lets you browse exported CharGenMenu presets and installed packs.
-
-The preset must match the NPC's race and sex. If it uses hair, face sliders or other parts from a mod, that mod has to be installed too. Get permission from the preset's author before sharing a pack that copies their files—or enable **Distribution Pack** in Pack Maker to ship `.ref` pointers to `Data/SFSE/Plugins/Chargen/Presets/` so players install the original preset mod and updates carry forward automatically.
-
-You can also build a pack by hand. It's a folder laid out like this:
+A pack is a folder of presets, with one file for each NPC. The path tells Identity which NPC each preset is for:
 
 ```text
 Data/SFSE/Plugins/OSFIdentity/Packs/
-  YourName_Sarah/        # your pack
-    Starfield.esm/       # plugin the NPC comes from
-      00005983.json      # the NPC's FormID in that plugin
+  YourName_Companions/     pack name
+    Starfield.esm/         plugin the NPC comes from
+      00005983.json        Sarah Morgan's FormID in that plugin
 ```
 
-See the [Author Guide](docs/AUTHOR_GUIDE.md) for the full format.
+When the game starts, Identity reads every installed pack and applies each preset to its NPC. A preset file can be:
+
+- `.json`: a CharGenMenu export
+- `.npc`: a Creation Kit or CharGenMenu export
+- `.ref`: a text file that points to a preset in `Data/SFSE/Plugins/Chargen/Presets/`, so a pack can use another mod's preset without copying it
+
+Pack Maker creates these folders and file names for you. See the [Author Guide](docs/AUTHOR_GUIDE.md) for the full format.
+
+## Make a pack
+
+Pack Maker turns a CharGenMenu (`.json`) or Creation Kit (`.npc`) preset into a pack you can install.
+
+### 1. Add Pack Maker to MO2
+
+1. Extract the Pack Maker ZIP to a folder outside the game. Don't install it as a mod.
+2. In MO2, open the launch dropdown where you pick SFSE and choose **Edit**.
+3. Choose **Add from file**, select `OSF-Identity-Pack-Maker.cmd` and click **OK**.
+
+Pack Maker is now in the same dropdown as SFSE.
+
+### 2. Make the pack
+
+1. Select Pack Maker in the dropdown and click **Run**. It opens in your browser.
+2. Drop in a preset and choose the NPC. The preset must match the NPC's race and sex.
+3. Download the pack, then click **Finish & Unlock MO2**.
+4. Install the ZIP in MO2 like any other mod.
+
+**Not using MO2?** Use the [web version](https://ozooma10.github.io/OSF-Identity/), or [add Pack Maker to Vortex](docs/AUTHOR_GUIDE.md#running-pack-maker-from-vortex).
+
+Before sharing a pack, get permission from the preset's author. The [Author Guide](docs/AUTHOR_GUIDE.md) covers sharing, Pack Maker's other features and building a pack by hand.
 
 ## How it behaves
 

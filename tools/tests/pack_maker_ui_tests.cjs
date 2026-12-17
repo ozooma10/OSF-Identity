@@ -955,6 +955,7 @@ async function run() {
         search: window.location.search,
         badge: document.getElementById('mode-env-badge').textContent,
         barText: document.getElementById('mo2-bridge-bar').innerText,
+        finishLabel: document.getElementById('mo2-shutdown-btn').textContent,
         saveBtnHidden: document.getElementById('save-to-mo2-btn').classList.contains('hidden')
       }))()`);
       assert.equal(liveBarCheck.search, "", "Session token must be stripped from browser URL");
@@ -964,6 +965,7 @@ async function run() {
       assert.match(liveBarCheck.barText, /1 disabled/);
       assert.match(liveBarCheck.barText, /1 active pack/);
       assert.match(liveBarCheck.barText, /1 CharGen preset/);
+      assert.equal(liveBarCheck.finishLabel, "Finish", "Outside MO2 (e.g. Vortex) the stop button must not mention MO2");
       assert.equal(liveBarCheck.saveBtnHidden, false);
 
       // Open CharGen Presets drawer & add LiveCharGen.json
@@ -1048,11 +1050,11 @@ async function run() {
       assert.match(liveLogText, /Z_Older_Sarah/);
       assert.match(liveLogText, /00_Existing_Sarah/);
 
-      // Click Finish & Unlock MO2 -> bridge process exits cleanly with code 0 & UI disconnects
+      // Click Finish -> bridge process exits cleanly with code 0 & UI disconnects
       await cdp.eval("document.getElementById('tab-builder').click()");
       const bridgeExitPromise = new Promise((resolve, reject) => {
         if (bridgeChild.exitCode !== null) return resolve(bridgeChild.exitCode);
-        const t = setTimeout(() => reject(new Error("Bridge process did not exit after Finish & Unlock MO2")), 6000);
+        const t = setTimeout(() => reject(new Error("Bridge process did not exit after Finish")), 6000);
         bridgeChild.once("exit", code => { clearTimeout(t); resolve(code); });
       });
       await cdp.eval("document.getElementById('mo2-shutdown-btn').click()");

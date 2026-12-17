@@ -1223,7 +1223,8 @@ function Invoke-LiveBridgeServer {
     Write-Host "Data folder:   $(if ($initSnap.dataDir) { $initSnap.dataDir } else { '(not found - pass -GameDataPath)' })"
     Write-Host "Plugins.txt:   $(if ($initSnap.pluginsTxtFound) { $initSnap.pluginsTxtPath } else { '(not found)' })"
     Write-Host "Active stats:  $($initSnap.enabledPluginCount) enabled plugins, $($initSnap.activePacks.Count) active pack(s), $($initSnap.presets.Count) CharGenMenu preset(s)"
-    Write-Host "Press Ctrl+C or click 'Finish & Unlock MO2' in your browser to exit." -ForegroundColor DarkGray
+    $finishLabel = if ($initSnap.usvfsDetected) { 'Finish & Unlock MO2' } else { 'Finish' }
+    Write-Host "Press Ctrl+C or click '$finishLabel' in your browser to exit." -ForegroundColor DarkGray
     Write-Host "[OSF-BRIDGE-READY] url=$launchUrl"
 
     if (-not $NoBrowser) {
