@@ -60,9 +60,7 @@ namespace Runtime
                 return nullptr;
             }
 
-            using func_t = RE::TESBoundObject* (*)(RE::ExtraDataList*);
-            static REL::Relocation<func_t> func{ REL::ID(44957) };
-            return func(a_ref->extraDataList.get());
+            return a_ref->extraDataList->GetConfiguredLeveledBase();
         }
 
         bool SameAssignment(

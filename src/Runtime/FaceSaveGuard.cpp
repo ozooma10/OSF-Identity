@@ -45,7 +45,7 @@ namespace Runtime
 
         REL::THook<Save>& SaveHook()
         {
-            static REL::THook<Save> hook{ "[FaceSaveGuard] Save", REL::ID(98622), 0xCD, &SaveThunk };
+            static REL::THook<Save> hook{ "[FaceSaveGuard] Save", RE::ID::BGSSaveLoadManager::SaveGame, 0xCD, &SaveThunk };
             return hook;
         }
 
@@ -72,11 +72,10 @@ namespace Runtime
             return saved;
         }
 
-        struct GameResetEvent { bool fullReset; };
-        class ResetSink final : public RE::BSTEventSink<GameResetEvent>
+        class ResetSink final : public RE::BSTEventSink<RE::GameResetEvent>
         {
         public:
-            RE::BSEventNotifyControl ProcessEvent(const GameResetEvent&, RE::BSTEventSource<GameResetEvent>*) noexcept override
+            RE::BSEventNotifyControl ProcessEvent(const RE::GameResetEvent&, RE::BSTEventSource<RE::GameResetEvent>*) noexcept override
             {
                 // FF IDs can be reused across worlds, even at the same address.
                 // Reset can arrive off-thread. Touch only plugin-owned state.
@@ -135,8 +134,7 @@ namespace Runtime
 
         static ResetSink reset;
         static LoadSink load;
-        static REL::Relocation<RE::BSTEventSource<GameResetEvent>* (*)()> getResetSource{ REL::ID(99638) };
-        getResetSource()->RegisterSink(&reset);
+        RE::GameResetEvent::GetEventSource()->RegisterSink(&reset);
         RE::SaveLoadEvent::GetEventSource()->RegisterSink(&load);
         RE::TESLoadGameEvent::GetEventSource()->RegisterSink(&load);
         return true;
