@@ -177,6 +177,7 @@ namespace Runtime
             return resolverContext ? &*resolverContext : nullptr;
         };
 
+        bool anyChanged = false;
         for (auto& npc : m_catalog.npcs) {
             if (!npc.targetResolved) {
                 continue;
@@ -186,6 +187,7 @@ namespace Runtime
                 if (m_preparedCache.contains(CacheKey(npc.canonicalKey, npc.candidates[idx].packID))) {
                     break;
                 }
+                anyChanged = true;
                 if (EnsureCandidatePreparedLocked(npc, idx, getResolverContext())) {
                     break;
                 }
@@ -200,7 +202,9 @@ namespace Runtime
                 }
             }
         }
-        Config::RecomputeCatalogState(m_catalog, m_config);
+        if (anyChanged) {
+            Config::RecomputeCatalogState(m_catalog, m_config);
+        }
     }
 
     Config::PreparedAssignmentMap IdentityService::BuildDesiredMapLocked() const
@@ -413,33 +417,39 @@ namespace Runtime
             const auto npcIt = std::ranges::find_if(m_catalog.npcs, [&](const Config::CatalogNpc& a_npc) {
                 return a_npc.targetResolved && a_npc.runtimeFormID == a_baseFormID;
             });
-            if (npcIt != m_catalog.npcs.end() && npcIt->activeCandidateIndex.has_value()) {
-                const auto& winner = npcIt->candidates[*npcIt->activeCandidateIndex];
-                desiredKey = AppliedAssignmentKey{ winner.packID, winner.relativeLabel };
-            }
-
             std::optional<AppliedAssignmentKey> currentKey;
             if (const auto prevIt = m_previewAppliedState.find(a_baseFormID); prevIt != m_previewAppliedState.end()) {
                 currentKey = prevIt->second;
             } else if (const auto appIt = m_appliedState.find(a_baseFormID); appIt != m_appliedState.end()) {
                 currentKey = appIt->second;
             }
+
+            if (npcIt != m_catalog.npcs.end() && npcIt->activeCandidateIndex.has_value()) {
+                const auto& winner = npcIt->candidates[*npcIt->activeCandidateIndex];
+                desiredKey = AppliedAssignmentKey{ winner.packID, winner.relativeLabel };
+            }
             if (currentKey == desiredKey) {
                 return false;
             }
 
-            if (desiredKey.has_value()) {
-                const auto idx = *npcIt->activeCandidateIndex;
-                if (EnsureCandidatePreparedLocked(*npcIt, idx)) {
-                    const auto& winner = npcIt->candidates[idx];
-                    if (const auto it = m_preparedCache.find(CacheKey(npcIt->canonicalKey, winner.packID));
-                        it != m_preparedCache.end()) {
-                        desired = it->second;
+            if (npcIt != m_catalog.npcs.end()) {
+                desiredKey.reset();
+                while (npcIt->activeCandidateIndex.has_value()) {
+                    const auto idx = *npcIt->activeCandidateIndex;
+                    if (EnsureCandidatePreparedLocked(*npcIt, idx)) {
+                        const auto& winner = npcIt->candidates[idx];
+                        if (const auto it = m_preparedCache.find(CacheKey(npcIt->canonicalKey, winner.packID));
+                            it != m_preparedCache.end() && it->second) {
+                            desired = it->second;
+                            desiredKey = AppliedAssignmentKey{ winner.packID, winner.relativeLabel };
+                        }
+                        break;
                     }
-                } else {
                     Config::RecomputeCatalogState(m_catalog, m_config);
-                    return false;
                 }
+            }
+            if (currentKey == desiredKey) {
+                return false;
             }
         }
 

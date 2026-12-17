@@ -76,6 +76,38 @@ namespace Runtime
             const Config::ResolvedAppearanceDependencies& a_dependencies,
             RE::TESNPC* a_faceNPC)
         {
+            static_assert(offsetof(RE::BGSHeadPart, extraParts) == 0x110);
+            static_assert(offsetof(RE::BGSHeadPart, type) == 0x148);
+
+            // Collect transitive extraParts linked to the preset's desired head parts
+            // (e.g. Tongue under Teeth, Eye Tears under Head, Bottom Lashes under Top
+            // Lashes, Even Buzz Front under Back). CK .npc exports omit linked extras
+            // from MiscHeadPartsA because BGSHeadPart::extraParts owns them; keeping
+            // them prevents stripping linked anatomy on kept parents (especially on
+            // leveled clones and zero-AVM NPCs).
+            std::vector<RE::BGSHeadPart*> desiredExtraParts;
+            desiredExtraParts.reserve(8);
+            auto collectExtras = [&](auto& a_self, RE::BGSHeadPart* a_parent, const std::size_t a_depth) -> void {
+                if (!a_parent || a_depth >= 8) {
+                    return;
+                }
+                for (auto* extra : a_parent->extraParts) {
+                    if (!extra) {
+                        continue;
+                    }
+                    if (std::ranges::find(desiredExtraParts, extra) == desiredExtraParts.end()) {
+                        desiredExtraParts.push_back(extra);
+                        a_self(a_self, extra, a_depth + 1);
+                    }
+                }
+            };
+            for (auto* part : a_dependencies.uniqueHeadParts) {
+                collectExtras(collectExtras, part, 0);
+            }
+            for (auto* part : a_dependencies.miscHeadParts) {
+                collectExtras(collectExtras, part, 0);
+            }
+
             std::vector<RE::BGSHeadPart*> originalHeadParts;
             {
                 auto headParts = a_target->headParts.Lock();
@@ -87,6 +119,7 @@ namespace Runtime
                 const auto slot = static_cast<std::size_t>(part->type.get());
                 const bool keep = slot >= a_dependencies.uniqueHeadParts.size() ||
                                   part == a_dependencies.uniqueHeadParts[slot] ||
+                                  std::ranges::find(desiredExtraParts, part) != desiredExtraParts.end() ||
                                   (part->type.get() == RE::BGSHeadPart::HeadPartType::kMisc &&
                                       std::ranges::find(a_dependencies.miscHeadParts, part) != a_dependencies.miscHeadParts.end());
                 if (keep) {
@@ -96,11 +129,31 @@ namespace Runtime
                 }
             }
             originalHeadParts.resize(keptCount);
+
+            auto hasAllExtras = [&](auto& a_self, const RE::BGSHeadPart* a_parent, const std::size_t a_depth) -> bool {
+                if (!a_parent || a_depth >= 8) {
+                    return true;
+                }
+                for (auto* extra : a_parent->extraParts) {
+                    if (!extra) {
+                        continue;
+                    }
+                    if (std::ranges::find(originalHeadParts, extra) == originalHeadParts.end()) {
+                        return false;
+                    }
+                    if (!a_self(a_self, extra, a_depth + 1)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+
             for (auto* part : a_dependencies.uniqueHeadParts) {
                 if (!part) {
                     continue;
                 }
-                if (std::ranges::find(originalHeadParts, part) == originalHeadParts.end()) {
+                if (std::ranges::find(originalHeadParts, part) == originalHeadParts.end() ||
+                    !hasAllExtras(hasAllExtras, part, 0)) {
                     a_target->ChangeHeadPart(part);
                 }
             }
@@ -108,7 +161,8 @@ namespace Runtime
                 if (!part) {
                     continue;
                 }
-                if (std::ranges::find(originalHeadParts, part) == originalHeadParts.end()) {
+                if (std::ranges::find(originalHeadParts, part) == originalHeadParts.end() ||
+                    !hasAllExtras(hasAllExtras, part, 0)) {
                     a_target->ChangeHeadPart(part);
                 }
             }

@@ -11,6 +11,7 @@
 #include <shared_mutex>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace Runtime
 {
@@ -21,7 +22,10 @@ namespace Runtime
     {
     public:
         ~OverlayRuntime();
-        bool Arm(AssignmentMap a_assignments, bool a_allowEmpty = false);
+        bool Arm(
+            AssignmentMap a_assignments,
+            bool a_allowEmpty = false,
+            std::vector<std::uint32_t>* a_outFailedBases = nullptr);
         void OnReferenceSet3d(RE::TESObjectREFR* a_ref);
         void OnWorldEvent(OverlayPlan::Transition event) noexcept;
         [[nodiscard]] bool IsArmed() const;

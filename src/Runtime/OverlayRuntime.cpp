@@ -98,9 +98,15 @@ namespace Runtime
         return *instance;
     }
 
-    bool OverlayRuntime::Arm(AssignmentMap a_assignments, const bool a_allowEmpty)
+    bool OverlayRuntime::Arm(
+        AssignmentMap a_assignments,
+        const bool a_allowEmpty,
+        std::vector<std::uint32_t>* a_outFailedBases)
     {
         IDENTITY_SCOPE("startup.arm", 0);
+        if (a_outFailedBases) {
+            a_outFailedBases->clear();
+        }
         AssignmentMap bases;
         OverlayPlan plan;
         std::unordered_map<std::uint32_t, VanillaAppearanceSnapshot> snapshots;
@@ -119,6 +125,7 @@ namespace Runtime
             auto* target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
             if (!target) {
                 REX::WARN("[OverlayRuntime] configured base=0x{:08X} did not resolve at startup; skipped", baseID);
+                if (a_outFailedBases) a_outFailedBases->push_back(baseID);
                 ++failedCount;
                 continue;
             }
@@ -134,6 +141,7 @@ namespace Runtime
             if (result != Application::Applied) {
                 REX::WARN("[OverlayRuntime] failed to apply preset at startup for base=0x{:08X} pack='{}'; skipped", baseID, assignment->packID);
                 snapshots.erase(baseID);
+                if (a_outFailedBases) a_outFailedBases->push_back(baseID);
                 ++failedCount;
                 continue;
             }
@@ -279,7 +287,11 @@ namespace Runtime
     std::unordered_set<std::uint32_t> OverlayRuntime::SnapshotNearbyConfiguredBases() const
     {
         std::unordered_set<std::uint32_t> bases;
-        for (const auto& handle : RE::ProcessLists::GetSingleton()->highActorHandles) {
+        auto* processLists = RE::ProcessLists::GetSingleton();
+        if (!processLists) {
+            return bases;
+        }
+        for (const auto& handle : processLists->highActorHandles) {
             auto actor = handle.get();
             if (!actor || !HasLoaded3D(*actor)) {
                 continue;
@@ -653,9 +665,10 @@ namespace Runtime
             }
 
             // 3. Refresh currently loaded nearby actors whose configured base changed or reverted.
-            if (!revertedBases.empty() || !updatedBases.empty()) {
+            if (auto* processLists = RE::ProcessLists::GetSingleton();
+                processLists && (!revertedBases.empty() || !updatedBases.empty())) {
                 std::vector<OverlayPlan::Binding> toObserve;
-                for (const auto& handle : RE::ProcessLists::GetSingleton()->highActorHandles) {
+                for (const auto& handle : processLists->highActorHandles) {
                     auto actor = handle.get();
                     if (!actor || !HasLoaded3D(*actor)) {
                         continue;
@@ -749,6 +762,7 @@ namespace Runtime
                 bool clearVanilla = false;
                 bool clearClones = false;
                 {
+                    const std::shared_lock assignLock{ m_assignmentsMutex };
                     const std::scoped_lock lock{ m_stateMutex };
                     if (!m_plan.Current(step)) return;
                     if (FaceSaveInProgress() || !IsArmed()) {
@@ -758,7 +772,9 @@ namespace Runtime
                     }
                     const auto it = m_assignments.find(step.id);
                     if (it == m_assignments.end() || !it->second) {
-                        m_plan.Drop(step);
+                        const bool actor = step.stage == OverlayPlan::Stage::Ready;
+                        m_plan.Finish(step, actor ? Result::Unloaded : Result::Disable);
+                        if (!actor) m_output = nullptr;
                         UpdatePumpSchedule(OverlayPlan::Clock::now());
                         return;
                     }
@@ -786,7 +802,10 @@ namespace Runtime
                 bool releaseRebindCache = false;
                 std::optional<Step> next;
                 {
-                    const std::unique_lock assignLock{ m_assignmentsMutex };
+                    std::unique_lock assignLock{ m_assignmentsMutex, std::defer_lock };
+                    if (replacement) {
+                        assignLock.lock();
+                    }
                     const std::scoped_lock lock{ m_stateMutex };
                     if (!IDENTITY_TIME("queue.finish", step.id, m_plan.Finish(step, result, now, replacement))) return;
                     if (replacement) {

@@ -63,13 +63,37 @@ namespace
                 // (e.g. all packs currently disabled or all NPCs overridden to Vanilla)
                 // so live switching inside the Manager UI works immediately.
                 auto assignmentsCopy = scan.assignments;
-                if (!runtime.Arm(std::move(assignmentsCopy), hasAnyPacks)) {
+                std::vector<std::uint32_t> failedStartupBases;
+                if (!runtime.Arm(std::move(assignmentsCopy), hasAnyPacks, &failedStartupBases)) {
                     runtimeWarning = "Identity couldn't start, so NPCs keep their original looks. See OSF Identity.log.";
                     REX::WARN("[PackScanner] failed to arm overlay runtime");
                 } else {
+                    if (!failedStartupBases.empty()) {
+                        for (const auto failedBaseID : failedStartupBases) {
+                            scan.assignments.erase(failedBaseID);
+                            for (auto& npc : scan.catalog.npcs) {
+                                if (npc.targetResolved && npc.runtimeFormID == failedBaseID && npc.activeCandidateIndex.has_value()) {
+                                    auto& cand = npc.candidates[*npc.activeCandidateIndex];
+                                    cand.status = Config::CandidateStatus::kApplyFailed;
+                                    cand.issues.push_back(Config::CatalogIssue{
+                                        .severity = Config::IssueSeverity::kError,
+                                        .code = "startup_apply_failed",
+                                        .packID = cand.packID,
+                                        .targetKey = npc.canonicalKey,
+                                        .npcName = npc.displayName,
+                                        .fileLabel = cand.relativeLabel,
+                                        .message = "Preset could not be applied to the base NPC record at startup.",
+                                        .hint = Config::DiagnosticHintForCode("startup_apply_failed")
+                                    });
+                                    break;
+                                }
+                            }
+                        }
+                        Config::RecomputeCatalogState(scan.catalog, configLoad.config);
+                    }
                     set3dSource->RegisterSink(Events::ReferenceSet3dEventHandler::GetSingleton());
                     runtimeOperational = true;
-                    if (!hasAnyAssignments) {
+                    if (scan.assignments.empty()) {
                         REX::WARN("[PackScanner] startup scan found no valid assignments");
                     } else {
                         REX::INFO("[PackScanner] startup scan complete; overlay runtime armed");
@@ -100,14 +124,23 @@ namespace
 
     void OnSFSEMessage(SFSE::MessagingInterface::Message* a_message) noexcept
     {
-        if (a_message->type == SFSE::MessagingInterface::kPostLoad) {
-            // Install MenuPaperDoll preview detours single-threaded at kPostLoad,
-            // after all plugins' SFSE_PLUGIN_LOAD (so we chain cleanly over earlier
-            // detours like OSF Bestiary) and before data/cell worker threads start.
-            Runtime::NpcPreviewStage::InstallHooks();
-            Integration::InitSettingsBridge();
-        } else if (a_message->type == SFSE::MessagingInterface::kPostPostDataLoad) {
-            OnDataLoaded();
+        if (!a_message) {
+            return;
+        }
+        try {
+            if (a_message->type == SFSE::MessagingInterface::kPostLoad) {
+                // Install MenuPaperDoll preview detours single-threaded at kPostLoad,
+                // after all plugins' SFSE_PLUGIN_LOAD (so we chain cleanly over earlier
+                // detours like OSF Bestiary) and before data/cell worker threads start.
+                Runtime::NpcPreviewStage::InstallHooks();
+                Integration::InitSettingsBridge();
+            } else if (a_message->type == SFSE::MessagingInterface::kPostPostDataLoad) {
+                OnDataLoaded();
+            }
+        } catch (const std::exception& e) {
+            REX::ERROR("[OSF Identity] exception during SFSE message {}: {}", a_message->type, e.what());
+        } catch (...) {
+            REX::ERROR("[OSF Identity] unknown exception during SFSE message {}", a_message->type);
         }
     }
 }

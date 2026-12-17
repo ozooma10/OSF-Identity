@@ -30,7 +30,7 @@ namespace Runtime
 
     bool NeedsFaceTextureComposite(const RE::TESNPC* a_npc) noexcept
     {
-        return !a_npc->tintAVMData.empty();
+        return a_npc && !a_npc->tintAVMData.empty();
     }
 
     FaceTextureComposite* CreateFaceTextureComposite()
@@ -47,12 +47,18 @@ namespace Runtime
 
     void DestroyUnstartedFaceTextureComposite(FaceTextureComposite* a_composite) noexcept
     {
+        if (!a_composite) {
+            return;
+        }
         a_composite->output.DestroyUnstartedRequests();
         delete a_composite;
     }
 
     bool StartFaceTextureComposite(FaceTextureComposite* a_composite, RE::TESNPC* a_npc) noexcept
     {
+        if (!a_composite || !a_npc) {
+            return false;
+        }
         a_composite->output.Submit(a_npc, false);
 
         const auto requestCount = a_composite->output.requestCount;
@@ -69,12 +75,12 @@ namespace Runtime
 
     bool IsFaceTextureCompositeReady(FaceTextureComposite* a_composite) noexcept
     {
-        return a_composite->output.IsReady();
+        return a_composite && a_composite->output.IsReady();
     }
 
     bool FinalizeFaceTextureComposite(FaceTextureComposite* a_composite) noexcept
     {
-        if (a_composite->targets != RE::BSFaceGenUtils::GetCurrentFaceTextures()) {
+        if (!a_composite || a_composite->targets != RE::BSFaceGenUtils::GetCurrentFaceTextures()) {
             return false;
         }
         const auto before = RE::CreationRenderer::ReadPublishedCursor();
@@ -86,6 +92,9 @@ namespace Runtime
 
     bool WasFaceTextureUpdateConsumed(const FaceTextureComposite* a_composite) noexcept
     {
+        if (!a_composite) {
+            return false;
+        }
         const auto consumed = RE::CreationRenderer::ReadConsumedCursor();
         return a_composite->update.Drained(consumed, RE::CreationRenderer::ReadPublishedCursor());
     }
@@ -97,7 +106,8 @@ namespace Runtime
 
     bool RetainFaceTextures(FaceTextureComposite* output, std::uint32_t id)
     {
-        if (output->targets != RE::BSFaceGenUtils::GetCurrentFaceTextures() ||
+        if (!output ||
+            output->targets != RE::BSFaceGenUtils::GetCurrentFaceTextures() ||
             std::ranges::find(output->targets, nullptr) != output->targets.end()) {
             return false;
         }

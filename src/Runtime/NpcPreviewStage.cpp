@@ -52,24 +52,63 @@ namespace Runtime
     namespace
     {
         // Entry detour. StolenBytes must cover whole position-independent instructions.
-        // An entry that is already a JMP5 belongs to another mod (e.g. OSF Bestiary): chain to it.
+        // An entry that is already a JMP5 (0xE9) or JMP6/JMP14 (0xFF 0x25) belongs to
+        // another mod (e.g. OSF Bestiary): chain to it cleanly without copying RIP-relative bytes.
+        [[nodiscard]] bool CanInstallDetour(const REL::ID a_target, const std::size_t a_stolenBytes) noexcept
+        {
+            const auto target = a_target.address();
+            if (target == 0) {
+                return false;
+            }
+            const auto* bytes = reinterpret_cast<const std::uint8_t*>(target);
+            if (bytes[0] == 0xE9 || (bytes[0] == 0xFF && bytes[1] == 0x25)) {
+                return true;
+            }
+            // Refuse to steal a relative CALL/JMP opcode at entry that cannot be relocated verbatim.
+            if (bytes[0] == 0xE8 || bytes[0] == 0xEB) {
+                return false;
+            }
+            return a_stolenBytes >= sizeof(REL::ASM::JMP5);
+        }
+
         template <std::size_t StolenBytes, class Fn>
-        void InstallDetour(const REL::ID a_target, Fn a_thunk, Fn& a_original)
+        bool InstallDetour(const REL::ID a_target, Fn a_thunk, Fn& a_original)
         {
             static_assert(StolenBytes >= sizeof(REL::ASM::JMP5));
             const auto target = a_target.address();
+            if (!CanInstallDetour(a_target, StolenBytes)) {
+                return false;
+            }
             auto& trampoline = REL::GetTrampoline();
-            if (*reinterpret_cast<const std::uint8_t*>(target) == 0xE9) {
+            const auto* bytes = reinterpret_cast<const std::uint8_t*>(target);
+            if (bytes[0] == 0xE9) {
                 a_original = reinterpret_cast<Fn>(REL::ASM::JMP5::TARGET(target));
+            } else if (bytes[0] == 0xFF && bytes[1] == 0x25) {
+                std::int32_t disp = 0;
+                std::memcpy(&disp, bytes + 2, sizeof(disp));
+                const auto slotAddr = static_cast<std::uintptr_t>(
+                    static_cast<std::intptr_t>(target + 6) + static_cast<std::intptr_t>(disp));
+                std::uintptr_t chained = 0;
+                std::memcpy(&chained, reinterpret_cast<const void*>(slotAddr), sizeof(chained));
+                if (chained == 0) {
+                    return false;
+                }
+                a_original = reinterpret_cast<Fn>(chained);
             } else {
-                auto* gateway = static_cast<std::byte*>(trampoline.allocate(StolenBytes + sizeof(REL::ASM::JMP14)));
+                constexpr std::size_t kGatewaySize = StolenBytes + sizeof(REL::ASM::JMP14);
+                auto* gateway = static_cast<std::byte*>(trampoline.allocate(kGatewaySize));
                 const REL::ASM::JMP14 jumpBack{ target + StolenBytes };
                 std::memcpy(gateway, reinterpret_cast<const void*>(target), StolenBytes);
                 std::memcpy(gateway + StolenBytes, &jumpBack, sizeof(jumpBack));
+                ::FlushInstructionCache(::GetCurrentProcess(), gateway, kGatewaySize);
                 a_original = reinterpret_cast<Fn>(gateway);
             }
             trampoline.write_jmp<5>(target, a_thunk);
+            ::FlushInstructionCache(::GetCurrentProcess(), reinterpret_cast<const void*>(target), sizeof(REL::ASM::JMP5));
+            return true;
         }
+
+        std::atomic<bool> g_hooksReady{ false };
 
         // MenuActor 5-bit apparel visibility mask (ActorShouldShow*_DO:
         // 0x01=Spacesuit, 0x02=Helmet, 0x04=Pack, 0x08=ApparelBody, 0x10=ApparelHead).
@@ -147,11 +186,11 @@ namespace Runtime
             return a_rad < 0.0f ? (a_rad + kTwoPi) : a_rad;
         }
 
-        [[nodiscard]] RE::NiAVObject* GetRefData3D(RE::TESObjectREFR* a_refr) noexcept
+        [[nodiscard]] RE::NiPointer<RE::NiAVObject> GetRefData3D(RE::TESObjectREFR* a_refr) noexcept
         {
-            if (!a_refr) return nullptr;
+            if (!a_refr) return {};
             const auto loaded = a_refr->loadedData.LockRead();
-            return *loaded ? (*loaded)->data3D.get() : nullptr;
+            return *loaded ? (*loaded)->data3D : RE::NiPointer<RE::NiAVObject>{};
         }
 
         [[nodiscard]] RE::NiPoint3 Normalize(const RE::NiPoint3& a_v, const RE::NiPoint3& a_fallback) noexcept
@@ -200,6 +239,9 @@ namespace Runtime
             float& a_outRadius,
             float& a_outHeadZ) noexcept
         {
+            if (!a_root) {
+                return false;
+            }
             const float rootZ = IsFinitePoint(a_root->world.translate) ? a_root->world.translate.z : 0.0f;
 
             if (auto* head = a_root->GetObjectByName(RE::BSFixedString("C_Head"))) {
@@ -262,7 +304,7 @@ namespace Runtime
             return expected;
         }
 
-        [[nodiscard]] std::string DescribeRootChildren(RE::NiAVObject* a_root) noexcept
+        [[nodiscard]] std::string DescribeRootChildren(RE::NiAVObject* a_root)
         {
             std::string out;
             auto* node = a_root ? a_root->GetAsNiNode() : nullptr;
@@ -286,9 +328,12 @@ namespace Runtime
         [[nodiscard]] bool FaceGenNodeHasHairGeometry(
             RE::NiAVObject* a_root,
             const std::vector<std::string>& a_expectedHairNames,
-            std::string& a_outSummary) noexcept
+            std::string& a_outSummary)
         {
             a_outSummary.clear();
+            if (!a_root) {
+                return false;
+            }
             auto* fgObj = a_root->GetObjectByName(RE::BSFixedString("BSFaceGenNiNodeSkinned"));
             auto* fgNode = fgObj ? fgObj->GetAsNiNode() : nullptr;
             if (!fgNode || !fgNode->children) {
@@ -326,11 +371,32 @@ namespace Runtime
 
     void NpcPreviewStage::InstallHooks()
     {
-        InstallDetour<5>(RE::ID::MenuPaperDoll::CreateMenuActor, &NpcPreviewStage::CreateMenuActorThunk, g_origCreateMenuActor);
-        InstallDetour<5>(RE::ID::MenuPaperDoll::CopyPlayerInventory, &NpcPreviewStage::CopyInventoryThunk, g_origCopyInventory);
-        InstallDetour<5>(RE::ID::Actor::InitFromNPC, &NpcPreviewStage::InitFromNpcThunk, g_origInitFromNpc);
-        InstallDetour<7>(RE::ID::TESObjectCELL::ShouldAttachRef, &NpcPreviewStage::ShouldAttachRefInCellThunk, g_origShouldAttachRefInCell);
-        REX::INFO("[NpcPreviewStage] live 3D NPC portrait stage ready");
+        // Preflight all four detour targets and trampoline space before patching any bytes
+        // so preview hooks install all-or-nothing.
+        constexpr std::size_t kRequiredTrampolineBytes = 4 * (16 + sizeof(REL::ASM::JMP14));
+        auto& trampoline = REL::GetTrampoline();
+        if (trampoline.free_size() < kRequiredTrampolineBytes ||
+            !CanInstallDetour(RE::ID::MenuPaperDoll::CreateMenuActor, 5) ||
+            !CanInstallDetour(RE::ID::MenuPaperDoll::CopyPlayerInventory, 5) ||
+            !CanInstallDetour(RE::ID::Actor::InitFromNPC, 5) ||
+            !CanInstallDetour(RE::ID::TESObjectCELL::ShouldAttachRef, 7)) {
+            REX::WARN("[NpcPreviewStage] 3D portrait preview unavailable (trampoline free={} or unsupported hook prologue)",
+                trampoline.free_size());
+            g_hooksReady.store(false, std::memory_order_release);
+            return;
+        }
+
+        const bool ok =
+            InstallDetour<5>(RE::ID::MenuPaperDoll::CreateMenuActor, &NpcPreviewStage::CreateMenuActorThunk, g_origCreateMenuActor) &&
+            InstallDetour<5>(RE::ID::MenuPaperDoll::CopyPlayerInventory, &NpcPreviewStage::CopyInventoryThunk, g_origCopyInventory) &&
+            InstallDetour<5>(RE::ID::Actor::InitFromNPC, &NpcPreviewStage::InitFromNpcThunk, g_origInitFromNpc) &&
+            InstallDetour<7>(RE::ID::TESObjectCELL::ShouldAttachRef, &NpcPreviewStage::ShouldAttachRefInCellThunk, g_origShouldAttachRefInCell);
+        g_hooksReady.store(ok, std::memory_order_release);
+        if (ok) {
+            REX::INFO("[NpcPreviewStage] live 3D NPC portrait stage ready");
+        } else {
+            REX::WARN("[NpcPreviewStage] 3D portrait hook installation failed; preview disabled");
+        }
     }
 
     void NpcPreviewStage::OnWorldReset() noexcept
@@ -353,6 +419,10 @@ namespace Runtime
 
         // Temporarily alias the player's base pointer in place without altering refcounts.
         auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player || !g_hook.targetNpc) {
+            g_origCreateMenuActor(a_doll);
+            return;
+        }
         static_assert(sizeof(player->data.objectReference) == sizeof(RE::TESBoundObject*));
         auto& baseSlot = reinterpret_cast<RE::TESBoundObject*&>(player->data.objectReference);
         auto* savedBase = baseSlot;
@@ -445,6 +515,9 @@ namespace Runtime
                         continue;
                     }
                     auto* armor = item.object->As<RE::TESObjectARMO>();
+                    if (!armor) {
+                        continue;
+                    }
                     const auto bipedMask = armor->bipedModelData.bipedObjectSlots;
                     const bool isSkin = (bipedMask & kSkinBipedMask) != 0 && (bipedMask & ~kSkinBipedMask) == 0;
                     const auto has = [&](RE::BGSKeyword* a_keyword) { return a_keyword && armor->HasKeyword(a_keyword); };
@@ -469,19 +542,21 @@ namespace Runtime
             }
         }
 
-        for (const auto& inst : headwearToUnequip) {
-            RE::ActorEquipManager::GetSingleton()->UnequipObject(
-                menuActor,
-                inst,
-                nullptr,
-                false,
-                true,
-                false,
-                false,
-                nullptr);
+        if (auto* equipMgr = RE::ActorEquipManager::GetSingleton()) {
+            for (const auto& inst : headwearToUnequip) {
+                equipMgr->UnequipObject(
+                    menuActor,
+                    inst,
+                    nullptr,
+                    false,
+                    true,
+                    false,
+                    false,
+                    nullptr);
+            }
         }
 
-        if (wornBodyItems == 0) {
+        if (wornBodyItems == 0 && g_hook.targetNpc) {
             if (auto* skin = g_hook.targetNpc->GetSkin()) {
                 menuActor->EquipItem(skin, false, true);
                 if (menuActor->currentProcess) {
@@ -505,7 +580,7 @@ namespace Runtime
             proc->middleHigh->apparelVisibilityMask = desiredMask;
         }
 
-        REX::DEBUG("[NpcPreviewStage] MenuActor outfit init: inv={} wornBody={} strippedHead={} mask=0x{:02X}",
+        IDENTITY_DEBUG("[NpcPreviewStage] MenuActor outfit init: inv={} wornBody={} strippedHead={} mask=0x{:02X}",
             totalItems, wornBodyItems, headwearToUnequip.size(), desiredMask);
 
         menuActor->FinalizeMenu3D(true);
@@ -622,6 +697,14 @@ namespace Runtime
             return;
         }
 
+        auto* renderCellDO = RE::BGSDefaultObject::GetMenuContainerPaperDollRenderCell();
+        if (!renderCellDO) {
+            m_failedFormID = a_npcFormID;
+            m_failedRevision = m_desiredRevision.load(std::memory_order_acquire);
+            m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
+            return;
+        }
+
         auto* doll = RE::MenuPaperDoll::Allocate();
         if (!doll) {
             m_failedFormID = a_npcFormID;
@@ -664,7 +747,7 @@ namespace Runtime
                 g_hook.creatingDoll.store(nullptr, std::memory_order_release);
                 g_hook.targetNpc = nullptr;
             } };
-            doll->Construct(RE::BGSDefaultObject::GetMenuContainerPaperDollRenderCell(), nullptr, desc, 0);
+            doll->Construct(renderCellDO, nullptr, desc, 0);
         }
         m_doll = doll;
     }
@@ -817,7 +900,7 @@ namespace Runtime
         if (m_attachedMenu && m_attachedMenu != a_menu) {
             DestroyDoll(nullptr, false);
         }
-        if (m_worldLoading.load(std::memory_order_acquire)) {
+        if (!g_hooksReady.load(std::memory_order_acquire) || m_worldLoading.load(std::memory_order_acquire)) {
             if (m_doll) {
                 DestroyDoll(a_menu);
             }
@@ -958,7 +1041,7 @@ namespace Runtime
         if (postState == 3) {
             auto* scene = doll->scene.ptr;
             auto* menuActor = doll->menuActor;
-            auto* data3D = GetRefData3D(menuActor);
+            auto data3D = GetRefData3D(menuActor);
             if (!m_sceneAttached) {
                 if (menuActor && data3D) {
                     if (menuActor->visibleApparelMask != desiredMask) {
@@ -990,7 +1073,7 @@ namespace Runtime
                 if (auto* proc = menuActor->currentProcess; proc && proc->middleHigh) {
                     cachedMask = proc->middleHigh->apparelVisibilityMask;
                 }
-                const auto rootChildren = DescribeRootChildren(data3D);
+                const auto rootChildren = DescribeRootChildren(data3D.get());
                 REX::INFO("[NpcPreviewStage] stage ready: npc=0x{:08X} inv={} worn={} mask=0x{:02X}/0x{:02X}/0x{:02X} root=[{}]",
                     m_spawnedFormID,
                     g_hook.lastInvCount.load(std::memory_order_relaxed),
@@ -1009,17 +1092,18 @@ namespace Runtime
                 const auto expectedHairNames = CollectExpectedHairNames(npc, expectsHair);
                 if (expectsHair) {
                     std::string fgChildren;
-                    if (!FaceGenNodeHasHairGeometry(data3D, expectedHairNames, fgChildren)) {
+                    if (!FaceGenNodeHasHairGeometry(data3D.get(), expectedHairNames, fgChildren)) {
                         REX::INFO("[NpcPreviewStage] hair missing on MenuActor for npc=0x{:08X} (facegen=[{}]); requesting UpdateAppearance rebuild",
                             m_spawnedFormID, fgChildren);
                         if (auto* proc = menuActor->currentProcess; proc && proc->middleHigh) {
                             proc->middleHigh->appearanceDirtyFlags |= 4u;
                         }
                         menuActor->UpdateAppearance(false, 0, true);
+                        data3D = GetRefData3D(menuActor);
                     }
                 }
             }
-            UpdateCameraFraming(scene, data3D, nowMs);
+            UpdateCameraFraming(scene, data3D.get(), nowMs);
         }
     }
 
