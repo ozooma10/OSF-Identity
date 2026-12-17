@@ -87,6 +87,12 @@
             <ListBox x:Name="EntryList" SelectionChanged="EntryList_SelectionChanged" KeyDown="EntryList_KeyDown" AutomationProperties.Name="People in this pack">
               <!-- The default panel keeps rows at their old width when the window gets narrower. -->
               <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+              <!-- Always leaves room for the scroll bar, so the columns stay under their headings. -->
+              <ListBox.Template>
+                <ControlTemplate TargetType="ListBox">
+                  <ScrollViewer Focusable="False" VerticalScrollBarVisibility="Visible"><ItemsPresenter /></ScrollViewer>
+                </ControlTemplate>
+              </ListBox.Template>
               <ListBox.ItemTemplate>
                 <DataTemplate>
                   <Grid MinHeight="26">
@@ -294,7 +300,7 @@
         <TextBlock Style="{StaticResource Wrap}" Margin="0,18,0,0" LineHeight="26">
           1. In MO2, open the list beside the Run button and choose Edit.<LineBreak />
           2. Click +, choose Add from file, and pick this program.<LineBreak />
-          3. Click OK, choose Pack Maker in the list, and click Run.
+          3. Click OK, choose OSF Identity Pack Maker in the list, and click Run.
         </TextBlock>
         <TextBlock x:Name="NoMo2Problem" Style="{StaticResource Wrap}" Foreground="{StaticResource Warn}" Margin="0,18,0,0" />
         <Button Content="Open without MO2…" HorizontalAlignment="Left" Margin="0,24,0,0" Click="OpenInstance_Click" ToolTip="Choose the ModOrganizer.ini of your Starfield instance" />
