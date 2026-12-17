@@ -434,18 +434,10 @@ try {
     [void][IO.Directory]::CreateDirectory($outRoot)
     Reset-Directory -Path $stageBase -AllowedRoot (Join-Path $repoRoot 'build') -Label 'build directory'
 
-    # Assemble Third Party Notices.txt cleanly from verified license inputs.
-    $noticeParts = [Collections.Generic.List[string]]::new()
-    foreach ($notice in $noticeInputs) {
-        $rawText = (Get-Content -LiteralPath $notice.Path -Raw).TrimEnd("`r", "`n")
-        $noticeParts.Add("$($notice.Header)`n$rawText")
-    }
-    $thirdPartyNoticesText = ($noticeParts -join "`n`n`n") + "`n"
-
     $releaseArchives = [Collections.Generic.List[object]]::new()
 
     # -------------------------------------------------------------------------
-    # 1. Main Framework Archive (DLL + Docs/OSF Identity notices & guides)
+    # 1. Main Framework Archive (DLL, menu and settings files only)
     # -------------------------------------------------------------------------
     $mainStage = Join-Path $stageBase 'main'
     Reset-Directory -Path $mainStage -AllowedRoot $stageBase -Label 'staging directory'
@@ -454,45 +446,6 @@ try {
     Copy-FileAllowlist -Source $swfNormal -Destination (Join-Path $mainStage 'Interface\OSFIdentityManagerMenu.swf')
     Copy-FileAllowlist -Source $swfLarge -Destination (Join-Path $mainStage 'Interface\OSFIdentityManagerMenu_LRG.swf')
     Copy-FileAllowlist -Source $settingsSchema -Destination (Join-Path $mainStage 'SFSE\Plugins\OSF\Settings\schemas\osf.identity.json')
-    Copy-FileAllowlist -Source (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $mainStage 'Docs\OSF Identity\LICENSE.txt')
-    Copy-FileAllowlist -Source (Join-Path $repoRoot 'docs\AUTHOR_GUIDE.md') -Destination (Join-Path $mainStage 'Docs\OSF Identity\AUTHOR_GUIDE.md')
-    Copy-FileAllowlist -Source (Join-Path $repoRoot 'docs\TROUBLESHOOTING.md') -Destination (Join-Path $mainStage 'Docs\OSF Identity\TROUBLESHOOTING.md')
-    Write-Utf8File -Path (Join-Path $mainStage 'Docs\OSF Identity\Third Party Notices.txt') -Content $thirdPartyNoticesText
-
-    $mainReadme = @"
-OSF Identity $version  |  Custom NPC Appearances
-
-For Starfield Steam 1.16.244.0 with matching SFSE and Address Library for
-SFSE Plugins. Install this main ZIP with MO2 or Vortex and launch via SFSE.
-
-To see changes in game, install an appearance pack separately or build your
-own. The main framework contains no presets.
-
-Pack authors and players making their own packs can use the optional
-OSF-Identity-$version-Pack-Maker.zip (or follow AUTHOR_GUIDE.md).
-One example path for Sarah Morgan is:
-
-  Data/SFSE/Plugins/OSF/Identity/Packs/MyPack/Starfield.esm/00005983.npc
-
-Creation Kit / CharGenMenu .npc exports, CharGenMenu Version 2 .json exports,
-and .ref distribution pointers to Data/SFSE/Plugins/Chargen/Presets/ are
-supported. The NPC's name, dialogue, and quest role stay the same.
-By default, if multiple valid packs target the same NPC, the alphabetically
-earliest pack folder wins. You can inspect installed packs, preview NPCs in
-3D, reorder or toggle packs, switch looks, and revert NPCs to their original
-look in game using the built-in Identity Manager (accessible from optional
-OSF Settings Home launcher, Settings page, or hotkey). User overrides save to:
-  My Games/Starfield/SFSE/OSFIdentity/manager.json
-Fully quit Starfield before adding, removing, or editing pack files on disk.
-
-See TROUBLESHOOTING.md and check the log under Documents at:
-  My Games/Starfield/SFSE/Logs/OSF Identity.log
-
-By ozooma10. Licensed under GPL version 3 (see LICENSE.txt and
-Third Party Notices.txt). The matching source archive is provided separately
-as OSF-Identity-$version-Source.zip.
-"@
-    Write-Utf8File -Path (Join-Path $mainStage 'Docs\OSF Identity\README.txt') -Content ($mainReadme.TrimEnd("`r", "`n") + "`n")
 
     if (Test-Path -LiteralPath (Join-Path $mainStage 'SFSE\Plugins\OSF\Identity\Packs')) {
         throw 'Main staging unexpectedly contains a runtime Packs directory.'
@@ -509,11 +462,6 @@ as OSF-Identity-$version-Source.zip.
 
     # Strict Payload.ps1-compatible allowlist verification on the Main archive.
     $expectedMainEntries = @(
-        'Docs/OSF Identity/AUTHOR_GUIDE.md',
-        'Docs/OSF Identity/LICENSE.txt',
-        'Docs/OSF Identity/README.txt',
-        'Docs/OSF Identity/Third Party Notices.txt',
-        'Docs/OSF Identity/TROUBLESHOOTING.md',
         'Interface/OSFIdentityManagerMenu.swf',
         'Interface/OSFIdentityManagerMenu_LRG.swf',
         'SFSE/Plugins/OSF Identity.dll',
