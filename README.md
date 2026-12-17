@@ -2,7 +2,7 @@
 
 # OSF Identity
 
-OSF Identity applies CharGenMenu and Creation Kit appearance presets to Starfield NPCs. It works on any vanilla or mod-provided NPC, without requiring a patch plugin or console commands.
+OSF Identity applies CharGenMenu and Creation Kit appearance presets to Starfield NPCs. It works on companions, crew, shopkeepers and NPCs added by other mods, and it doesn't need a patch plugin or console commands.
 
 ## Install
 
@@ -10,6 +10,7 @@ You need:
 
 - [SFSE](https://sfse.silverlock.org/)
 - [Address Library for SFSE Plugins](https://www.nexusmods.com/starfield/mods/3256)
+- Optional: [OSF Settings](https://www.nexusmods.com/starfield/mods/18326) 1.3.1 or newer, to open the in-game manager
 
 1. Install OSF Identity with Mod Organizer 2 or Vortex.
 2. Install an appearance pack the same way, as a separate mod.
@@ -72,21 +73,22 @@ Before sharing a pack, get permission from the preset's author. The [Author Guid
 
 ## In-game manager
 
-OSF Identity includes an in-game manager (`OSFIdentityManagerMenu`) with a live 3D NPC portrait stage:
+Open the manager from the OSF Settings Home screen, its settings page or a hotkey you choose. In the manager you can:
 
-- **People**: grouped into **Needs attention**, **Nearby**, and **Elsewhere**. Hover or select someone to preview them in 3D, click to switch between installed packs or revert to their original look, and expand **Technical details** when troubleshooting a preset that failed to load.
-- **Packs**: turn packs on or off, change pack priority order, and filter People by pack.
-- **Live updates**: changes save to `Documents/My Games/Starfield/SFSE/OSFIdentity/manager.json` and apply live when you close the menu (nearby NPCs update in place without restarting).
-- **Opening the menu**: if **OSF Settings** is installed (optional), Identity adds a Home launcher card, a **Settings → OSF Identity** button, a rebindable hotkey, and Mod Issues diagnostics. OSF Settings is completely optional—Identity still requires only SFSE and Address Library.
+- Preview an NPC in 3D and switch between the looks you have installed, or go back to their original look.
+- Turn packs on or off and choose which pack wins.
+- See which NPCs need attention and why their preset didn't load.
+
+Nearby NPCs update when you close the manager. Your choices are saved in `Documents/My Games/Starfield/SFSE/OSFIdentity/manager.json`. Without OSF Settings, packs still work, but you can't open the manager.
 
 ## How it behaves
 
 - Only appearance changes. Names, voices, dialogue, quests, gear and affinity are left alone.
 - A preset replaces the NPC's whole face and body. You can't combine parts of two presets on one NPC.
 - Many generic NPCs share a base record. A preset on that record changes all of them.
-- By default, if two packs change the same NPC, the one whose folder name comes first alphabetically wins. You can reorder packs or pick a specific pack per NPC in the in-game manager.
+- If two packs change the same NPC, the one whose folder name comes first alphabetically wins. You can change the order, or pick a pack for one NPC, in the in-game manager.
 - If a preset needs a mod you don't have, Identity skips it and tries the next pack. If no pack works, the NPC keeps their original look and shows up under **Needs attention**.
-- To remove a look, switch the character to **Original look** or turn the pack off in the in-game manager, or delete the preset file and restart.
+- To remove a look, choose **Original look** in the in-game manager. You can also disable the pack in your mod manager and restart.
 - Identity keeps its temporary face setting out of your saves. Generic NPCs that the game creates on the fly are the exception, because Starfield can save them in full.
 
 If something isn't working, see [Troubleshooting](docs/TROUBLESHOOTING.md).
