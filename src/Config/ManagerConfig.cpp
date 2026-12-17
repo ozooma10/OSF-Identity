@@ -12,6 +12,7 @@
 #include <fstream>
 #include <limits>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #ifdef _WIN32
@@ -485,6 +486,107 @@ namespace Config
         return true;
     }
 
+#ifdef _WIN32
+    AsyncManagerConfigWriter::AsyncManagerConfigWriter(std::filesystem::path a_path)
+        : m_path(std::move(a_path))
+    {
+        if (!m_path.empty()) {
+            m_work = ::CreateThreadpoolWork(
+                [](PTP_CALLBACK_INSTANCE, PVOID a_context, PTP_WORK) noexcept {
+                    static_cast<AsyncManagerConfigWriter*>(a_context)->DrainWork();
+                },
+                this,
+                nullptr);
+            if (!m_work) {
+                m_lastError = std::format("could not create threadpool work item (Win32 error {})", ::GetLastError());
+            }
+        }
+    }
+
+    AsyncManagerConfigWriter::~AsyncManagerConfigWriter()
+    {
+        PTP_WORK work = nullptr;
+        {
+            const std::scoped_lock lock{ m_mutex };
+            m_stopping = true;
+            work = static_cast<PTP_WORK>(m_work);
+            m_work = nullptr;
+        }
+        if (work) {
+            // Allow any already-submitted pending write to finish before closing the work item.
+            ::WaitForThreadpoolWorkCallbacks(work, FALSE);
+            ::CloseThreadpoolWork(work);
+        }
+    }
+
+    void AsyncManagerConfigWriter::ScheduleSave(ManagerConfig a_config)
+    {
+        if (m_path.empty()) {
+            return;
+        }
+        PTP_WORK workToSubmit = nullptr;
+        {
+            const std::scoped_lock lock{ m_mutex };
+            if (m_stopping || !m_work) {
+                return;
+            }
+            m_pending = std::move(a_config);
+            if (!m_writing) {
+                m_writing = true;
+                workToSubmit = static_cast<PTP_WORK>(m_work);
+            }
+        }
+        if (workToSubmit) {
+            ::SubmitThreadpoolWork(workToSubmit);
+        }
+    }
+
+    void AsyncManagerConfigWriter::Flush()
+    {
+        std::unique_lock lock{ m_mutex };
+        m_cv.wait(lock, [this] { return !m_pending.has_value() && !m_writing; });
+    }
+
+    std::string AsyncManagerConfigWriter::LastError() const
+    {
+        const std::scoped_lock lock{ m_mutex };
+        return m_lastError;
+    }
+
+    void AsyncManagerConfigWriter::DrainWork() noexcept
+    {
+        for (;;) {
+            std::optional<ManagerConfig> next;
+            {
+                const std::scoped_lock lock{ m_mutex };
+                if (!m_pending.has_value()) {
+                    m_writing = false;
+                    m_cv.notify_all();
+                    return;
+                }
+                next = std::move(m_pending);
+                m_pending.reset();
+            }
+
+            std::string error;
+            bool saved = false;
+            try {
+                saved = SaveManagerConfigAtomic(m_path, *next, error);
+            } catch (const std::exception& e) {
+                saved = false;
+                error = e.what();
+            } catch (...) {
+                saved = false;
+                error = "unknown error saving manager config";
+            }
+
+            {
+                const std::scoped_lock lock{ m_mutex };
+                m_lastError = saved ? std::string{} : std::move(error);
+            }
+        }
+    }
+#else
     AsyncManagerConfigWriter::AsyncManagerConfigWriter(std::filesystem::path a_path)
         : m_path(std::move(a_path))
     {
@@ -561,6 +663,7 @@ namespace Config
             m_cv.notify_all();
         }
     }
+#endif
 
     AssignmentSelectionResult SelectConfiguredAssignments(
         const std::span<const ResolvedAssignmentIdentity> a_candidates,

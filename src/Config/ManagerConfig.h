@@ -12,7 +12,9 @@
 #include <span>
 #include <string>
 #include <string_view>
+#ifndef _WIN32
 #include <thread>
+#endif
 #include <vector>
 
 namespace Config
@@ -93,7 +95,11 @@ namespace Config
         [[nodiscard]] std::string LastError() const;
 
     private:
+#ifdef _WIN32
+        void DrainWork() noexcept;
+#else
         void Run();
+#endif
 
         std::filesystem::path m_path;
         mutable std::mutex m_mutex;
@@ -102,6 +108,10 @@ namespace Config
         std::string m_lastError;
         bool m_writing{ false };
         bool m_stopping{ false };
+#ifdef _WIN32
+        void* m_work{ nullptr };
+#else
         std::thread m_worker;
+#endif
     };
 }
