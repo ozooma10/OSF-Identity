@@ -1,0 +1,6 @@
+<Project>
+  <!-- Keep intermediate files in the repository's ignored build folder. -->
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)..\..\build\pack-maker-app\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

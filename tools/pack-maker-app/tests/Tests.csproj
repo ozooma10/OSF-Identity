@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>pack-maker-app-tests</AssemblyName>
+    <RootNamespace>PackMaker.Tests</RootNamespace>
+    <BaseOutputPath>..\..\..\build\pack-maker-app\tests\</BaseOutputPath>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs;..\Core\*.cs" />
+    <EmbeddedResource Include="..\..\pack-maker\catalog.json" LogicalName="catalog.json" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Management" />
+  </ItemGroup>
+</Project>
