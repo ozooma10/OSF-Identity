@@ -23,21 +23,20 @@ namespace Runtime
     };
 
     // Renders any TESNPC as a live 3D bust/portrait inside OSFIdentityManagerMenu using
-    // Starfield's MenuPaperDoll / BSMenu3D pipeline (1.16.244, chain-safe with OSF Bestiary).
+    // Starfield's MenuPaperDoll / BSMenu3D pipeline (chains with OSF Bestiary's detours).
     class NpcPreviewStage
     {
     public:
         [[nodiscard]] static NpcPreviewStage& Get() noexcept;
 
-        bool Initialize();
-        [[nodiscard]] bool IsAvailable() const noexcept { return m_ready; }
+        // Call once from kPostLoad, before data and cell worker threads start.
+        static void InstallHooks();
 
         // Requests a TESNPC FormID for 3D portrait preview (0 clears).
         void SelectNpc(std::uint32_t a_npcFormID, bool a_forceReload = false);
 
         // User orbit (yaw, vertical pitch) and zoom deltas from mouse drag / wheel / gamepad stick.
         void ApplyOrbitDelta(float a_deltaYaw, float a_deltaPitch, float a_deltaZoom);
-        void ResetView();
         void Clear();
 
         // Drives MenuPaperDoll construction, scene attachment, and portrait camera framing.
@@ -52,7 +51,6 @@ namespace Runtime
         void OnWorldLoadState(bool a_loading) noexcept;
 
         [[nodiscard]] PreviewStageState State() const noexcept { return m_stageState.load(std::memory_order_acquire); }
-        [[nodiscard]] std::uint32_t ActiveFormID() const noexcept { return m_desiredFormID.load(std::memory_order_acquire); }
 
     private:
         void SpawnDoll(RE::IMenu* a_menu, std::uint32_t a_npcFormID);
@@ -64,8 +62,6 @@ namespace Runtime
         static void CopyInventoryThunk(std::uintptr_t a_doll);
         static bool ShouldAttachRefInCellThunk(std::uintptr_t a_cell, std::uintptr_t a_refr);
 
-        bool m_ready{ false };
-
         std::atomic<std::uint32_t> m_desiredFormID{ 0 };
         std::atomic<std::uint64_t> m_desiredRevision{ 0 };
         std::atomic<std::uint64_t> m_selectTickMs{ 0 };
@@ -74,7 +70,7 @@ namespace Runtime
         std::atomic<float> m_zoomOffset{ 0.0f };
         std::atomic<std::uint64_t> m_worldGeneration{ 0 };
         std::atomic<bool> m_worldLoading{ false };
-        std::atomic<PreviewStageState> m_stageState{ PreviewStageState::kUnavailable };
+        std::atomic<PreviewStageState> m_stageState{ PreviewStageState::kIdle };
 
         // UI-thread-only live doll state
         RE::IMenu* m_attachedMenu{ nullptr };

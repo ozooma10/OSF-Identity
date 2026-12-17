@@ -109,13 +109,7 @@ namespace
             // Install MenuPaperDoll preview detours single-threaded at kPostLoad,
             // after all plugins' SFSE_PLUGIN_LOAD (so we chain cleanly over earlier
             // detours like OSF Bestiary) and before data/cell worker threads start.
-            try {
-                (void)Runtime::NpcPreviewStage::Get().Initialize();
-            } catch (const std::exception& e) {
-                REX::ERROR("[NpcPreviewStage] exception during kPostLoad initialization: {}", e.what());
-            } catch (...) {
-                REX::ERROR("[NpcPreviewStage] unknown exception during kPostLoad initialization");
-            }
+            Runtime::NpcPreviewStage::InstallHooks();
             Integration::InitSettingsBridge();
         } else if (a_message->type == SFSE::MessagingInterface::kPostPostDataLoad) {
             OnDataLoaded();
