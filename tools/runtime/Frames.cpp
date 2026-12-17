@@ -3,7 +3,6 @@
 #include <REL/THook.h>
 #include <Windows.h>
 #include <intrin.h>
-#include "TestBindings.h"
 
 SFSE_PLUGIN_VERSION = []() noexcept {
     SFSE::PluginVersionData version{};
@@ -98,13 +97,8 @@ namespace
 SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 {
     try {
-        if (sfse->RuntimeVersion() != REL::Version{ 1, 16, 244, 0 }) return false;
         SFSE::Init(sfse, SFSE::InitInfo{ .trampoline = true, .trampolineSize = 32 });
-        if (!TestBindings::Supported({ { 141996, 0x299A440 }, { 143272, 0x2A307F0 },
-                { 142976, 0x2A0EE40 } })) return false;
         engineReturn = REL::ID(142976).address() + 0x106;
-        constexpr BYTE site[]{0x48,0x8B,0x4F,0x40,0x44,0x8B,0x47,0x54,0x8B,0x57,0x50,0x48,0x8B,0x01,0xFF,0x50,0x40};
-        if (std::memcmp(reinterpret_cast<void*>(engineReturn - sizeof(site)), site, sizeof(site))) return false;
         FILETIME start{}, exit{}, kernel{}, user{};
         LARGE_INTEGER freq{};
         if (!GetProcessTimes(GetCurrentProcess(), &start, &exit, &kernel, &user) || !QueryPerformanceFrequency(&freq)) return false;

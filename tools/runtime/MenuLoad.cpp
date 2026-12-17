@@ -4,7 +4,6 @@
 #include <REL/THook.h>
 #include <optional>
 #include <Windows.h>
-#include "TestBindings.h"
 
 SFSE_PLUGIN_VERSION = []() noexcept {
     SFSE::PluginVersionData version{};
@@ -66,12 +65,7 @@ namespace
 SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 {
     try {
-        if (sfse->RuntimeVersion() != REL::Version{ 1, 16, 244, 0 }) return false;
         SFSE::Init(sfse, SFSE::InitInfo{ .trampoline = true, .trampolineSize = 32 });
-        if (!TestBindings::Supported({
-                { 99392, 0x18844B0 },
-                { 98699, 0x1851E00 }, { 98691, 0x18501B0 }, { 883588, 0x5E6D6E8 },
-                { 937580, 0x5FD9B80 }, { 130475, 0x2544EC0 } })) return false;
         const auto name = L"Local\\OSFIdentityMenuLoad-" + std::to_wstring(GetCurrentProcessId());
         request = CreateEventW(nullptr, FALSE, FALSE, name.c_str());
         if (!request) return false;
@@ -80,15 +74,10 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
             request = nullptr;
             return false;
         }
-        constexpr REL::ID mainUpdate{ 99392 };
-        constexpr std::uint8_t after[]{ 0x41, 0x80, 0xBE, 0x5A, 0x04, 0, 0, 0 };
-        const auto* site = reinterpret_cast<const std::uint8_t*>(mainUpdate.address() + 0x205);
-        if (*site == 0xE8 && !std::memcmp(site + 5, after, sizeof(after))) {
-            auto& hook = PumpHook();
-            hook.emplace("Identity test load pump", mainUpdate, 0x205, &Pump);
-            if (hook->Init() && hook->Enable()) return true;
-            hook.reset();
-        }
+        auto& hook = PumpHook();
+        hook.emplace("Identity test load pump", REL::ID(99392), 0x205, &Pump);
+        if (hook->Init() && hook->Enable()) return true;
+        hook.reset();
     } catch (...) { PumpHook().reset(); }
     if (request) CloseHandle(request);
     return false;

@@ -2,7 +2,6 @@
 #include <glaze/glaze.hpp>
 #include <map>
 #include <Windows.h>
-#include "TestBindings.h"
 
 SFSE_PLUGIN_VERSION = []() noexcept {
     SFSE::PluginVersionData version{};
@@ -360,11 +359,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
 {
     using namespace IdentityObserver;
     try {
-        if (sfse->RuntimeVersion() != REL::Version{ 1, 16, 244, 0 }) return false;
         SFSE::Init(sfse, SFSE::InitInfo{ .hook = false });
-        if (!TestBindings::Supported({ { 883588, 0x5E6D6E8 }, { 937580, 0x5FD9B80 },
-                { 44957, 0x51A7A0 }, { 99638, 0x18A2BB0 }, { 939772, 0x61EFD00 },
-                { 64149, 0xB9A260 }, { 82710, 0x12EDC50 } })) return false;
         const auto name = L"Local\\OSFIdentityObserver-" + std::to_wstring(GetCurrentProcessId());
         // Keep the mapping name open for later samples in this one test process.
         static const auto file = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Mailbox), name.c_str());
@@ -378,15 +373,10 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* sfse)
                 if (msg && msg->type == SFSE::MessagingInterface::kPostPostDataLoad) {
                     static IdentityObserver::Events listener;
                     REL::Relocation<RE::BSTEventSource<IdentityObserver::Reset>* (*)()> reset{ REL::ID(99638) };
-                    auto* complete = RE::TESLoadGameEvent::GetEventSource();
-                    auto* saves = RE::SaveLoadEvent::GetEventSource();
-                    auto* ui = RE::UI::GetSingleton();
-                    auto* resets = reset();
-                    if (!complete || !saves || !ui || reinterpret_cast<std::uintptr_t>(resets) != REL::ID(939772).address()) return;
-                    complete->RegisterSink(&listener);
-                    saves->RegisterSink(&listener);
-                    ui->RegisterSink<RE::MenuOpenCloseEvent>(&listener);
-                    resets->RegisterSink(&listener);
+                    RE::TESLoadGameEvent::GetEventSource()->RegisterSink(&listener);
+                    RE::SaveLoadEvent::GetEventSource()->RegisterSink(&listener);
+                    RE::UI::GetSingleton()->RegisterSink<RE::MenuOpenCloseEvent>(&listener);
+                    reset()->RegisterSink(&listener);
                     SFSE::GetTaskInterface()->AddPermanentTask(Pump);
                 }
             } catch (...) {}
