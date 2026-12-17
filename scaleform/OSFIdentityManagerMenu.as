@@ -15,6 +15,9 @@ package
         private var closing:Boolean = false;
         private var menuStage:Stage;
         private var panel:IdentityPanel;
+        private var frame:int = 1;
+        private var handledDownFrame:Object = {};
+        private var handledUpFrame:Object = {};
 
         public function OSFIdentityManagerMenu()
         {
@@ -51,6 +54,7 @@ package
 
         private function advance(event:Event):void
         {
+            ++frame;
             if (!closing && panel) {
                 try {
                     panel.advance();
@@ -60,9 +64,18 @@ package
             }
         }
 
+        private function dispatchUserEvent(name:String, pressed:Boolean):Boolean
+        {
+            if (!panel || closing) return false;
+            var table:Object = pressed ? handledDownFrame : handledUpFrame;
+            if (table[name] === frame) return true;
+            table[name] = frame;
+            return panel.userEvent(name, pressed);
+        }
+
         public function ProcessUserEvent(name:String, pressed:Boolean):Boolean
         {
-            return panel && !closing && panel.userEvent(name, pressed);
+            return dispatchUserEvent(name, pressed);
         }
 
         private function keyboard(event:KeyboardEvent):void
@@ -91,6 +104,9 @@ package
                     name = "Accept"; break;
                 case Keyboard.ESCAPE:
                 case Keyboard.TAB:
+                    // In live Starfield, BasicMenuNav always delivers Cancel via ProcessUserEvent;
+                    // keep keyboard Cancel only in offline preview builds to avoid cross-frame duplicates.
+                    if (!CONFIG::previewMode) return;
                     name = "Cancel"; break;
                 case 81: // Q
                 case 219: // [
@@ -105,7 +121,7 @@ package
             }
             event.stopImmediatePropagation();
             event.preventDefault();
-            ProcessUserEvent(name, down);
+            dispatchUserEvent(name, down);
         }
 
         private function fail(error:Error):void

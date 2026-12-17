@@ -105,6 +105,7 @@ namespace UI
             {
                 depthPriority = 0x0B;
                 AddInputContext(InputContextID::kBasicMenuNav);
+                AddInputContext(InputContextID::kLeftThumbstick);
                 AddInputContext(InputContextID::kRightThumbstick);
                 AddInputContext(InputContextID::kVirtualController);
             }
@@ -130,6 +131,17 @@ namespace UI
                 if (!m_sessionActive.load(std::memory_order_acquire)) {
                     return;
                 }
+                if (!IsSessionWorldCurrent()) {
+                    m_stickYaw.store(0.0f, std::memory_order_relaxed);
+                    m_stickPitch.store(0.0f, std::memory_order_relaxed);
+                    Runtime::NpcPreviewStage::Get().DetachAndClear(this);
+                    if (!m_resetHideRequested.exchange(true, std::memory_order_acq_rel)) {
+                        if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
+                            queue->AddMessage(RE::BSFixedString(MENU_NAME.data()), RE::UI_MESSAGE_TYPE::kHide);
+                        }
+                    }
+                    return;
+                }
                 try {
                     const float rx = m_stickYaw.load(std::memory_order_relaxed);
                     const float ry = m_stickPitch.load(std::memory_order_relaxed);
@@ -144,6 +156,15 @@ namespace UI
                     }
                 } catch (...) {
                     REX::ERROR("[IdentityManagerMenu] exception during 3D preview tick");
+                }
+            }
+
+            void OnMenuStackChanged(const RE::BSFixedString& a_topMenuName, const bool a_isTopMenu) override
+            {
+                RE::GameMenuBase::OnMenuStackChanged(a_topMenuName, a_isTopMenu);
+                if (!a_isTopMenu) {
+                    m_stickYaw.store(0.0f, std::memory_order_relaxed);
+                    m_stickPitch.store(0.0f, std::memory_order_relaxed);
                 }
             }
 
@@ -170,6 +191,8 @@ namespace UI
                             }
                         }
                     } else if (a_event->deviceType == Device::kKeyboard || a_event->deviceType == Device::kMouse) {
+                        m_stickYaw.store(0.0f, std::memory_order_relaxed);
+                        m_stickPitch.store(0.0f, std::memory_order_relaxed);
                         if (m_gamepad.exchange(false, std::memory_order_acq_rel)) {
                             m_deviceChanged.store(true, std::memory_order_release);
                         }
@@ -183,7 +206,7 @@ namespace UI
                 // BasicMenuNav maps keyboard E to Accept (and raw Activate forwards as Enter).
                 // Intercept keyboard Q/E natively so both switch tabs without activating items.
                 if (IsKeyboardTabSwitchButton(a_event)) {
-                    if (m_sessionActive.load(std::memory_order_acquire) &&
+                    if (IsSessionWorldCurrent() &&
                         a_event->value > 0.0f &&
                         a_event->heldDownSecs == 0.0f) {
                         try {
@@ -220,8 +243,9 @@ namespace UI
                     const auto id = reinterpret_cast<std::uintptr_t>(a_params.userData);
 
                     if (id == 4) { // close
-                        if (a_params.argCount > 0 && a_params.args[0].IsString()) {
-                            REX::ERROR("[IdentityManagerMenu] movie failed: {}", a_params.args[0].GetString());
+                        if (a_params.argCount > 0 && a_params.args && a_params.args[0].IsString()) {
+                            const char* msg = a_params.args[0].GetString();
+                            REX::ERROR("[IdentityManagerMenu] movie failed: {}", msg ? msg : "<null>");
                         }
                         if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
                             queue->AddMessage(RE::BSFixedString(MENU_NAME.data()), RE::UI_MESSAGE_TYPE::kHide);
@@ -230,8 +254,12 @@ namespace UI
                     }
 
                     if (id == 3) { // orbit(dyaw, dpitch, dzoom)
+                        if (!IsSessionWorldCurrent()) {
+                            *a_params.ret = Value(false);
+                            return;
+                        }
                         const auto readFloat = [&](unsigned a_idx) -> float {
-                            if (a_idx >= a_params.argCount) return 0.0f;
+                            if (a_idx >= a_params.argCount || !a_params.args) return 0.0f;
                             const auto& arg = a_params.args[a_idx];
                             const double v = arg.IsNumber() ? arg.GetNumber()
                                 : arg.IsInt() ? double(arg.GetInt())
@@ -244,7 +272,8 @@ namespace UI
                     }
 
                     if (id == 2) { // command(cmd, arg)
-                        if (a_params.argCount < 1 || !a_params.args[0].IsString()) {
+                        if (!IsSessionWorldCurrent() ||
+                            a_params.argCount < 1 || !a_params.args || !a_params.args[0].IsString()) {
                             *a_params.ret = Value(false);
                             return;
                         }
@@ -271,7 +300,8 @@ namespace UI
                         return;
                     }
 
-                    const bool forceAll = (a_params.argCount >= 1 && a_params.args[0].IsBoolean() && a_params.args[0].GetBoolean());
+                    const bool forceAll = (a_params.argCount >= 1 && a_params.args &&
+                        a_params.args[0].IsBoolean() && a_params.args[0].GetBoolean());
                     bool dirty = false;
                     ManagerViewSnapshot snap{};
                     {
@@ -287,6 +317,9 @@ namespace UI
 
                     auto* root = a_params.movie->asMovieRoot.get();
                     root->CreateObject(a_params.ret);
+                    if (!a_params.ret->IsObject()) {
+                        return;
+                    }
                     auto& out = *a_params.ret;
                     out.SetMember("changed", Value(dirty));
                     out.SetMember("gamepad", Value(m_gamepad.load(std::memory_order_acquire)));
@@ -294,7 +327,7 @@ namespace UI
                         return;
                     }
 
-                    if (snap.previewNpcFormID != m_lastSelectedPreviewID) {
+                    if (IsSessionWorldCurrent() && snap.previewNpcFormID != m_lastSelectedPreviewID) {
                         m_lastSelectedPreviewID = snap.previewNpcFormID;
                         Runtime::NpcPreviewStage::Get().SelectNpc(snap.previewNpcFormID, false);
                     }
@@ -392,11 +425,19 @@ namespace UI
             }
 
         private:
+            [[nodiscard]] bool IsSessionWorldCurrent() const noexcept
+            {
+                return m_sessionActive.load(std::memory_order_acquire) &&
+                    Runtime::GetIdentityService().WorldGeneration() == m_sessionWorldGen.load(std::memory_order_acquire);
+            }
+
             void BeginSession()
             {
                 if (m_sessionActive.exchange(true, std::memory_order_acq_rel)) {
                     return;
                 }
+                m_resetHideRequested.store(false, std::memory_order_release);
+                m_sessionWorldGen.store(Runtime::GetIdentityService().WorldGeneration(), std::memory_order_release);
                 m_lastSelectedPreviewID = 0;
                 Runtime::GetOverlayRuntime().SetMenuSuspended(true);
                 std::uint32_t initialPreview = 0;
@@ -417,13 +458,20 @@ namespace UI
                 m_stickYaw.store(0.0f, std::memory_order_relaxed);
                 m_stickPitch.store(0.0f, std::memory_order_relaxed);
                 Runtime::NpcPreviewStage::Get().DetachAndClear(this);
-                try {
-                    const auto changed = Runtime::GetIdentityService().CommitPendingLiveChanges();
-                    if (changed > 0) {
-                        REX::INFO("[IdentityManagerMenu] closed with {} live NPC change(s) queued", changed);
+                if (Runtime::GetIdentityService().WorldGeneration() == m_sessionWorldGen.load(std::memory_order_acquire)) {
+                    try {
+                        const auto changed = Runtime::GetIdentityService().CommitPendingLiveChanges();
+                        if (changed > 0) {
+                            REX::INFO("[IdentityManagerMenu] closed with {} live NPC change(s) queued", changed);
+                        }
+                    } catch (...) {
+                        REX::ERROR("[IdentityManagerMenu] failed to commit live changes on close");
                     }
+                }
+                try {
+                    Runtime::GetIdentityService().FlushConfig();
                 } catch (...) {
-                    REX::ERROR("[IdentityManagerMenu] failed to commit live changes on close");
+                    REX::ERROR("[IdentityManagerMenu] failed to flush manager.json on close");
                 }
                 Runtime::GetOverlayRuntime().SetMenuSuspended(false);
             }
@@ -431,6 +479,8 @@ namespace UI
             std::mutex m_lock;
             ManagerViewModel m_viewModel;
             std::uint32_t m_lastSelectedPreviewID{ 0 };
+            std::atomic<std::uint64_t> m_sessionWorldGen{ 0 };
+            std::atomic<bool> m_resetHideRequested{ false };
             std::atomic<bool> m_gamepad{ false };
             std::atomic<bool> m_deviceChanged{ true };
             std::atomic<bool> m_stageStateChanged{ true };
