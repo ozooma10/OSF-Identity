@@ -57,7 +57,7 @@ namespace Runtime
     private:
         void SpawnDoll(RE::IMenu* a_menu, std::uint32_t a_npcFormID);
         void DestroyDoll(RE::IMenu* a_menu, bool a_clearAttachedScenes = true);
-        void UpdateCameraFraming(std::uintptr_t a_sceneAddr, std::uintptr_t a_data3DAddr);
+        void UpdateCameraFraming(std::uintptr_t a_sceneAddr, std::uintptr_t a_data3DAddr, std::uint64_t a_nowMs);
 
         static void CreateMenuActorThunk(std::uintptr_t a_doll);
         static void InitFromNpcThunk(std::uintptr_t a_actor, std::uintptr_t a_npc, std::uint8_t a_arg3);
@@ -86,11 +86,11 @@ namespace Runtime
         std::uint64_t m_failedRevision{ 0 };
         std::uint8_t m_lastDollState{ 0xFF };
         bool m_sceneAttached{ false };
-        std::uint32_t m_state1Frames{ 0 };
-        std::uint32_t m_state2Frames{ 0 };
-        std::uint32_t m_state2TotalFrames{ 0 };
-        std::uint32_t m_state3Frames{ 0 };
-        std::uint32_t m_apparelWaitFrames{ 0 };
+        std::uint64_t m_state1StartMs{ 0 };
+        std::uint64_t m_state2StartMs{ 0 };
+        std::uint64_t m_state2Data3DStartMs{ 0 };
+        std::uint64_t m_state3StartMs{ 0 };
+        std::uint64_t m_apparelWaitStartMs{ 0 };
         bool m_nudgedState2{ false };
         bool m_hairRecoveryAttempted{ false };
         bool m_loggedStageReady{ false };

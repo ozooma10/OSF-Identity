@@ -304,15 +304,17 @@ namespace Runtime
         constexpr std::ptrdiff_t kMiddleHighCachedApparelMaskOffset = 0x570;
         constexpr std::uint32_t kApparelMaskCasualBody = 0x08u;     // clothes without hat
         constexpr std::uint32_t kApparelMaskSpacesuitBody = 0x05u;  // spacesuit + pack without helmet
-        constexpr std::uint32_t kMaxApparelMaskWaitFrames = 30;
+        constexpr std::uint64_t kMaxApparelMaskWaitMs = 500;
         // High bits 35..37 are body/hand/face skin pieces (never strip as headwear).
         constexpr std::uint64_t kSkinBipedMask = (1ull << 35) | (1ull << 36) | (1ull << 37);
         constexpr std::uint64_t kHeadwearBipedMask = (1ull << 0) | (1ull << 1) | (1ull << 4);
         constexpr std::uint64_t kBodyApparelBipedMask = (1ull << 3) | (1ull << 5);
         constexpr std::uint32_t kSpacesuitBodyKeywordFormID = 0x0023C7C0;
         constexpr std::uint32_t kSpacesuitHelmetKeywordFormID = 0x0023C7C1;
-        constexpr std::uint32_t kState2FallbackNudgeFrames = 90;
-        constexpr std::uint32_t kHairCheckFrame = 18;
+        constexpr std::uint64_t kState2FallbackNudgeMs = 1500;
+        constexpr std::uint64_t kHairCheckDelayMs = 300;
+        constexpr std::uint64_t kCameraWriteSettleMs = 100;
+        constexpr std::uint64_t kCameraAnchorSettleMs = 175;
 
         struct RawObjectInstance
         {
@@ -336,7 +338,7 @@ namespace Runtime
         constexpr float kApertureFracH = kApertureH / kStageH;
 
         constexpr std::uint64_t kSwitchDebounceMs = 120;
-        constexpr std::uint32_t kMaxLoadWaitFrames = 360;
+        constexpr std::uint64_t kMaxLoadWaitMs = 6000;
         constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
         // MenuPaperDoll spawns the actor facing +Y while its default NiCamera looks along +X,
         // putting rotation=0 at a 90 deg left profile. Positive rotation turns clockwise from
@@ -478,18 +480,25 @@ namespace Runtime
             return false;
         }
 
-        [[nodiscard]] bool NpcExpectsHair(RE::TESNPC* a_npc) noexcept
+        [[nodiscard]] std::vector<std::string> CollectExpectedHairNames(RE::TESNPC* a_npc, bool& a_expectsHair)
         {
-            if (!a_npc) return false;
+            a_expectsHair = false;
+            std::vector<std::string> expected;
+            if (!a_npc) return expected;
             auto parts = a_npc->headParts.Lock();
             for (const auto* part : *parts) {
                 if (part &&
                     part->type.get() == RE::BGSHeadPart::HeadPartType::kHair &&
                     !part->model.empty()) {
-                    return true;
+                    a_expectsHair = true;
+                    if (!part->formEditorID.empty()) {
+                        if (const char* edid = part->formEditorID.c_str(); edid && *edid) {
+                            expected.emplace_back(edid);
+                        }
+                    }
                 }
             }
-            return false;
+            return expected;
         }
 
         [[nodiscard]] std::string DescribeRootChildren(RE::NiAVObject* a_root) noexcept
@@ -513,7 +522,10 @@ namespace Runtime
             return out;
         }
 
-        [[nodiscard]] bool FaceGenNodeHasHairGeometry(RE::NiAVObject* a_root, std::string& a_outSummary) noexcept
+        [[nodiscard]] bool FaceGenNodeHasHairGeometry(
+            RE::NiAVObject* a_root,
+            const std::vector<std::string>& a_expectedHairNames,
+            std::string& a_outSummary) noexcept
         {
             a_outSummary.clear();
             if (!a_root) return false;
@@ -531,7 +543,11 @@ namespace Runtime
                 if (!name.empty()) {
                     if (!a_outSummary.empty()) a_outSummary += ", ";
                     a_outSummary += name;
-                    if (ContainsASCIIFolded(name, "hair") && !ContainsASCIIFolded(name, "facialhair")) {
+                    const bool matchedEditorID = std::ranges::any_of(a_expectedHairNames, [&](const std::string& a_edid) {
+                        return ContainsASCIIFolded(name, a_edid);
+                    });
+                    if (matchedEditorID ||
+                        (ContainsASCIIFolded(name, "hair") && !ContainsASCIIFolded(name, "facialhair"))) {
                         hasHair = true;
                     }
                 }
@@ -933,11 +949,11 @@ namespace Runtime
         m_spawnedFormID = 0;
         m_spawnedWorldGen = 0;
         m_lastDollState = 0xFF;
-        m_state1Frames = 0;
-        m_state2Frames = 0;
-        m_state2TotalFrames = 0;
-        m_state3Frames = 0;
-        m_apparelWaitFrames = 0;
+        m_state1StartMs = 0;
+        m_state2StartMs = 0;
+        m_state2Data3DStartMs = 0;
+        m_state3StartMs = 0;
+        m_apparelWaitStartMs = 0;
         m_nudgedState2 = false;
         m_hairRecoveryAttempted = false;
         m_loggedStageReady = false;
@@ -1005,11 +1021,11 @@ namespace Runtime
         m_lastDollState = 0xFF;
         m_sceneAttached = false;
         m_attachedMenu = a_menu;
-        m_state1Frames = 0;
-        m_state2Frames = 0;
-        m_state2TotalFrames = 0;
-        m_state3Frames = 0;
-        m_apparelWaitFrames = 0;
+        m_state1StartMs = 0;
+        m_state2StartMs = 0;
+        m_state2Data3DStartMs = 0;
+        m_state3StartMs = 0;
+        m_apparelWaitStartMs = 0;
         m_nudgedState2 = false;
         m_hairRecoveryAttempted = false;
         m_loggedStageReady = false;
@@ -1034,7 +1050,10 @@ namespace Runtime
         m_doll = reinterpret_cast<std::uintptr_t>(mem);
     }
 
-    void NpcPreviewStage::UpdateCameraFraming(const std::uintptr_t a_sceneAddr, const std::uintptr_t a_data3DAddr)
+    void NpcPreviewStage::UpdateCameraFraming(
+        const std::uintptr_t a_sceneAddr,
+        const std::uintptr_t a_data3DAddr,
+        const std::uint64_t a_nowMs)
     {
         auto* scene = reinterpret_cast<BSMenu3DSceneView*>(a_sceneAddr);
         auto* data3D = reinterpret_cast<RE::NiAVObject*>(a_data3DAddr);
@@ -1042,8 +1061,11 @@ namespace Runtime
             return;
         }
 
+        const std::uint64_t state3ElapsedMs = (m_state3StartMs != 0 && a_nowMs >= m_state3StartMs)
+            ? (a_nowMs - m_state3StartMs)
+            : 0;
         auto* camera = scene->camera;
-        bool needsCameraWrite = !m_cameraApplied || m_state3Frames <= 6;
+        bool needsCameraWrite = !m_cameraApplied || state3ElapsedMs <= kCameraWriteSettleMs;
 
         if (!m_capturedDefaultCam) {
             const RE::NiPoint3 defFwd{ camera->local.rotate[0].x, camera->local.rotate[0].y, camera->local.rotate[0].z };
@@ -1081,18 +1103,16 @@ namespace Runtime
             needsCameraWrite = true;
         }
 
-        if (!m_hasLatchedAnchor || m_state3Frames <= 10 || (m_state3Frames & 15u) == 0u) {
+        if (!m_hasLatchedAnchor || state3ElapsedMs <= kCameraAnchorSettleMs) {
             RE::NiPoint3 anchor{};
             float radius = 0.0f;
             float headZ = 0.0f;
             if (ComputeBodyAnchor(data3D, anchor, radius, headZ)) {
-                if (!m_hasLatchedAnchor || m_state3Frames <= 10) {
-                    m_frameCenter = anchor;
-                    m_frameRadius = radius;
-                    m_headFocusZ = headZ;
-                    m_hasLatchedAnchor = true;
-                    needsCameraWrite = true;
-                }
+                m_frameCenter = anchor;
+                m_frameRadius = radius;
+                m_headFocusZ = headZ;
+                m_hasLatchedAnchor = true;
+                needsCameraWrite = true;
             }
         }
 
@@ -1215,11 +1235,12 @@ namespace Runtime
             return;
         }
 
+        const auto nowMs = ::GetTickCount64();
+
         if (desired != m_spawnedFormID || desiredRev != m_spawnedRevision) {
             if (desired == m_failedFormID && desiredRev == m_failedRevision) {
                 return;
             }
-            const auto nowMs = ::GetTickCount64();
             const auto selectMs = m_selectTickMs.load(std::memory_order_acquire);
             if (m_doll == 0 || (nowMs >= selectMs && (nowMs - selectMs) >= kSwitchDebounceMs)) {
                 DestroyDoll(a_menu);
@@ -1236,7 +1257,10 @@ namespace Runtime
         auto* preActor = doll->menuActor;
 
         if (preState == 1 && preActor) {
-            if (++m_state1Frames >= kMaxLoadWaitFrames) {
+            if (m_state1StartMs == 0) {
+                m_state1StartMs = nowMs;
+            }
+            if (nowMs >= m_state1StartMs && (nowMs - m_state1StartMs) >= kMaxLoadWaitMs) {
                 REX::WARN("[NpcPreviewStage] timed out in state 1 for npc=0x{:08X}", m_spawnedFormID);
                 m_failedFormID = m_spawnedFormID;
                 m_failedRevision = m_spawnedRevision;
@@ -1247,18 +1271,25 @@ namespace Runtime
         }
 
         if (preState == 2 && preActor) {
-            ++m_state2TotalFrames;
+            if (m_state2StartMs == 0) {
+                m_state2StartMs = nowMs;
+            }
             if (GetRefData3D(preActor)) {
-                ++m_state2Frames;
+                if (m_state2Data3DStartMs == 0) {
+                    m_state2Data3DStartMs = nowMs;
+                }
                 auto& lsByte = MemberAt<std::uint8_t>(preActor, kActorLoadStateByteOffset);
                 // Let human MenuActors reach loadedState==3 naturally so async hair/outfit
                 // attachments finish; only nudge as a fallback if a non-standard NPC stalls.
-                if (!m_nudgedState2 && m_state2Frames >= kState2FallbackNudgeFrames && (lsByte & 7u) != 3u) {
+                if (!m_nudgedState2 &&
+                    nowMs >= m_state2Data3DStartMs &&
+                    (nowMs - m_state2Data3DStartMs) >= kState2FallbackNudgeMs &&
+                    (lsByte & 7u) != 3u) {
                     lsByte = static_cast<std::uint8_t>((lsByte & ~7u) | 3u);
                     m_nudgedState2 = true;
                 }
             }
-            if (m_state2TotalFrames >= kMaxLoadWaitFrames) {
+            if (nowMs >= m_state2StartMs && (nowMs - m_state2StartMs) >= kMaxLoadWaitMs) {
                 REX::WARN("[NpcPreviewStage] timed out in state 2 for npc=0x{:08X}", m_spawnedFormID);
                 m_failedFormID = m_spawnedFormID;
                 m_failedRevision = m_spawnedRevision;
@@ -1312,10 +1343,14 @@ namespace Runtime
             if (!m_sceneAttached) {
                 if (menuActor && data3D) {
                     const auto visibleMask = MemberAt<std::uint32_t>(menuActor, kMenuActorVisibleApparelMaskOffset);
-                    if (visibleMask != desiredMask && m_apparelWaitFrames < kMaxApparelMaskWaitFrames) {
-                        MemberAt<std::uint32_t>(menuActor, kMenuActorRequestedApparelMaskOffset) = desiredMask;
-                        ++m_apparelWaitFrames;
-                        return;
+                    if (visibleMask != desiredMask) {
+                        if (m_apparelWaitStartMs == 0) {
+                            m_apparelWaitStartMs = nowMs;
+                        }
+                        if (nowMs >= m_apparelWaitStartMs && (nowMs - m_apparelWaitStartMs) < kMaxApparelMaskWaitMs) {
+                            MemberAt<std::uint32_t>(menuActor, kMenuActorRequestedApparelMaskOffset) = desiredMask;
+                            return;
+                        }
                     }
                 }
                 static REL::Relocation<void (*)(std::uintptr_t)> updateClearColor{ kMenuPaperDollUpdateClearColor };
@@ -1327,10 +1362,9 @@ namespace Runtime
                 }
                 m_sceneAttached = true;
                 m_attachedMenu = a_menu;
-                m_state3Frames = 0;
+                m_state3StartMs = nowMs;
                 m_stageState.store(PreviewStageState::kReady, std::memory_order_release);
             }
-            ++m_state3Frames;
             if (!m_loggedStageReady && menuActor && data3D) {
                 m_loggedStageReady = true;
                 const auto visMask = MemberAt<std::uint32_t>(menuActor, kMenuActorVisibleApparelMaskOffset);
@@ -1351,12 +1385,18 @@ namespace Runtime
                     cachedMask,
                     rootChildren);
             }
-            if (!m_hairRecoveryAttempted && m_state3Frames == kHairCheckFrame && menuActor && data3D) {
+            if (!m_hairRecoveryAttempted &&
+                m_state3StartMs != 0 &&
+                nowMs >= m_state3StartMs &&
+                (nowMs - m_state3StartMs) >= kHairCheckDelayMs &&
+                menuActor && data3D) {
+                m_hairRecoveryAttempted = true;
                 auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(m_spawnedFormID);
-                if (NpcExpectsHair(npc)) {
+                bool expectsHair = false;
+                const auto expectedHairNames = CollectExpectedHairNames(npc, expectsHair);
+                if (expectsHair) {
                     std::string fgChildren;
-                    if (!FaceGenNodeHasHairGeometry(data3D, fgChildren)) {
-                        m_hairRecoveryAttempted = true;
+                    if (!FaceGenNodeHasHairGeometry(data3D, expectedHairNames, fgChildren)) {
                         REX::INFO("[NpcPreviewStage] hair missing on MenuActor for npc=0x{:08X} (facegen=[{}]); requesting UpdateAppearance rebuild",
                             m_spawnedFormID, fgChildren);
                         if (auto* proc = menuActor->currentProcess) {
@@ -1370,7 +1410,8 @@ namespace Runtime
             }
             UpdateCameraFraming(
                 reinterpret_cast<std::uintptr_t>(scene),
-                reinterpret_cast<std::uintptr_t>(data3D));
+                reinterpret_cast<std::uintptr_t>(data3D),
+                nowMs);
         }
     }
 
