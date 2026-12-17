@@ -26,6 +26,9 @@ The SVGs are the editable sources; the PNGs are rendered deliverables.
 - **Main image:** `branding/osf-identity-patch.png`
 - **Main file:** `OSF-Identity-<version>.zip`
 - **Optional file:** `OSF-Identity-<version>-Pack-Maker.zip`
+- **Nexus requirements:** Address Library for SFSE Plugins (3256); OSF Settings
+  (18326), noted as `Optional. Needed to open the in-game manager.`
+- **Off-site requirement:** SFSE, `https://sfse.silverlock.org/`
 
 ## Before publishing
 
@@ -33,7 +36,7 @@ The SVGs are the editable sources; the PNGs are rendered deliverables.
    `{{SHOWCASE_PACK_URL}}`.
 2. Upload a before/after screenshot for `{{BEFORE_AFTER_IMAGE_URL}}`.
 3. Make the GitHub repository public (the page links to its source, guides, and
-   issue tracker).
+   issue tracker) and enable GitHub Pages for the web version of Pack Maker.
 4. Upload the header and six section PNGs to the Nexus gallery and replace every
    `{{..._IMAGE_URL}}` token.
 5. Preview the page in desktop and narrow layouts.

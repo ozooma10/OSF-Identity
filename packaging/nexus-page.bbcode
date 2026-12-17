@@ -2,7 +2,7 @@
 
 [center][img]{{SECTION_01_OVERVIEW_IMAGE_URL}}[/img][/center]
 
-OSF Identity is an SFSE plugin that applies CharGenMenu and Creation Kit appearance presets to Starfield NPCs. It works on companions, crew, shopkeepers and NPCs added by other mods, and it doesn't need a patch plugin or console commands.
+OSF Identity is an SFSE plugin that applies CharGenMenu and Creation Kit appearance presets to Starfield NPCs. It works on companions, crew, shopkeepers and NPCs added by other mods, and it doesn't need a patch plugin or console commands. An optional in-game manager lets you preview and switch looks without restarting.
 
 [b]The mod doesn't include any presets.[/b] You'll need to install an appearance pack or make one yourself. [url={{SHOWCASE_PACK_URL}}]{{SHOWCASE_PACK_NAME}}[/url] is a good one to start with, and it's the pack used in the screenshots.
 
@@ -30,7 +30,20 @@ Presets can be [font=Courier New].json[/font] (CharGenMenu), [font=Courier New].
 [*]A preset replaces the NPC's whole face and body. You can't combine parts of two presets on one NPC.[/*]
 [*]Many generic NPCs share a base record. A preset on that record changes all of them.[/*]
 [*]If a preset needs a mod you don't have, Identity skips it and tries the next pack. If no pack works, the NPC keeps their original look.[/*]
+[*]If two packs change the same NPC, the one whose folder name comes first alphabetically wins. Mod manager order has no effect. You can change the order in the in-game manager.[/*]
 [/list]
+
+[size=4][b]In-game manager[/b][/size]
+
+Install [url=https://www.nexusmods.com/starfield/mods/18326]OSF Settings[/url] 1.3.1 or newer to open the manager from its Home screen, its settings page or a hotkey you choose. In the manager you can:
+
+[list]
+[*]Preview an NPC in 3D and switch between the looks you have installed, or go back to their original look.[/*]
+[*]Turn packs on or off and choose which pack wins.[/*]
+[*]See which NPCs need attention and why their preset didn't load.[/*]
+[/list]
+
+Nearby NPCs update when you close the manager. Without OSF Settings, packs still work, but you can't open the manager.
 
 [line]
 
@@ -42,6 +55,7 @@ You need:
 [*]Starfield on Steam, version 1.16.244.0[/*]
 [*][url=https://sfse.silverlock.org/]SFSE[/url][/*]
 [*][url=https://www.nexusmods.com/starfield/mods/3256]Address Library for SFSE Plugins[/url][/*]
+[*]Optional: [url=https://www.nexusmods.com/starfield/mods/18326]OSF Settings[/url] 1.3.1 or newer, to open the in-game manager[/*]
 [/list]
 
 [list=1]
@@ -50,9 +64,9 @@ You need:
 [*]Start Starfield through SFSE.[/*]
 [/list]
 
-Packs are only read at startup, so fully restart the game after adding, changing or removing one.
+Pack files are only read at startup, so fully restart the game after installing, updating or removing a pack.
 
-To remove a look, delete its preset file or disable the pack, then restart. Identity keeps its temporary face setting out of your saves. Generic NPCs that the game creates on the fly are the exception, because Starfield can save them in full.
+To remove a look, choose [b]Original look[/b] in the in-game manager. You can also disable the pack in your mod manager and restart. Identity keeps its temporary face setting out of your saves. Generic NPCs that the game creates on the fly are the exception, because Starfield can save them in full.
 
 [line]
 
@@ -102,16 +116,15 @@ You can publish packs that require OSF Identity. Get permission from the preset'
 
 [list]
 [*]Only the Steam version listed above is supported.[/*]
-[*]If two packs change the same NPC, the one whose folder name comes first alphabetically wins. Mod manager order has no effect.[/*]
 [*]NPCs added by other mods work if the preset matches their race and sex.[/*]
-[*]No other OSF mods are required.[/*]
+[*]No other OSF mods are required. OSF Settings is optional.[/*]
 [/list]
 
 [line]
 
 [center][img]{{SECTION_06_SUPPORT_CREDITS_IMAGE_URL}}[/img][/center]
 
-If an NPC doesn't change, check that a pack is installed and that you fully restarted the game through SFSE. Then open Pack Maker's Log Inspector (it loads the log automatically when launched through MO2, or you can drop it in manually) to see which presets were skipped and why:
+If an NPC doesn't change, check that a pack is installed and that you fully restarted the game through SFSE. If you have OSF Settings, look under [b]Needs attention[/b] in the in-game manager. Otherwise, open Pack Maker's Log Inspector (it loads the log automatically when launched through MO2, or you can drop it in manually) to see which presets were skipped and why:
 
 [font=Courier New]Documents/My Games/Starfield/SFSE/Logs/OSF Identity.log[/font]
 
