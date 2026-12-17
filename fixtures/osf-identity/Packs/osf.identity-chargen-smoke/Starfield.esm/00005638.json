@@ -1,0 +1,55 @@
+{
+    "AdditionalSliders": {
+        "2": 0.1,
+        "4": -0.1
+    },
+    "BodyMorphRegionValues": [
+        0.0,
+        0.1,
+        0.0,
+        0.0,
+        0.0
+    ],
+    "Dependencies": [
+        "Starfield.esm"
+    ],
+    "EyeColor": "Brown",
+    "EyebrowColor": "Jet",
+    "FacialHairColor": "Jet",
+    "Gender": "Female",
+    "HairColor": "Jet",
+    "HeadPartData": [],
+    "HeadParts": [
+        "Starfield.esm|26EB7",
+        "Starfield.esm|3E2B1",
+        "Starfield.esm|37223",
+        "Starfield.esm|3A289B",
+        "Starfield.esm|12203",
+        "Starfield.esm|3BE58F",
+        "Starfield.esm|12202",
+        "Starfield.esm|640B8",
+        "Starfield.esm|12201",
+        "Starfield.esm|78273"
+    ],
+    "JewelryColor": "Silver",
+    "Morphs": {
+        "1": {
+            "Chin": 0.05
+        }
+    },
+    "Name": "Synthetic_00005638",
+    "Pronoun": 1,
+    "Race": "Starfield.esm|347D",
+    "ShapeBlendData": {
+        "female_eu_md2_Cheeks": 0.2
+    },
+    "SkinTone": 3,
+    "Teeth": "Teeth_Clean",
+    "Version": 2,
+    "Weight": {
+        "Heavy": 0.1,
+        "Muscular": 0.2,
+        "Thin": 0.2
+    },
+    "unk470": ""
+}

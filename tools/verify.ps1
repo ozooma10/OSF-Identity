@@ -1,19 +1,16 @@
 [CmdletBinding()]
-param([string]$NexusDownloads = '', [switch]$Recovery)
+param([switch]$Recovery)
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 
 $modsPath = $env:XSE_SF_MODS_PATH
 $gamePath = $env:XSE_SF_GAME_PATH
-$testDownloads = $env:OSF_IDENTITY_TEST_DOWNLOADS
-if ($NexusDownloads) { $NexusDownloads = (Resolve-Path -LiteralPath $NexusDownloads).Path }
 Push-Location $repoRoot
 try {
     # CommonLibSF installs automatically after a build. Keep debug verification private.
     $env:XSE_SF_MODS_PATH = Join-Path $repoRoot 'build\verify-mods'
     $env:XSE_SF_GAME_PATH = $null
-    $env:OSF_IDENTITY_TEST_DOWNLOADS = if ($NexusDownloads) { $NexusDownloads } else { $null }
     # -y installs missing xmake packages without prompting, so the same script
     # drives an interactive shell and unattended CI identically.
     & xmake f -m debug -y --test_fixtures=n --recovery_tests=n
@@ -83,6 +80,5 @@ try {
 finally {
     $env:XSE_SF_MODS_PATH = $modsPath
     $env:XSE_SF_GAME_PATH = $gamePath
-    $env:OSF_IDENTITY_TEST_DOWNLOADS = $testDownloads
     Pop-Location
 }

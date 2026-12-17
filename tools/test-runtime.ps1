@@ -1,20 +1,15 @@
-#requires -Version 7.2
+﻿#requires -Version 7.2
 [CmdletBinding()]
 param(
     [string]$HarnessRoot = '',
     [string]$OutputDirectory = '',
-    [ValidateSet('Smoke','Stella','Hana', IgnoreCase=$false)][string]$SarahPreset = 'Smoke',
-    [string]$HanaAssets,
     [ValidatePattern('^\d{8}-\d{6}-\d{3}-IdentityBackgroundSmoke$')][string]$ControlForRun,
     [string]$ReleasePackage,
     [string]$CompatibilityMaster,
-    [switch]$StarWarsPortraits,
     [string]$PackPortraits,
     [switch]$LodgePortraits,
-    [ValidateSet('Blake','Tint')][string]$DavitsSkinControl,
     [ValidateSet('Off','Empty','Vanilla','On','ScaleEmpty','ScaleActive','ScaleTrace', IgnoreCase=$false)][string]$CityFrames,
     [string]$CityBaseline,
-    [switch]$StellaCrowd,
     [ValidatePattern('^[0-9A-F]{64}$')][string]$FrameHash,
     [ValidatePattern('^[0-9A-F]{64}$')][string]$ProfileHash,
     [switch]$AllSaveTypes,
@@ -122,12 +117,7 @@ function Stage-IdentityPacks([string]$PacksRoot) {
     # Pack 01: CK .npc presets for Sarah (00005983, HeadpartOnly + high-contrast AVM) and Andreja (000059A7, Sarah composite).
     $pack01 = Join-Path $PacksRoot '01-smoke-npc\Starfield.esm'
     [IO.Directory]::CreateDirectory($pack01) | Out-Null
-    if ($SarahPreset -eq 'Smoke') {
-        Add-HighContrastAvmLayers (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-companion-smoke\Starfield.esm\00005983.npc') (Join-Path $pack01 '00005983.npc')
-    } else {
-        $problem = & python (Join-Path $PSScriptRoot 'runtime\nexus.py') (Join-Path $script:Config.MO2 'downloads') $PacksRoot 2>&1
-        if ($LASTEXITCODE) { throw "[blocked] Unable to prepare Nexus presets. $problem" }
-    }
+    Add-HighContrastAvmLayers (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-companion-smoke\Starfield.esm\00005983.npc') (Join-Path $pack01 '00005983.npc')
     Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-companion-smoke\Starfield.esm\000059A7.npc') -Destination $pack01 -Force
 
     # Pack 02: Alphabetical shadowing test (Sarah shadowed by 01-smoke-npc) + CharGenMenu v2 .json presets:
@@ -137,8 +127,8 @@ function Stage-IdentityPacks([string]$PacksRoot) {
     [IO.Directory]::CreateDirectory($pack02) | Out-Null
     # The CK fallback has nine ordinary face layers.
     Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Presets\CK\Sarah.npc') -Destination (Join-Path $pack02 '00005983.npc')
-    Convert-ToVanillaCharGenJson (Join-Path $repoRoot 'fixtures\osf-identity\Packs\lovely-companions\Starfield.esm\00005638.json') (Join-Path $pack02 '00005638.json') $true
-    Convert-ToVanillaCharGenJson (Join-Path $repoRoot 'fixtures\osf-identity\Packs\lovely-companions\Starfield.esm\000143A0.json') (Join-Path $pack02 '000143A0.json') $false
+    Convert-ToVanillaCharGenJson (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-chargen-smoke\Starfield.esm\00005638.json') (Join-Path $pack02 '00005638.json') $true
+    Convert-ToVanillaCharGenJson (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-chargen-smoke\Starfield.esm\000143A0.json') (Join-Path $pack02 '000143A0.json') $false
     if (!$CityFrames) {
         $broken = Join-Path $PacksRoot '00-missing-texture\Starfield.esm'
         $null = [IO.Directory]::CreateDirectory($broken)
@@ -152,15 +142,13 @@ function Stage-IdentityPacks([string]$PacksRoot) {
         if ($LASTEXITCODE) { throw "[blocked] Could not generate test masters. $problem" }
     }
 
-    # Pack 03: Star Wars Genesis multi-layer AVM test presets (4-15 AVM layers; crank 000124AD to high-contrast AVM for close-up proof).
-    $pack03 = Join-Path $PacksRoot '03-starwars\Starfield.esm'
+    # Pack 03: Synthetic multi-layer AVM test presets (crank 000124AD to high-contrast AVM for close-up proof).
+    $pack03 = Join-Path $PacksRoot '03-leveled-npc\Starfield.esm'
     [IO.Directory]::CreateDirectory($pack03) | Out-Null
-    foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\starwars-test\Starfield.esm') -Filter '*.npc' -File) {
+    foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-leveled-smoke\Starfield.esm') -Filter '*.npc' -File) {
         if ($CityFrames -eq 'Vanilla' -and $file.Name -ieq "$cityTemplate.npc") {
             $problem = & python -B (Join-Path $PSScriptRoot 'runtime\city_preset.py') $CityBaseline $pack03 $cityTemplate 2>&1
             if ($LASTEXITCODE) { throw "[blocked] Invalid city reference: $problem" }
-        } elseif ($StellaCrowd -and $CityFrames -eq 'On' -and $file.Name -ieq "$cityTemplate.npc") {
-            Copy-Item -LiteralPath (Join-Path $PacksRoot '01-stella\Starfield.esm\00005983.json') -Destination (Join-Path $pack03 "$cityTemplate.json")
         } elseif ($file.Name -ieq '000124AD.npc') {
             Add-HighContrastAvmLayers $file.FullName (Join-Path $pack03 $file.Name)
         } else {
@@ -168,10 +156,10 @@ function Stage-IdentityPacks([string]$PacksRoot) {
         }
     }
 
-    # Pack 04: Unmodified modded-dependency preset (Starfield_Hair+Beards_Z.esm) -> must fail closed and skip cleanly.
+    # Pack 04: Synthetic modded-dependency preset (ExampleHairMod.esm) -> must fail closed and skip cleanly.
     $pack04 = Join-Path $PacksRoot '04-missing-dep\Starfield.esm'
     [IO.Directory]::CreateDirectory($pack04) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\lovely-companions\Starfield.esm\00005983.json') -Destination $pack04 -Force
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-chargen-smoke\Starfield.esm\00005983.json') -Destination $pack04 -Force
 }
 
 $Scenario = if ($CityFrames) { 'IdentityNeon' } else { 'IdentityBackgroundSmoke' }
@@ -187,7 +175,7 @@ $TranslationRegistration = $false
 . (Join-Path $PSScriptRoot 'runtime\Performance.ps1')
 . (Join-Path $PSScriptRoot 'runtime\City.ps1')
 . (Join-Path $PSScriptRoot 'runtime\Compatibility.ps1')
-$portraits = $StarWarsPortraits -or $PackPortraits
+$portraits = [bool]$PackPortraits
 if ($portraits) { . (Join-Path $PSScriptRoot 'runtime\Portraits.ps1') }
 
 $saveOwner = $null
@@ -204,14 +192,11 @@ try {
 
     $script:ArtifactRoot = $OutputDirectory
     $null = Start-RunArtifacts $Scenario
-    $script:Run.sarahPreset = $SarahPreset
-    $activePack = @{Smoke='01-smoke-npc'; Stella='01-stella'; Hana='00-hana'}[$SarahPreset]
-    $fallbackPack = if ($SarahPreset -eq 'Hana') { '01-stella' } else { '02-vanilla-json' }
+    $script:Run.sarahPreset = 'Smoke'
+    $activePack = '01-smoke-npc'
+    $fallbackPack = '02-vanilla-json'
     $script:Run.revertRequested = -not $SkipRevertCheck
     $script:Run.saveCleanup = 'not-created'
-    if ($HanaAssets -and ($SarahPreset -ne 'Hana' -or $ControlForRun)) {
-        throw '[blocked] Private ELEGANT assets require the Hana appearance scenario.'
-    }
     $script:Run.allSaveTypes = [bool]$AllSaveTypes
     if ($ExitSave -and (!$ReleasePackage -or !$AllSaveTypes -or !$Lifecycle)) {
         throw '[blocked] Exit save coverage requires a full release lifecycle run with all save types.'
@@ -220,32 +205,29 @@ try {
     $script:Run.lifecycleRequested = [bool]$Lifecycle
     $optimized = [bool]($ReleasePackage -or $ProfileHash)
     $scale = $CityFrames -like 'Scale*'
-    if ($PackPortraits -and $StarWarsPortraits) { throw '[blocked] Choose one portrait pack.' }
-    if ($LodgePortraits -and (!$portraits -or $DavitsSkinControl)) {
-        throw '[blocked] Lodge portraits require StarWarsPortraits or PackPortraits with the normal presets.'
+    if ($LodgePortraits -and !$portraits) {
+        throw '[blocked] Lodge portraits require PackPortraits.'
     }
-    if ($DavitsSkinControl -and !$StarWarsPortraits) { throw '[blocked] Skin control requires StarWarsPortraits.' }
     if ($portraits) {
         if ($CompatibilityMaster -or $CityFrames -or $ControlForRun -or $ProfileHash -or
-            $SarahPreset -ne 'Smoke' -or $Lifecycle -or $AllSaveTypes -or $SkipRevertCheck) {
+            $Lifecycle -or $AllSaveTypes -or $SkipRevertCheck) {
             throw '[blocked] Portraits require a standalone debug or release session.'
         }
-        if ($PackPortraits) { Initialize-PackPortraits $PackPortraits }
+        Initialize-PackPortraits $PackPortraits
         $script:Run.revertRequested = $false
     }
     if ($CompatibilityMaster) {
-        if (!$ReleasePackage -or $CityFrames -or $SarahPreset -ne 'Smoke' -or $ProfileHash -or
+        if (!$ReleasePackage -or $CityFrames -or $ProfileHash -or
             $AllSaveTypes -or $Lifecycle -or $SkipRevertCheck -or
             (Split-Path $CompatibilityMaster -Leaf) -ine 'Starfield.esm') {
             throw '[blocked] Compact plugin testing requires a separate release run with Starfield.esm.'
         }
         $script:Run.revertRequested = $false
     }
-    if ($CityFrames -or $FrameHash -or $CityBaseline -or $StellaCrowd) {
-        $cityTemplate = if ($scale) { '00000000' } elseif ($StellaCrowd) { '000124A4' } else { '000124AD' }
+    if ($CityFrames -or $FrameHash -or $CityBaseline) {
+        $cityTemplate = if ($scale) { '00000000' } else { '000124AD' }
         if (!$CityFrames -or !$FrameHash -or (($CityFrames -eq 'ScaleTrace') -ne [bool]$ProfileHash) -or
             ([bool]$ProfileHash -eq [bool]$ReleasePackage) -or
-            ($scale -and ($StellaCrowd -or $SarahPreset -ne 'Smoke')) -or (!$scale -and $SarahPreset -ne 'Stella') -or
             (($CityFrames -in 'Vanilla','ScaleActive','ScaleTrace') -ne [bool]$CityBaseline) -or
             $AllSaveTypes -or $Lifecycle -or $ControlForRun -or $SkipRevertCheck -or $RecoveryHash) {
             throw '[blocked] City frames requires matching build, observer and scenario. Supply CityBaseline for Vanilla, ScaleActive or ScaleTrace.'
@@ -284,7 +266,6 @@ try {
 
     if (-not $SkipBuild) {
         $verification = @{ Recovery=[bool]$RecoveryHash }
-        if (-not $ControlForRun -and $SarahPreset -ne 'Smoke') { $verification.NexusDownloads = Join-Path $script:Config.MO2 'downloads' }
         & (Join-Path $PSScriptRoot 'verify.ps1') @verification
         if ($LASTEXITCODE -ne 0) { throw '[blocked] Verification failed.' }
     }
@@ -323,8 +304,7 @@ try {
     if (-not (Test-Path -LiteralPath $harnessDll -PathType Leaf)) { throw "[blocked] Missing $harnessDll" }
     if (@(Get-GameProcess).Count) { throw '[blocked] Starfield appeared during setup.' }
 
-    # Read and verify any private ZIP inputs before allocating a save or MO2 profile.
-    if ($HanaAssets) { $hairFiles = Get-IdentityHairAssets $HanaAssets }
+    # Prepare staged packs before allocating a save or MO2 profile.
     if (-not $ControlForRun) { $payload = @(Get-IdentityPayload) }
 
     # Prepare isolated per-run state, save directory, MO2 profile, and staged test mod.
@@ -360,7 +340,6 @@ try {
         throw "[blocked] Missing required dependency mod: $autoLoadSource"
     }
     Copy-Tree $autoLoadSource $stagedModDir
-    if ($HanaAssets) { Add-IdentityHairAssets $HanaAssets $hairFiles }
     if ($PackPortraits) { Add-PortraitDependencies }
 
     $pluginsDir = Join-Path $stagedModDir 'SFSE\Plugins'
@@ -456,12 +435,7 @@ try {
         Assert-IdentityLog $startupLog
         Assert-Test ($startupLog.Contains('[OverlayRuntime] startup apply complete: ready=1 awaitingAVM=6 failed=0')) 'Startup applied all 7 vanilla-valid presets cleanly (1 zero-AVM ready, 6 awaiting AVM, 0 failed)' $null
         Assert-Test ($startupLog.Contains("shadowed by alphabetically earlier pack='$activePack'")) "Sarah winner is $activePack"
-        if ($SarahPreset -eq 'Stella') {
-            # MO2 can expose only the filename in the scanner's rejection. The missing
-            # plugin on that same line distinguishes Hana from the other Sarah presets.
-            Assert-Test (Test-IdentityRejection $startupLog '00005983.json' 'plugin_not_loaded' 'IDG_Elegant_HairCollection.esm') 'Hana skipped for missing ELEGANT hair'
-        }
-        Assert-Test (Test-IdentityRejection $startupLog '00005983.json' 'plugin_not_loaded' 'Starfield_Hair+Beards_Z.esm') 'Missing hair plugin rejected'
+        Assert-Test (Test-IdentityRejection $startupLog '00005983.json' 'plugin_not_loaded' 'ExampleHairMod.esm') 'Missing hair plugin rejected'
         Assert-Test (Test-IdentityRejection $startupLog '000124B8.npc' 'headpart_not_found') 'Missing headpart rejected'
         Assert-Test (Test-IdentityRejection $startupLog '000143A0.json' 'texture_not_found') 'Missing direct texture rejected before selection'
 
@@ -487,7 +461,7 @@ try {
         if ($optimized) {
             Wait-IdentityFaces
         } else {
-            $afterSummonLog = Wait-Observed 'AVM compositing and actor refreshes complete for Sarah, Andreja, CharGen JSON (000143A0), and leveled Star Wars 15-AVM NPC (000124AD)' {
+            $afterSummonLog = Wait-Observed 'AVM compositing and actor refreshes complete for Sarah, Andreja, CharGen JSON (000143A0), and leveled 15-AVM NPC (000124AD)' {
                 Read-SharedText $identityLogPath
             } {
                 param($text)
@@ -500,13 +474,13 @@ try {
                     ($RecoveryHash -and $text.Contains('waiting ref=0x000059A9 for configuredBase=0x000059A7 changed or unloaded, refresh skipped'))) -and
                 $text.Contains('face-texture publication barrier cleared for base=0x000143A0') -and
                 ($text -match "leveled actor inherited preset: ref=0x[0-9A-Fa-f]+ configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)") -and
-                $text.Contains("face-texture publication barrier cleared for base=0x000124AD pack='03-starwars'") -and
-                ($text -match "refreshed actor ref=0x[0-9A-Fa-f]+ base=0xFF[0-9A-Fa-f]+ pack='03-starwars'")
+                $text.Contains("face-texture publication barrier cleared for base=0x000124AD pack='03-leveled-npc'") -and
+                ($text -match "refreshed actor ref=0x[0-9A-Fa-f]+ base=0xFF[0-9A-Fa-f]+ pack='03-leveled-npc'")
             } 60
 
             $leveledMatch = [regex]::Match($afterSummonLog, 'leveled actor inherited preset: ref=(0x[0-9A-Fa-f]+) configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-Fa-f]+)')
-            Assert-Test $leveledMatch.Success 'Leveled Star Wars NPC (0x000124AD) inherited preset onto dynamic FFxxxxxx runtime base and completed 15-layer AVM compositing via configured faceNPC' $null
-            Assert-Test ($afterSummonLog -match 'submitted \d+ generated face-texture requests for base=0x000124AD layers=15 loadOrderIndex=0x0000') 'Leveled Star Wars NPC composited on plugin-owned configured base 0x000124AD (loadOrderIndex=0x0000)' $null
+            Assert-Test $leveledMatch.Success 'Leveled NPC (0x000124AD) inherited preset onto dynamic FFxxxxxx runtime base and completed 15-layer AVM compositing via configured faceNPC' $null
+            Assert-Test ($afterSummonLog -match 'submitted \d+ generated face-texture requests for base=0x000124AD layers=15 loadOrderIndex=0x0000') 'Leveled NPC composited on plugin-owned configured base 0x000124AD (loadOrderIndex=0x0000)' $null
 
             Assert-IdentityLog $afterSummonLog
             Assert-Test (-not $afterSummonLog.Contains('[NativeMainThreadQueue] DROP')) 'No native main-thread queue drops observed' $null
@@ -673,8 +647,7 @@ try {
 
     if ($portraits) {
         $outcome = 'passed'
-        $message = if ($DavitsSkinControl) { "Captured Davits ($DavitsSkinControl control) and three unchanged presets. Inspect the PNGs." }
-            else { "$($portraitTargets.Count) vanilla and replacement pairs captured. Live face values matched the presets. Review PNGs for visual quality." }
+        $message = "$($portraitTargets.Count) vanilla and replacement pairs captured. Live face values matched the presets. Review PNGs for visual quality."
     } elseif ($CompatibilityMaster) {
         $outcome = 'passed'
         $message = 'Verified small and medium masters, custom race and replacement semantics.'

@@ -21,7 +21,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACK_MAKER_DIR = REPO_ROOT / "tools" / "pack-maker"
-SARAH_JSON = REPO_ROOT / "fixtures" / "osf-identity" / "Packs" / "lovely-companions" / "Starfield.esm" / "00005983.json"
+SARAH_JSON = REPO_ROOT / "fixtures" / "osf-identity" / "Packs" / "osf.identity-chargen-smoke" / "Starfield.esm" / "00005983.json"
 ANDREJA_NPC = REPO_ROOT / "fixtures" / "osf-identity" / "Packs" / "osf.identity-companion-smoke" / "Starfield.esm" / "000059A7.npc"
 PRESET_TEST_EXE = REPO_ROOT / "build" / "windows" / "x64" / "debug" / "npc-appearance-preset-tests.exe"
 
@@ -277,7 +277,7 @@ process.stdout.write(JSON.stringify(files));
                         "[08:28:49.390] [11372] [W] [PackScanner] preset issue: Bad/Starfield.esm/00005983.json:12: invalid_json (1:12: expected_comma",
                         "   {\"Name\": \"Bad\"}",
                         "         ^)",
-                        "[08:28:49.410] [11372] [W] [PackScanner] preset rejected: preset='Sarah's_Hana/Starfield.esm/00005983.json' unresolved dependency field='Dependencies' value='IDG_Elegant_HairCollection.esm' code='headpart_not_valid_for_race' detail='head-part's valid-races form list excludes the resolved race'",
+                        "[08:28:49.410] [11372] [W] [PackScanner] preset rejected: preset='Sarah_Alt/Starfield.esm/00005983.json' unresolved dependency field='Dependencies' value='ExampleHairMod.esm' code='headpart_not_valid_for_race' detail='head-part's valid-races form list excludes the resolved race'",
                         *(
                             f"[08:28:49.411] [11372] [W] [PackScanner] preset rejected: preset='Sliders/Starfield.esm/00005983.json' unresolved dependency field='FacialBoneRegionDataA.SlidersA.ID' value='{slider}' code='bone_slider_not_found' detail='ID is absent from the race/sex chargen descriptor map'"
                             for slider in (92, 128)
@@ -302,7 +302,7 @@ process.stdout.write(JSON.stringify(files));
                 self.assertIn("Andreja (Starfield.esm:000059A7)", proc.stdout)
                 self.assertIn("[SHADOWED]", proc.stdout)
                 self.assertIn("A_Andreja's_Pack", proc.stdout)
-                self.assertIn("IDG_Elegant_HairCollection.esm", proc.stdout)
+                self.assertIn("ExampleHairMod.esm", proc.stdout)
                 self.assertIn("invalid_json", proc.stdout)
                 self.assertEqual(proc.stdout.count("(bone_slider_not_found)"), 1)
                 self.assertIn("[92, 128]", proc.stdout)
@@ -337,13 +337,13 @@ process.stdout.write(JSON.stringify(files));
                 self.assertEqual(proc_find.returncode, 0, f"{sh}: {proc_find.stdout}\n{proc_find.stderr}")
                 self.assertIn("MyExport.json", proc_find.stdout)
 
-                # Build a valid Pack Maker ZIP for Sarah (referencing Starfield_Hair+Beards_Z.esm which is absent from fake_data!)
+                # Build a valid Pack Maker ZIP for Sarah (referencing ExampleHairMod.esm which is absent from fake_data!)
                 pack_zip = sh_root / "ZZ_Later_Sarah.zip"
                 with zipfile.ZipFile(pack_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     zf.writestr("SFSE/Plugins/OSFIdentity/Packs/ZZ_Later_Sarah/Starfield.esm/00005983.json", SARAH_JSON.read_bytes())
                     zf.writestr("SFSE/Plugins/OSFIdentity/Packs/ZZ_Later_Sarah/README.txt", "Pack readme")
 
-                # -InstallZip installs cleanly AND immediately catches alphabetical conflict + missing Starfield_Hair+Beards_Z.esm!
+                # -InstallZip installs cleanly AND immediately catches alphabetical conflict + missing ExampleHairMod.esm!
                 proc_install = subprocess.run(
                     [
                         sh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script),
@@ -363,7 +363,7 @@ process.stdout.write(JSON.stringify(files));
                 self.assertIn("[CONFLICT] Sarah Morgan (Starfield.esm:00005983)", proc_install.stdout)
                 self.assertIn("WINNER:   00_Earlier_Sarah", proc_install.stdout)
                 self.assertIn("SHADOWED: ZZ_Later_Sarah", proc_install.stdout)
-                self.assertIn("Starfield_Hair+Beards_Z.esm", proc_install.stdout)
+                self.assertIn("ExampleHairMod.esm", proc_install.stdout)
 
                 # Cross-check installed preset with real C++ loader if built
                 if idx == 0 and PRESET_TEST_EXE.exists():
@@ -425,10 +425,10 @@ process.stdout.write(JSON.stringify(files));
                 self.assertFalse((fake_mo2 / "Fomod_Pack" / "fomod").exists(), f"{sh} must not copy fomod/ metadata into MO2 mod dir")
 
                 # Valid .ref Distribution Pack ZIP installs cleanly and participates in conflict checking
-                ref_zip = sh_root / "Lovely_Dist_Pack.zip"
+                ref_zip = sh_root / "Example_Dist_Pack.zip"
                 with zipfile.ZipFile(ref_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Lovely_Dist_Pack/Starfield.esm/00005983.ref", "MyExport.json\n")
-                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Lovely_Dist_Pack/README.txt", "Distribution pack")
+                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Example_Dist_Pack/Starfield.esm/00005983.ref", "MyExport.json\n")
+                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Example_Dist_Pack/README.txt", "Distribution pack")
                 proc_ref = subprocess.run(
                     [sh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script), "-InstallZip", str(ref_zip), "-ModsPath", str(fake_mo2), "-GameDataPath", str(fake_data)],
                     cwd=str(REPO_ROOT),
@@ -437,10 +437,10 @@ process.stdout.write(JSON.stringify(files));
                     check=False,
                 )
                 self.assertEqual(proc_ref.returncode, 0, f"{sh}: {proc_ref.stdout}\n{proc_ref.stderr}")
-                installed_ref = fake_mo2 / "Lovely_Dist_Pack" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Lovely_Dist_Pack" / "Starfield.esm" / "00005983.ref"
+                installed_ref = fake_mo2 / "Example_Dist_Pack" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Example_Dist_Pack" / "Starfield.esm" / "00005983.ref"
                 self.assertTrue(installed_ref.exists())
                 self.assertEqual(installed_ref.read_text(encoding="utf-8"), "MyExport.json\n")
-                self.assertIn("SHADOWED: Lovely_Dist_Pack", proc_ref.stdout)
+                self.assertIn("SHADOWED: Example_Dist_Pack", proc_ref.stdout)
 
                 # -CheckConflicts ordinal ASCII ordering matches C++ AssignmentSelection.cpp ('a-z' < 'a_z' < 'aa')
                 # and JSON without Dependencies property does not crash under Set-StrictMode.
@@ -468,7 +468,7 @@ process.stdout.write(JSON.stringify(files));
                 # 3. -ExtractArchive unpacks presets cleanly and skips manifest.json
                 nexus_arc = sh_root / "NexusPresetDownload.zip"
                 with zipfile.ZipFile(nexus_arc, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    zf.writestr("Data/SFSE/Plugins/CharGenMenu/Presets/Stella.json", SARAH_JSON.read_bytes())
+                    zf.writestr("Data/SFSE/Plugins/CharGenMenu/Presets/Example_Sarah.json", SARAH_JSON.read_bytes())
                     zf.writestr("Data/manifest.json", '{"ignored": true}')
                 out_dir = sh_root / "extracted"
                 proc_ext = subprocess.run(
@@ -479,7 +479,7 @@ process.stdout.write(JSON.stringify(files));
                     check=False,
                 )
                 self.assertEqual(proc_ext.returncode, 0, f"{sh}: {proc_ext.stdout}\n{proc_ext.stderr}")
-                self.assertTrue((out_dir / "Stella.json").exists())
+                self.assertTrue((out_dir / "Example_Sarah.json").exists())
                 self.assertFalse((out_dir / "manifest.json").exists())
 
             # 4. .cmd wrapper propagates non-zero exit code on failure (both passthrough and drag-and-drop with pause)
@@ -1025,7 +1025,7 @@ process.stdout.write(JSON.stringify(files));
 
                 # Save a .ref distribution pack as a standalone MO2 mod and read it back via /api/pack-file
                 ref_save_req = {
-                    "packName": "Lovely_Dist_MO2",
+                    "packName": "Example_Dist_MO2",
                     "overwrite": False,
                     "files": [
                         {
@@ -1040,9 +1040,9 @@ process.stdout.write(JSON.stringify(files));
                 }
                 code, body = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=json.dumps(ref_save_req).encode("utf-8"))
                 self.assertEqual(code, 200, body.decode("utf-8", errors="replace"))
-                saved_ref = mods_dir / "Lovely_Dist_MO2" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Lovely_Dist_MO2" / "Starfield.esm" / "00005983.ref"
+                saved_ref = mods_dir / "Example_Dist_MO2" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Example_Dist_MO2" / "Starfield.esm" / "00005983.ref"
                 self.assertEqual(saved_ref.read_text(encoding="utf-8"), "OverwritePreset.json\n")
-                code, body = http_req(base_url + "/api/pack-file?pack=Lovely_Dist_MO2&plugin=Starfield.esm&file=00005983.ref", headers=auth)
+                code, body = http_req(base_url + "/api/pack-file?pack=Example_Dist_MO2&plugin=Starfield.esm&file=00005983.ref", headers=auth)
                 self.assertEqual(code, 200)
                 self.assertEqual(body, b"OverwritePreset.json\n")
 

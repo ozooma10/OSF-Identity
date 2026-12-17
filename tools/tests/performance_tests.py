@@ -172,7 +172,7 @@ class LiveBaselineTests(unittest.TestCase):
 
     def test_matched_trials(self):
         def sample(name, us):
-            return dict(run=name, capture=name, dll="abc", config={"preset": "Stella"},
+            return dict(run=name, capture=name, dll="abc", config={"preset": "Smoke"},
                         metrics=dict(initial_refresh_us=us, load_to_post_us=2,
                                      load_to_submit_us=5, load_to_refresh_us=5 + us), textures={})
 

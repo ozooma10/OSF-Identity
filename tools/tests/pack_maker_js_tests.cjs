@@ -72,13 +72,13 @@ function buildStringsTable(entries) {
 
 async function run() {
   // 1. Real CharGenMenu .json fixture passes + zero custom face texture false positives
-  const sarahJsonPath = path.join(repoRoot, "fixtures", "osf-identity", "Packs", "lovely-companions", "Starfield.esm", "00005983.json");
+  const sarahJsonPath = path.join(repoRoot, "fixtures", "osf-identity", "Packs", "osf.identity-chargen-smoke", "Starfield.esm", "00005983.json");
   const sarahJsonBytes = fs.readFileSync(sarahJsonPath);
   const sarahJsonRes = validator.validatePresetFile("00005983.json", sarahJsonBytes, catalog);
   assert.equal(sarahJsonRes.ok, true, "real CharGenMenu .json should validate");
   assert.equal(sarahJsonRes.meta.sex, "F");
   assert.equal(sarahJsonRes.meta.isHumanRace, true);
-  assert.deepEqual(sarahJsonRes.meta.thirdPartyDeps, ["Starfield_Hair+Beards_Z.esm"]);
+  assert.deepEqual(sarahJsonRes.meta.thirdPartyDeps, ["ExampleHairMod.esm"]);
   assert.deepEqual(sarahJsonRes.meta.customTextures, [], "vanilla face textures should not be flagged as custom");
   console.log("PASS real CharGenMenu .json validates with zero false-positive texture flags");
 
@@ -103,7 +103,7 @@ async function run() {
     { author: "ozooma10", version: "1.2.0", summary: "Clean Sarah overhaul" }
   );
   assert.match(bbcode, /Ozooma_Companions v1\.2\.0/);
-  assert.match(bbcode, /Starfield_Hair\+Beards_Z\.esm/);
+  assert.match(bbcode, /ExampleHairMod\.esm/);
   assert.match(bbcode, /my_modded_glam_mask\.dds/);
   assert.match(bbcode, /Sarah Morgan/);
   assert.ok(validator.checkPackNameHygiene("Sarah", [{}]).length > 0);
@@ -154,7 +154,7 @@ async function run() {
     ["Renamed JSON as .npc rejected", "wrong.npc", sarahJsonBytes, "wrong_extension"],
     ["Renamed CK .npc as .json rejected", "wrong.json", fs.readFileSync(ckSarahPath), "wrong_extension"],
     ["Invalid Gender rejected", "sex.json", Buffer.from(JSON.stringify({ ...sarahObj, Gender: "Other" })), "unsupported_value"],
-    ["Missing Race plugin in Dependencies rejected", "dep.json", Buffer.from(JSON.stringify({ ...sarahObj, Dependencies: ["Starfield_Hair+Beards_Z.esm"] })), "missing_dependency"],
+    ["Missing Race plugin in Dependencies rejected", "dep.json", Buffer.from(JSON.stringify({ ...sarahObj, Dependencies: ["ExampleHairMod.esm"] })), "missing_dependency"],
     ["Duplicate HeadParts rejected", "dup.json", Buffer.from(JSON.stringify({ ...sarahObj, HeadParts: [sarahObj.HeadParts[0], sarahObj.HeadParts[0]] })), "duplicate_headpart"],
     ["Non-quantized tint intensity rejected", "tint.json", Buffer.from(JSON.stringify({ ...sarahObj, HeadPartData: [{ ...sarahObj.HeadPartData[0], Intensity: 0.29 }] })), "invalid_char_gen_tint_intensity"],
     ["Traversal texture path rejected", "tex.json", Buffer.from(JSON.stringify({ ...sarahObj, HeadPartData: [{ ...sarahObj.HeadPartData[0], Texture: "textures/../evil.dds" }] })), "invalid_texture_path"],
@@ -169,7 +169,7 @@ async function run() {
   console.log("PASS 12 adversarial preset rejections match Preset.cpp");
 
   // 5. Pack name, plugin name, audit & target compatibility checks
-  assert.equal(validator.validatePackName("Sarah_Stella").ok, true);
+  assert.equal(validator.validatePackName("Sarah_Overhaul").ok, true);
   assert.equal(validator.validatePackName("Sarah..v2").ok, true);
   assert.equal(validator.validatePackName("CON").ok, false);
   assert.equal(validator.validatePackName(".hidden").ok, false);
@@ -299,7 +299,7 @@ async function run() {
     "   {\"Name\": \"Broken\"}",
     "               ^)",
     "[08:28:49.400] [11372] [W] [PackScanner] assignment skipped: target ShatteredSpace.esm:16928 plugin not loaded",
-    "[08:28:49.410] [11372] [W] [PackScanner] preset rejected: preset='Sarah's_Hana/Starfield.esm/00005983.json' unresolved dependency field='HeadParts[0]' value='Starfield.esm|123' code='headpart_not_valid_for_race' detail='head-part's valid-races form list excludes the resolved race'",
+    "[08:28:49.410] [11372] [W] [PackScanner] preset rejected: preset='Sarah_Alt/Starfield.esm/00005983.json' unresolved dependency field='HeadParts[0]' value='Starfield.esm|123' code='headpart_not_valid_for_race' detail='head-part's valid-races form list excludes the resolved race'",
     "[08:28:49.420] [11372] [I] [PackScanner] preset selection overview: 2 valid, 1 winning, 1 shadowed",
     "[08:28:49.421] [11372] [D] [PackScanner] preset winner: base=0x00005983 target Starfield.esm:00005983 pack='A_Sarah's_Pack' preset='A_Sarah's_Pack/Starfield.esm/00005983.json'",
     "[08:28:49.422] [11372] [I] [PackScanner] preset loser: base=0x00005983 target Starfield.esm:00005983 pack='Z_Sarah's_Pack' preset='Z_Sarah's_Pack/Starfield.esm/00005983.json' is shadowed by alphabetically earlier pack='A_Sarah's_Pack' preset='A_Sarah's_Pack/Starfield.esm/00005983.json'",
@@ -353,9 +353,9 @@ async function run() {
   assert.equal(sarahIns.layers[0].colorMode, "untinted"); // Dermaesthetic
   assert.equal(sarahIns.layers[8].group, "Eyeliner1");
   assert.equal(sarahIns.layers[8].hex, "#0b0b0b");
-  assert.equal(sarahIns.layers[8].packedIntensity, 128);
-  assert.deepEqual(sarahIns.extraSliders.zeroIds, [108], "float-noise 1.49e-9 extra slider should classify as unused/zero");
-  assert.equal(sarahIns.extraSliders.nonZero.length, 11);
+  assert.equal(sarahIns.layers[8].packedIntensity, 64);
+  assert.deepEqual(sarahIns.extraSliders.zeroIds, [108], "float-noise 1e-9 extra slider should classify as unused/zero");
+  assert.equal(sarahIns.extraSliders.nonZero.length, 1);
 
   const ckSarahBytes = fs.readFileSync(ckSarahPath);
   const ckIns = editor.inspectPreset("Sarah.npc", ckSarahBytes, catalog);
@@ -392,7 +392,7 @@ async function run() {
   assert.equal(extFixed2.fileName, "renamed.json");
   assert.equal(extFixed2.validation.ok, true);
 
-  const missingDepBytes = Buffer.from(JSON.stringify({ ...sarahObj, Dependencies: ["Starfield_Hair+Beards_Z.esm", "Starfield_Hair+Beards_Z.esm"] }));
+  const missingDepBytes = Buffer.from(JSON.stringify({ ...sarahObj, Dependencies: ["ExampleHairMod.esm", "ExampleHairMod.esm"] }));
   const missingDepVal = validator.validatePresetFile("dep.json", missingDepBytes, catalog);
   assert.equal(editor.diagnoseFixableIssues("dep.json", missingDepBytes, missingDepVal, catalog)[0].id, "sync_dependencies");
   const depFixed = editor.applyQuickFix("dep.json", missingDepBytes, "sync_dependencies", catalog);
@@ -414,7 +414,7 @@ async function run() {
   // 12. Extra slider stripping + safe preset edits (.json and .npc)
   const strippedZero = editor.stripExtraFaceSliders("00005983.json", sarahJsonBytes, catalog, { onlyZero: true });
   assert.equal(strippedZero.ok, true);
-  assert.equal(strippedZero.validation.meta.extraFaceSliders.length, 11);
+  assert.equal(strippedZero.validation.meta.extraFaceSliders.length, 1);
   assert.ok(!strippedZero.validation.meta.extraFaceSliders.includes(108));
 
   const strippedAll = editor.stripExtraFaceSliders("00005983.json", sarahJsonBytes, catalog, { onlyZero: false });
@@ -446,7 +446,7 @@ async function run() {
   assert.equal(editor.removeHeadPart("00005983.json", sarahJsonBytes, catalog, { bucket: "chargen", index: 2 }).ok, false);
   const rmHp1 = editor.removeHeadPart("00005983.json", sarahJsonBytes, catalog, { bucket: "chargen", index: 0 });
   assert.equal(rmHp1.ok, true);
-  assert.deepEqual(rmHp1.validation.meta.thirdPartyDeps, ["Starfield_Hair+Beards_Z.esm"]);
+  assert.deepEqual(rmHp1.validation.meta.thirdPartyDeps, ["ExampleHairMod.esm"]);
   const rmHp2 = editor.removeHeadPart("00005983.json", rmHp1.bytes, catalog, { bucket: "chargen", index: 0 });
   assert.equal(rmHp2.ok, true);
   assert.deepEqual(rmHp2.validation.meta.thirdPartyDeps, []);
@@ -510,7 +510,7 @@ async function run() {
   assert.match(fomodFiles[1].data, /<group name="Constellation &amp; Companions" type="SelectAny">/);
   assert.match(fomodFiles[1].data, /<group name="Elite Crew" type="SelectAny">/);
   assert.match(fomodFiles[1].data, /<plugin name="Sahima Ka&apos;dic">/);
-  assert.match(fomodFiles[1].data, /Starfield_Hair\+Beards_Z\.esm/);
+  assert.match(fomodFiles[1].data, /ExampleHairMod\.esm/);
   assert.match(fomodFiles[1].data, /SFSE\\Plugins\\OSFIdentity\\Packs\\Ozooma_Companions\\Starfield\.esm\\00005983\.json/);
 
   // Single-group pack uses SelectAtLeastOne & disambiguates duplicate names
@@ -571,7 +571,7 @@ async function run() {
     }
   ];
   const attrAudit = validator.collectPackAudit(attrEntries);
-  const hairReq = attrAudit.requirements.find(r => r.key === "plugin:starfield_hair+beards_z.esm");
+  const hairReq = attrAudit.requirements.find(r => r.key === "plugin:examplehairmod.esm");
   assert.ok(hairReq);
   assert.deepEqual(hairReq.npcs, ["Sarah Morgan"]);
   const sliderReq = attrAudit.requirements.find(r => r.key === "extra_sliders");
@@ -580,15 +580,15 @@ async function run() {
 
   const depUrls = {
     "framework:osf_identity": "https://www.nexusmods.com/starfield/mods/99999",
-    "plugin:starfield_hair+beards_z.esm": "https://www.nexusmods.com/starfield/mods/8364",
+    "plugin:examplehairmod.esm": "https://www.nexusmods.com/starfield/mods/8364",
     "extra_sliders": "https://www.nexusmods.com/starfield/mods/6510"
   };
   const linkedBbcode = validator.buildNexusBbcode("Ozooma_Companions", attrEntries, { dependencyUrls: depUrls });
   assert.match(linkedBbcode, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/99999\]\[b\]OSF Identity\[\/b\]\[\/url\]/);
-  assert.match(linkedBbcode, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/8364\]\[font=Courier New\]Starfield_Hair\+Beards_Z\.esm\[\/font\]\[\/url\] \(required hair\/headpart mod — needed for only Sarah Morgan\)/);
+  assert.match(linkedBbcode, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/8364\]\[font=Courier New\]ExampleHairMod\.esm\[\/font\]\[\/url\] \(required hair\/headpart mod — needed for only Sarah Morgan\)/);
   assert.match(linkedBbcode, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/6510\]The face slider mod.*needed for only Sarah Morgan/);
   const linkedReadme = validator.buildPackReadme("Ozooma_Companions", attrEntries, { dependencyUrls: depUrls });
-  assert.match(linkedReadme, /Starfield_Hair\+Beards_Z\.esm \[needed for: only Sarah Morgan\] — https:\/\/www\.nexusmods\.com\/starfield\/mods\/8364/);
+  assert.match(linkedReadme, /ExampleHairMod\.esm \[needed for: only Sarah Morgan\] — https:\/\/www\.nexusmods\.com\/starfield\/mods\/8364/);
   console.log("PASS per-dependency NPC attribution and sanitized Nexus URL links in BBCode & README");
 
   // 15. Multi-pack conflict analyzer (exact AssignmentSelection.cpp ordinal ASCII ordering)
@@ -652,92 +652,92 @@ async function run() {
   console.log("PASS MO2 loopback bridge client (origin gating, token stripping, base64, status badges)");
 
   // 17. Distribution packs (.ref validation, ZIP CharGen preset detection, FOMOD/README/BBCode, Log Inspector)
-  assert.deepEqual(validator.validateReferencePath("\uFEFFLovely Sarah.json\r\n"), {
+  assert.deepEqual(validator.validateReferencePath("\uFEFFExample Sarah.json\r\n"), {
     ok: true,
-    path: "Lovely Sarah.json",
-    fileName: "Lovely Sarah.json",
+    path: "Example Sarah.json",
+    fileName: "Example Sarah.json",
     targetFormat: "json"
   });
-  assert.deepEqual(validator.validateReferencePath("Sub\\Lovely Andreja.npc"), {
+  assert.deepEqual(validator.validateReferencePath("Sub\\Example Andreja.npc"), {
     ok: true,
-    path: "Sub/Lovely Andreja.npc",
-    fileName: "Lovely Andreja.npc",
+    path: "Sub/Example Andreja.npc",
+    fileName: "Example Andreja.npc",
     targetFormat: "npc"
   });
   for (const badRef of ["", "  \n", "../escape.json", "/abs.json", "C:\\abs.json", "a.json\nb.json", "chain.ref", "readme.txt", "sub//a.json"]) {
     assert.equal(validator.validateReferencePath(badRef).ok, false, `Expected invalid reference: ${JSON.stringify(badRef)}`);
   }
 
-  const refFileRes = validator.validatePresetFile("00005983.ref", Buffer.from("Lovely Sarah.json\n", "utf8"), catalog);
+  const refFileRes = validator.validatePresetFile("00005983.ref", Buffer.from("Example Sarah.json\n", "utf8"), catalog);
   assert.equal(refFileRes.ok, true);
   assert.equal(refFileRes.meta.isReference, true);
   assert.equal(refFileRes.meta.format, "ref");
-  assert.equal(refFileRes.meta.referencePath, "Lovely Sarah.json");
-  assert.equal(refFileRes.meta.presetName, "Lovely Sarah");
+  assert.equal(refFileRes.meta.referencePath, "Example Sarah.json");
+  assert.equal(refFileRes.meta.presetName, "Example Sarah");
   assert.equal(validator.suggestNpcForPreset("00005983.ref", refFileRes.meta, catalog.npcs).n, "Sarah Morgan");
   assert.equal(validator.checkTargetCompatibility(refFileRes.meta, { plugin: "Starfield.esm", localFormId: "00005983", sex: "F", race: "HumanRace" }).ok, true);
 
   // ZIP extraction detects SFSE/Plugins/Chargen/Presets/ paths AND .ref pack entries
-  assert.equal(zip.parseCharGenPresetEntryPath("SFSE/Plugins/Chargen/Presets/Lovely Sarah.json"), "Lovely Sarah.json");
-  assert.equal(zip.parseCharGenPresetEntryPath("Data/SFSE/Plugins/Chargen/Presets/Pack/Lovely Sarah.json"), "Pack/Lovely Sarah.json");
-  assert.equal(zip.parseIdentityPackEntryPath("SFSE/Plugins/OSFIdentity/Packs/Lovely_Dist/Starfield.esm/00005983.ref").ext, "ref");
+  assert.equal(zip.parseCharGenPresetEntryPath("SFSE/Plugins/Chargen/Presets/Example Sarah.json"), "Example Sarah.json");
+  assert.equal(zip.parseCharGenPresetEntryPath("Data/SFSE/Plugins/Chargen/Presets/Pack/Example Sarah.json"), "Pack/Example Sarah.json");
+  assert.equal(zip.parseIdentityPackEntryPath("SFSE/Plugins/OSFIdentity/Packs/Example_Dist/Starfield.esm/00005983.ref").ext, "ref");
 
   const cgZip = await zip.createZip([
-    { name: "SFSE/Plugins/Chargen/Presets/Lovely Sarah.json", data: sarahJsonBytes }
+    { name: "SFSE/Plugins/Chargen/Presets/Example Sarah.json", data: sarahJsonBytes }
   ]);
   const cgExtracted = await zip.extractPackArchive(cgZip);
   assert.equal(cgExtracted.presets.length, 1);
-  assert.equal(cgExtracted.presets[0].charGenRefPath, "Lovely Sarah.json");
+  assert.equal(cgExtracted.presets[0].charGenRefPath, "Example Sarah.json");
 
   const refPackZip = await zip.createZip([
-    { name: "SFSE/Plugins/OSFIdentity/Packs/Lovely_Dist/Starfield.esm/00005983.ref", data: "Lovely Sarah.json\n" }
+    { name: "SFSE/Plugins/OSFIdentity/Packs/Example_Dist/Starfield.esm/00005983.ref", data: "Example Sarah.json\n" }
   ]);
   const refExtracted = await zip.extractPackArchive(refPackZip);
   assert.equal(refExtracted.presets.length, 1);
-  assert.equal(refExtracted.presets[0].packInfo.packName, "Lovely_Dist");
+  assert.equal(refExtracted.presets[0].packInfo.packName, "Example_Dist");
   assert.equal(refExtracted.presets[0].packInfo.ext, "ref");
 
   // Distribution pack audit, README, BBCode, and FOMOD
   const distEntries = [
     {
-      sourceFileName: "Lovely Sarah.json",
+      sourceFileName: "Example Sarah.json",
       meta: sarahJsonRes.meta,
       target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983", group: "companion" },
-      referencePath: "Lovely Sarah.json"
+      referencePath: "Example Sarah.json"
     },
     {
-      sourceFileName: "Lovely Andreja.json",
+      sourceFileName: "Example Andreja.json",
       meta: sarahJsonRes.meta,
       target: { name: "Andreja", plugin: "Starfield.esm", localFormId: "000059A7", group: "companion" },
-      referencePath: "Lovely Andreja.json"
+      referencePath: "Example Andreja.json"
     }
   ];
   const distAudit = validator.collectPackAudit(distEntries);
-  assert.deepEqual(distAudit.referencedPresets, ["Lovely Andreja.json", "Lovely Sarah.json"]);
+  assert.deepEqual(distAudit.referencedPresets, ["Example Andreja.json", "Example Sarah.json"]);
   assert.ok(distAudit.requirements.some(r => r.key === "chargen_presets"));
 
-  const distReadme = validator.buildPackReadme("Lovely_Dist", distEntries, {
+  const distReadme = validator.buildPackReadme("Example_Dist", distEntries, {
     includeFomod: true,
     dependencyUrls: { chargen_presets: "https://www.nexusmods.com/starfield/mods/14100" }
   });
-  assert.match(distReadme, /SFSE\\Plugins\\Chargen\\Presets\\Lovely Sarah\.json/);
+  assert.match(distReadme, /SFSE\\Plugins\\Chargen\\Presets\\Example Sarah\.json/);
   assert.match(distReadme, /https:\/\/www\.nexusmods\.com\/starfield\/mods\/14100/);
-  assert.match(distReadme, /ref: Lovely Sarah\.json/);
+  assert.match(distReadme, /ref: Example Sarah\.json/);
 
-  const distBbcode = validator.buildNexusBbcode("Lovely_Dist", distEntries, {
+  const distBbcode = validator.buildNexusBbcode("Example_Dist", distEntries, {
     dependencyUrls: { chargen_presets: "https://www.nexusmods.com/starfield/mods/14100" }
   });
   assert.match(distBbcode, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/14100\]\[b\]Original CharGenMenu preset mod\[\/b\]\[\/url\]/);
-  assert.match(distBbcode, /Lovely Sarah\.json/);
+  assert.match(distBbcode, /Example Sarah\.json/);
 
-  const distFomod = fomod.buildFomodModuleConfigXml("Lovely_Dist", distEntries, {});
-  assert.match(distFomod, /SFSE\\Plugins\\OSFIdentity\\Packs\\Lovely_Dist\\Starfield\.esm\\00005983\.ref/);
-  assert.match(distFomod, /CharGenMenu preset file: SFSE\\Plugins\\Chargen\\Presets\\Lovely Sarah\.json/);
+  const distFomod = fomod.buildFomodModuleConfigXml("Example_Dist", distEntries, {});
+  assert.match(distFomod, /SFSE\\Plugins\\OSFIdentity\\Packs\\Example_Dist\\Starfield\.esm\\00005983\.ref/);
+  assert.match(distFomod, /CharGenMenu preset file: SFSE\\Plugins\\Chargen\\Presets\\Example Sarah\.json/);
 
   // Log Inspector handles .ref warnings and arrows
   const refLog = [
-    "[08:28:12.499] [1] [W] [PackScanner] discovery issue: Lovely_Dist\\Starfield.esm\\00005983.ref:0: referenced_preset_missing (referenced preset 'Lovely Sarah.json' was not found under SFSE/Plugins/Chargen/Presets/)",
-    "[08:28:12.500] [1] [W] [PackScanner] preset rejected: preset='Lovely_Dist\\Starfield.esm\\000059A7.ref -> Lovely Andreja.json' unresolved dependency field='Dependencies' value='Starfield_Hair+Beards_Z.esm' code='plugin_not_loaded' detail='plugin not loaded'"
+    "[08:28:12.499] [1] [W] [PackScanner] discovery issue: Example_Dist\\Starfield.esm\\00005983.ref:0: referenced_preset_missing (referenced preset 'Example Sarah.json' was not found under SFSE/Plugins/Chargen/Presets/)",
+    "[08:28:12.500] [1] [W] [PackScanner] preset rejected: preset='Example_Dist\\Starfield.esm\\000059A7.ref -> Example Andreja.json' unresolved dependency field='Dependencies' value='ExampleHairMod.esm' code='plugin_not_loaded' detail='plugin not loaded'"
   ].join("\n");
   const refLogReport = logInspector.parseIdentityLog(refLog, catalog);
   assert.equal(refLogReport.issues.length, 2);

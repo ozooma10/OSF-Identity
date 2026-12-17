@@ -5,11 +5,6 @@ import math
 from pathlib import Path
 import re
 
-if __package__:
-    from . import nexus
-else:
-    import nexus
-
 PHASES = ("baseline", "active", "fallback", "removed", "uninstalled")
 SLOTS = {"quick": "qsave", "auto": 'cgf "Game.RequestAutoSave"'}
 ALL_SAVE_PHASES = PHASES + tuple(f"{kind}-{phase}" for phase in PHASES[2:] for kind in SLOTS)
@@ -89,14 +84,12 @@ def capture_phases(apply_only, control, all_saves, exit_save=False):
     return CONTROL_PHASES if control else PHASES[:2] if apply_only else PHASES
 
 
-def compare(samples, apply_only=False, presets=None, control=False, all_saves=False, exit_save=False):
+def compare(samples, apply_only=False, control=False, all_saves=False, exit_save=False):
     phases = capture_phases(apply_only, control, all_saves, exit_save)
     results = []
     first = samples["baseline"]
     winner = first["sarahPreset"]
-    require(winner in ("Smoke", "Stella", "Hana"), "Unknown Sarah preset scenario")
-    if not control and winner != "Smoke":
-        require(presets and set(presets) == set(nexus.PRESETS), "Missing Nexus inputs")
+    require(winner == "Smoke", "Unknown Sarah preset scenario")
     sessions, starts = set(), set()
     values = {}
     slots = {}
@@ -143,20 +136,12 @@ def compare(samples, apply_only=False, presets=None, control=False, all_saves=Fa
         results.append(dict(phase=phase, target=name, passed=bool(condition), detail=detail))
 
     original = values["baseline"]
-    sarah = {"active": winner, "fallback": "Stella" if winner == "Hana" else "Smoke"}
     for label in phases[1:]:
         phase = label.rpartition("-")[2]
         for name, data in values[label].items():
             changed = sorted(k for k in FIELDS if data[k] != original[name][k])
             detail = {"changedFields": changed}
-            if name == "sarah" and sarah.get(phase) in nexus.PRESETS:
-                preset = sarah[phase]
-                differences = nexus.compare_preset(presets[preset], data)
-                detail.update(preset=preset, differences=differences)
-                ok = not differences and set(changed) - {"faceSource", "generatedFace"}
-                if phase == "fallback":
-                    ok = ok and data != values["active"]["sarah"]
-            elif phase == "active" or (phase == "fallback" and name == "sarah"):
+            if phase == "active" or (phase == "fallback" and name == "sarah"):
                 # A flag change alone is not an appearance change.
                 expected = {
                     "sarah": ("Human_Female_Hair_Faded_Afro", "Blue" if phase == "fallback" else "Green"),
@@ -281,8 +266,7 @@ def score(directory, apply_only=False, control=False, all_saves=False, exit_save
         report["phases"] = phases
         inputs = {p: json.loads((directory / f"{p}.json").read_text(encoding="utf-8-sig")) for p in phases}
         report["sarahPreset"] = None if control else inputs["baseline"]["sarahPreset"]
-        presets = nexus.load_staged(directory.parent / "packs") if report["sarahPreset"] in nexus.PRESETS else None
-        report["checks"] = compare(inputs, apply_only, presets, control, all_saves, exit_save)
+        report["checks"] = compare(inputs, apply_only, control, all_saves, exit_save)
         passed = all(r["passed"] for r in report["checks"])
         if not control and not apply_only:
             live = {}

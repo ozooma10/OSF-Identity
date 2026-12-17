@@ -622,39 +622,39 @@ int main()
     const auto distData = root / "dist-data" / "SFSE" / "Plugins";
     const auto distPacks = distData / "OSFIdentity" / "Packs";
     const auto distPresets = distData / "Chargen" / "Presets";
-    Write(distPresets / "Lovely Sarah.json", "{}");
-    Write(distPresets / "Subfolder" / "Lovely Andreja.npc", "{}");
+    Write(distPresets / "Example Sarah.json", "{}");
+    Write(distPresets / "Subfolder" / "Example Andreja.npc", "{}");
     Write(distPresets / "EmptyTarget.json", "");
-    Write(distPacks / "Lovely Dist" / "Starfield.esm" / "00005983.ref",
-          "\xEF\xBB\xBFLovely Sarah.json\r\n");
-    Write(distPacks / "Lovely Dist" / "Starfield.esm" / "000059A7.REF",
-          "Subfolder\\Lovely Andreja.npc\n");
+    Write(distPacks / "Example Dist" / "Starfield.esm" / "00005983.ref",
+          "\xEF\xBB\xBF" "Example Sarah.json\r\n");
+    Write(distPacks / "Example Dist" / "Starfield.esm" / "000059A7.REF",
+          "Subfolder\\Example Andreja.npc\n");
 
     const auto distDerived = Config::DiscoverPacks(distPacks);
-    const auto* distPack = FindPack(distDerived, "Lovely Dist");
+    const auto* distPack = FindPack(distDerived, "Example Dist");
     Check(distDerived.issues.empty() && distPack &&
               distPack->assignments.size() == 2 &&
               distPack->assignments[0].target.localFormID == 0x5983u &&
-              distPack->assignments[0].presetPath.filename() == "Lovely Sarah.json" &&
+              distPack->assignments[0].presetPath.filename() == "Example Sarah.json" &&
               distPack->assignments[0].sourcePath.filename() == "00005983.ref" &&
-              distPack->assignments[0].referencedPreset == "Lovely Sarah.json" &&
+              distPack->assignments[0].referencedPreset == "Example Sarah.json" &&
               distPack->assignments[1].target.localFormID == 0x59A7u &&
-              distPack->assignments[1].presetPath.filename() == "Lovely Andreja.npc" &&
-              distPack->assignments[1].referencedPreset == "Subfolder/Lovely Andreja.npc",
+              distPack->assignments[1].presetPath.filename() == "Example Andreja.npc" &&
+              distPack->assignments[1].referencedPreset == "Subfolder/Example Andreja.npc",
           "valid .ref files resolve relative to SFSE/Plugins/Chargen/Presets (including nested and BOM)");
 
     const auto refIssuesPacks = root / "ref-issues-packs";
-    Write(refIssuesPacks / "Bad Refs" / "00005983.ref", "Lovely Sarah.json\n");
+    Write(refIssuesPacks / "Bad Refs" / "00005983.ref", "Example Sarah.json\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005983.ref",
           "Missing Preset.json\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005984.ref",
           "../OSFIdentity/Packs/other.json\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005985.ref",
-          "/Lovely Sarah.json\n");
+          "/Example Sarah.json\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005986.ref",
-          "C:\\Lovely Sarah.json\n");
+          "C:\\Example Sarah.json\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005987.ref",
-          "Lovely Sarah.json\nExtraLine.json\n");
+          "Example Sarah.json\nExtraLine.json\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005988.ref",
           "Chained.ref\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005989.ref",
@@ -664,7 +664,7 @@ int main()
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "0000598B.ref",
           "EmptyTarget.json\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "0000598C.ref",
-          "Lovely Sarah.json\n");
+          "Example Sarah.json\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "0000598C.json", "{}");
     Write(refIssuesPacks / "Fallback Pack" / "Starfield.esm" / "00005983.json", "{}");
 
@@ -683,7 +683,7 @@ int main()
 
     const auto missingPresetsDirPacks = root / "missing-presets-dir-packs";
     Write(missingPresetsDirPacks / "Dist Only" / "Starfield.esm" / "00005983.ref",
-          "Lovely Sarah.json\n");
+          "Example Sarah.json\n");
     const auto missingPresetsDir =
         Config::DiscoverPacks(missingPresetsDirPacks, root / "no-such-chargen-dir");
     Check(FindPack(missingPresetsDir, "Dist Only") &&

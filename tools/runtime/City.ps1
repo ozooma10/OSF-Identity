@@ -87,7 +87,7 @@ function Invoke-IdentityCity {
                 $log.Contains('overlay runtime armed')) '16 independent texture assignments armed'
         } elseif ($enabled) {
             Assert-Test ($log.Contains('startup apply complete: ready=1 awaitingAVM=6 failed=0') -and
-                $log.Contains("shadowed by alphabetically earlier pack='01-stella'")) 'Seven winning assignments including Stella'
+                $log.Contains("shadowed by alphabetically earlier pack='01-smoke-npc'")) 'Seven winning assignments armed'
         } else {
             Assert-Test ($log.Contains('preset selection overview: 0 valid, 0 winning, 0 shadowed') -and
                 $log.Contains('startup scan found no valid assignments') -and

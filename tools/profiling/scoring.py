@@ -9,8 +9,8 @@ SIZES = (8, 64, 256, 1024)
 SCALED = ("select.unique", "select.shadowed", "spawn.shared", "spawn.distinct",
           "event.duplicate_tail", "queue.idle", "queue.take_drop", "recovery.retry", "reload.rebind", "save.roundtrip")
 SINGLE = {"event.duplicate_tail", "queue.idle", "queue.take_drop"}
-CASES = {"startup.discover": 18, "startup.read_parse": 18, "parse.npc": 6, "reject.npc": 6,
-         "parse.json": 12, "reject.json": 12, "event.completed": 1, "event.miss": 1,
+CASES = {"startup.discover": 9, "startup.read_parse": 9, "parse.npc": 6, "reject.npc": 6,
+         "parse.json": 3, "reject.json": 3, "event.completed": 1, "event.miss": 1,
          "queue.poll": 1, "recovery.refused": 1}
 CASES.update({f"{name}.{n}": 1 if name in SINGLE else n
               for name in SCALED for n in SIZES})

@@ -5,38 +5,62 @@ from pathlib import Path
 import sys
 
 if __package__:
-    from . import nexus
     from .compare import digest, require, validate_appearance
 else:
-    import nexus
     from compare import digest, require, validate_appearance
 
 
-TARGETS = {"Vel-Sartha": "000124A4", "Garm-Bel-Iblis": "000124B8",
-           "Ardus-Kaine": "000124AD", "Davits-Draven": "0029A8EB"}
+def compare_preset(preset, data, *, face_source=0):
+    """Compare captured engine values against a CharGenMenu JSON, independent of Identity."""
+    differences = {}
 
+    def check(key, want, got):
+        if isinstance(want, float) and got is not None and math.isclose(want, got, abs_tol=1e-6):
+            return
+        if want != got:
+            differences[key] = {"expected": want, "observed": got}
 
-def compare_face(preset, before, after):
-    layers = sorted((x["Name"], x["Value"]["Value"], round(128 * x["Intensity"]))
-                    for x in preset["PostBlendFaceCustomization"]["LayersA"])
-    actual = sorted((x["category"], x["name"], x["intensity"]) for x in after["layers"])
-    expected = {"skinTone": preset["SkinTone"] & 255, "eyes": preset["EyeColor"],
-                "hair": preset["UniqueHeadPartsA"][3], "generatedFace": True}
-    checks = {key: after[key] == value for key, value in expected.items()}
-    checks.update(layerValues=layers == actual, texturePaths=all(x["texture"] for x in after["layers"]),
-                  changedLayers=before["layers"] != after["layers"])
-    shapes = {x["Name"]: x["Value"] for x in preset["FacialMorphSliderDataA"]}
-    checks["shapeValues"] = all(math.isclose(after["shapes"].get(key, 0), value, abs_tol=1e-5)
-                                for key, value in shapes.items())
-    return dict(checks=checks, expected=expected, expectedLayers=layers, actualLayers=actual,
-                changed=sorted(k for k in before if before[k] != after[k]),
-                skinTone=[before["skinTone"], after["skinTone"]],
-                layerCounts=[len(before["layers"]), len(after["layers"])])
+    check("generatedFace", True, data["generatedFace"])
+    check("faceSource", face_source, data["faceSource"])
+    for field, key in (("eyes", "EyeColor"), ("hairColor", "HairColor"), ("brows", "EyebrowColor"),
+                       ("skinTone", "SkinTone"), ("teeth", "Teeth"), ("jewelry", "JewelryColor"),
+                       ("facialColor", "FacialHairColor")):
+        check(field, preset[key], data[field])
+    for i, key in enumerate(("Thin", "Muscular", "Heavy")):
+        check(f"weights.{key}", preset["Weight"][key], data["weights"][i])
+    for i, value in enumerate(preset.get("BodyMorphRegionValues", [])):
+        check(f"body.{i}", value, data["body"][i] if i < len(data["body"]) else None)
+    for key, value in preset["ShapeBlendData"].items():
+        check(f"shapes.{key}", value, data["shapes"].get(key))
+    for key, value in preset["AdditionalSliders"].items():
+        check(f"bones.{key}", value, data["bones"].get(key))
+    for region, sliders in preset["Morphs"].items():
+        for key, value in sliders.items():
+            check(f"groups.{region}.{key}", value, data["groups"].get(region, {}).get(key))
+
+    parts = [part.lower() for part in preset["HeadParts"]]
+    if data["hairSource"].lower() not in parts:
+        check("hairSource", parts, data["hairSource"].lower())
+    for part in preset["HeadParts"]:
+        plugin, local = part.split("|")
+        if plugin == "Starfield.esm":
+            check(f"headParts.{part}", True, int(local, 16) in data["headParts"])
+
+    def texture(path):
+        return path.replace("\\", "/").lower()
+
+    check("layerCount", len(preset["HeadPartData"]), len(data["layers"]))
+    layers = {v["category"]: dict(v, texture=texture(v["texture"])) for v in data["layers"]}
+    for v in preset["HeadPartData"]:
+        want = dict(category=v["Group"], name=v["Name"], type=v["Type"], texture=texture(v["Texture"]),
+                    intensity=round(v["Intensity"] * 128), color=[v["Color"][c] for c in "abgr"])
+        check(f"layers.{v['Group']}", want, layers.get(v["Group"]))
+    return differences
 
 
 def compare_pack(preset, template, before, after, base):
     """Check every value of a CharGenMenu JSON, including sliders added by other mods."""
-    differences = nexus.compare_preset(preset, after, face_source=0 if base == template else template)
+    differences = compare_preset(preset, after, face_source=0 if base == template else template)
     changed = sorted(k for k in before if before[k] != after[k])
     return dict(checks=dict(preset=not differences, changed=bool(set(changed) - {"faceSource", "generatedFace"})),
                 differences=differences, changed=changed)
@@ -48,11 +72,10 @@ def score(folder):
 
     phases = ("baseline", "active")
     records = [read(f"appearances/{phase}-portraits.json") for phase in phases]
-    targets = TARGETS
     pack = folder / "packs/portrait-pack/Starfield.esm"
-    if pack.is_dir():
-        targets = {name: row["template"] for name, row in records[0]["actors"].items()}
-        require(targets and sorted(targets.values()) == sorted(p.stem for p in pack.iterdir()), "Wrong portrait targets")
+    require(pack.is_dir(), "Missing staged portrait pack")
+    targets = {name: row["template"] for name, row in records[0]["actors"].items()}
+    require(targets and sorted(targets.values()) == sorted(p.stem for p in pack.iterdir()), "Wrong portrait targets")
     a, b = (r["session"] for r in records)
     require(a["run"] == b["run"] and a["session"] != b["session"] and a["processStart"] != b["processStart"]
             and not a["identity"] and digest(b["identity"]) and
@@ -73,18 +96,14 @@ def score(folder):
                     f"Wrong actor for {name}")
             validate_appearance(actor["appearance"], name)
             faces.append(actor["appearance"])
-        if pack.is_dir():
-            ref_file = pack / f"{target}.ref"
-            if ref_file.is_file():
-                ref_rel = ref_file.read_text(encoding="utf-8-sig").strip().replace("\\", "/")
-                preset = read(f"chargen/{ref_rel}")
-            else:
-                preset = read(f"packs/portrait-pack/Starfield.esm/{target}.json")
-            result[name] = compare_pack(preset, int(target, 16),
-                                        *faces, records[1]["actors"][name]["observed"]["base"])
-            continue
-        preset = read(f"packs/starwars-test/Starfield.esm/{target}.npc")
-        result[name] = compare_face(preset, *faces)
+        ref_file = pack / f"{target}.ref"
+        if ref_file.is_file():
+            ref_rel = ref_file.read_text(encoding="utf-8-sig").strip().replace("\\", "/")
+            preset = read(f"chargen/{ref_rel}")
+        else:
+            preset = read(f"packs/portrait-pack/Starfield.esm/{target}.json")
+        result[name] = compare_pack(preset, int(target, 16),
+                                    *faces, records[1]["actors"][name]["observed"]["base"])
     return result
 
 

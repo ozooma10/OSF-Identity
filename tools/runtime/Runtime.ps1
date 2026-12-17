@@ -51,7 +51,7 @@ function Get-IdentityClonePairs([string]$Text) {
     foreach ($m in [regex]::Matches($Text, 'leveled actor inherited preset: ref=(0x[0-9A-F]+) configuredBase=0x000124AD runtimeBase=(0xFF[0-9A-F]+)')) {
         $ref = $m.Groups[1].Value
         $base = $m.Groups[2].Value
-        if ($Text.Contains("refreshed actor ref=$ref base=$base pack='03-starwars'")) {
+        if ($Text.Contains("refreshed actor ref=$ref base=$base pack='03-leveled-npc'")) {
             $seen[$ref] = $base
         }
     }
@@ -80,7 +80,7 @@ function Start-IdentitySession([string]$Phase, [bool]$WithIdentity, [string]$Cap
     $seed = @($fixture.files | Where-Object name -Like '*.sfs')
     if ($seed.Count -ne 1) { throw '[blocked] Expected one pinned save.' }
     $script:Capture = @{
-        schema=1; phase=$CaptureName; run=$script:Run.id; session=$script:Session.sessionId; sarahPreset=$SarahPreset
+        schema=1; phase=$CaptureName; run=$script:Run.id; session=$script:Session.sessionId; sarahPreset='Smoke'
         processStart=$script:Session.processStartFileTime; fixture=$seed[0].sha256
         identity=$hashes['OSF Identity.dll']; observer=$hashes['OSFIdentityObserver.dll']
     }

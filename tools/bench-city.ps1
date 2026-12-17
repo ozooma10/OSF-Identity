@@ -7,7 +7,6 @@ param(
     [Parameter(ParameterSetName='Live')][ValidateRange(2,12)][int]$Pairs=3,
     [Parameter(ParameterSetName='Live')][switch]$IncludeEmpty,
     [Parameter(ParameterSetName='Live')][switch]$IncludeVanilla,
-    [Parameter(ParameterSetName='Live')][switch]$StellaCrowd,
     [Parameter(ParameterSetName='Live')][ValidatePattern('^[0-9A-F]{64}$')][string]$ScaleProfileHash,
     [Parameter(Mandatory, ParameterSetName='Replay')][string]$Replay,
     [Parameter(ParameterSetName='Replay')][string]$Output
@@ -23,7 +22,7 @@ try {
     }
     if ($Live) {
         if ($ScaleProfileHash) {
-            if ($StellaCrowd -or $IncludeEmpty -or $IncludeVanilla) { throw 'Scale trials have their own controls.' }
+            if ($IncludeEmpty -or $IncludeVanilla) { throw 'Scale trials have their own controls.' }
             if ((Get-FileHash -LiteralPath 'build\identity-profile\OSF Identity.dll').Hash -cne $ScaleProfileHash) {
                 throw 'Rebuild or check the private profiling DLL.'
             }
@@ -48,7 +47,6 @@ try {
         $runner = Join-Path $PSScriptRoot 'test-runtime.ps1'
         $baseline = $null
         $conditions = if ($ScaleProfileHash) { 'ScaleEmpty','ScaleActive','ScaleTrace' }
-                      elseif ($StellaCrowd) { 'Empty','Vanilla','On' }
                       elseif ($IncludeVanilla) { 'Off','Empty','Vanilla','On' }
                       elseif ($IncludeEmpty) { 'Off','Empty','On' }
                       else { 'Off','On' }
@@ -69,8 +67,6 @@ try {
                 $arguments = @('-CityFrames',$mode,'-FrameHash',$frameHash,'-OutputDirectory',$out,'-SkipBuild')
                 if ($mode -eq 'ScaleTrace') { $arguments += @('-ProfileHash',$ScaleProfileHash) }
                 else { $arguments += @('-ReleasePackage',$zip) }
-                if (!$ScaleProfileHash) { $arguments += @('-SarahPreset','Stella') }
-                if ($StellaCrowd) { $arguments += '-StellaCrowd' }
                 if ($mode -in 'Vanilla','ScaleActive','ScaleTrace') { $arguments += @('-CityBaseline',$baseline) }
                 & $submit -Action script -ScriptPath $runner -ScriptArgs $arguments -TimeoutSeconds 1800 |
                     Tee-Object -FilePath "$out.log"

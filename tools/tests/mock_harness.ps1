@@ -1,4 +1,4 @@
-# Deliberately has no game, desktop, process management or real profile functions.
+﻿# Deliberately has no game, desktop, process management or real profile functions.
 # runtime_runner_tests.py copies this as the fake harness's scripts/Common.ps1.
 $script:Config = @{MO2="$HarnessRoot\mo"; Executable='mock'; SourceProfile='source'}
 $script:StateRoot = "$HarnessRoot\state"
@@ -15,19 +15,7 @@ function Get-GameProcess { if ($script:mode -eq 'busy') { 'unrelated' } }
 function Get-Process { if ($script:mode -eq 'other-mo2') { @{Path='C:\OtherGame\MO2\ModOrganizer.exe'} } }
 function Start-Sleep { }
 function Set-IniValue { }
-function Save-Capture($Name) {
-    if ($DavitsSkinControl -ne 'Tint' -or $Name -notin 'active-Davits-Draven','control-repeat') { return }
-    Add-Type -AssemblyName System.Drawing
-    $bitmap = [Drawing.Bitmap]::new(300,150)
-    try {
-        if ($script:mode -ne 'no-tint' -or $Name -ne 'control-repeat') {
-            for ($x = 140; $x -lt 160; $x++) {
-                for ($y = 55; $y -lt 64; $y++) { $bitmap.SetPixel($x,$y,[Drawing.Color]::Cyan) }
-            }
-        }
-        $bitmap.Save((Join-Path $script:Run.path "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
-    } finally { $bitmap.Dispose() }
-}
+function Save-Capture($Name) { }
 function Assert-TemporaryMO2Reuse { }
 function Assert-ChildPath($Root,$Path) {
     $path = [IO.Path]::GetFullPath($Path)
@@ -75,7 +63,7 @@ function Start-TestGame {
     $script:Session = @{sessionId=$CaptureName; pid=[int]$env:IDENTITY_FAKE_PID; processStartFileTime=$CaptureName; gameVersion='mock'}
     $script:currentPhase = $Phase
     $count = @(Get-ChildItem -LiteralPath $pluginsDir -Recurse -File | Where-Object Extension -in @('.json','.npc')).Count
-    $activeCount = if ($portraits) { $portraitTargets.Count } elseif ($SarahPreset -eq 'Smoke') { 11 } else { 12 }
+    $activeCount = if ($portraits) { $portraitTargets.Count } else { 11 }
     if ($count -ne @{baseline=0;active=$activeCount;fallback=1;removed=0;uninstalled=0;control=0;controlReload=0}[$Phase]) { throw "Wrong $Phase payload count $count" }
     if ($Phase -eq 'fallback' -and !(Test-Path "$pluginsDir\OSFIdentity\Packs\$fallbackPack\Starfield.esm\00005983.*")) {
         throw 'Expected Sarah fallback missing'

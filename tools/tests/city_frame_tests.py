@@ -83,29 +83,29 @@ class CityFrameTests(unittest.TestCase):
             city_preset.encode(dict(face, headParts=[0xAB, 0x01000001]), "Male")
 
     def test_matched_control_rejects_changed_faces_or_unrelated_assets(self):
-        for target in (city.ORIGINAL, city.STELLA):
-            modes = (["Off"] if target == city.ORIGINAL else []) + ["Empty", "Vanilla", "On"]
-            runs = []
-            for mode in modes * 2:
-                i = len(runs)
-                swap = mode == "Vanilla" or (target == city.STELLA and mode == "On")
-                packs = {"Sarah": "Stella", city.crowd_pack(target, "json" if swap else "npc"):
-                         mode if swap else "original"}
-                config = dict(crowdTemplate=target, packs=packs)
-                sample = city.stats([(0, {"Vanilla": 11, "On": 12}.get(mode, 10))])
-                runs.append(dict(run=str(i), session=i, trace=i, condition=mode, config=config,
-                                 face="changed" if mode == "On" else "original",
-                                 windows={name: sample for name in city.WINDOWS}))
-            result = city.compare(runs)
-            self.assertIn("generated-face", city.report(result))
-            changes = result["windows"]["crowded"]["changes"]
-            for key in ("Empty → Vanilla", "Vanilla → On"):
-                self.assertEqual(changes[key]["mean_ms"]["delta"], 1)
-            with self.assertRaisesRegex(ValueError, "appearance"):
-                city.compare([dict(r, face="wrong") if r["condition"] == "Vanilla" else r for r in runs])
-            runs[-2]["config"]["packs"]["Sarah"] = "changed"
-            with self.assertRaisesRegex(ValueError, "Incompatible"):
-                city.compare(runs)
+        target = city.ORIGINAL
+        modes = ["Off", "Empty", "Vanilla", "On"]
+        runs = []
+        for mode in modes * 2:
+            i = len(runs)
+            swap = mode == "Vanilla"
+            packs = {"Sarah": "Smoke", city.crowd_pack(target, "json" if swap else "npc"):
+                     mode if swap else "original"}
+            config = dict(crowdTemplate=target, packs=packs)
+            sample = city.stats([(0, {"Vanilla": 11, "On": 12}.get(mode, 10))])
+            runs.append(dict(run=str(i), session=i, trace=i, condition=mode, config=config,
+                             face="changed" if mode == "On" else "original",
+                             windows={name: sample for name in city.WINDOWS}))
+        result = city.compare(runs)
+        self.assertIn("generated-face", city.report(result))
+        changes = result["windows"]["crowded"]["changes"]
+        for key in ("Empty → Vanilla", "Vanilla → On"):
+            self.assertEqual(changes[key]["mean_ms"]["delta"], 1)
+        with self.assertRaisesRegex(ValueError, "appearance"):
+            city.compare([dict(r, face="wrong") if r["condition"] == "Vanilla" else r for r in runs])
+        runs[-2]["config"]["packs"]["Sarah"] = "changed"
+        with self.assertRaisesRegex(ValueError, "Incompatible"):
+            city.compare(runs)
 
     def test_actual_intervals_include_boundary_hitch(self):
         trace = [(t, 0, 0) for t in (900, 980, 1040, 1050, 1060, 1070)]

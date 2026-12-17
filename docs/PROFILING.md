@@ -34,8 +34,8 @@ Replay writes to `build/profiling/replay`. Missing or duplicate samples, inconsi
 
 | Family | Work measured |
 | --- | --- |
-| `startup` | Discover the three repository packs and, separately, read and parse 18 files with a warm filesystem cache. |
-| `parse` and `reject` | Parse six CK and twelve CharGen inputs in memory. Exercise the rejection path using truncated copies. |
+| `startup` | Discover the three repository smoke packs and, separately, read and parse their 9 files with a warm filesystem cache. |
+| `parse` and `reject` | Parse the shipped `.npc` and `.json` smoke inputs in memory. Exercise the rejection path using truncated copies. |
 | `select` | Resolve unique targets or eight competing candidates per target. |
 | `spawn` | Build a plan, observe generated actors and drain simulated successful work for one shared template or distinct templates. |
 | `event` | Miss, already completed actor and a duplicate at the tail of a growing waiting list. |
@@ -54,20 +54,20 @@ Optional dashboard tests use Node with `playwright-core` and its local Chromium 
 ## Private gameplay profile
 
 ```powershell
-pwsh -NoProfile -File .\tools\verify.ps1 -NexusDownloads '..\MO2\downloads'
+pwsh -NoProfile -File .\tools\verify.ps1
 pwsh -NoProfile -File .\tools\bench.ps1 -Quick -BuildProfile
 ```
 
 This remains offline. `-BuildProfile` also builds `build/identity-profile/OSF Identity.dll`, tests the writer with nested spans and a second thread, and records the DLL hash and median cost of an empty scope in `profile-build.json`. That calibration includes timing and writing an entry in an isolated process. It cannot account for in-game cache pressure or contention. Keep this DLL private. The release packaging path uses a separate target.
 
-Only when a live test is requested, follow the [runtime prerequisites](TESTING.md) and submit through the desktop watcher. Verify the printed hash against `profile-build.json`. The following example uses the downloaded presets, makes a named save, quicksave and autosave, and runs all fallback, removal and uninstall checks across 11 sessions. Omit `-AllSaveTypes` for the five-session named-save run. Use `Smoke` for the bundled inputs without Nexus downloads.
+Only when a live test is requested, follow the [runtime prerequisites](TESTING.md) and submit through the desktop watcher. Verify the printed hash against `profile-build.json`. The following example uses the bundled smoke fixtures, makes a named save, quicksave and autosave, and runs all fallback, removal and uninstall checks across 11 sessions. Omit `-AllSaveTypes` for the five-session named-save run.
 
 ```powershell
 $submit = '..\OSF Test Harness\Submit-StarfieldTest.ps1'
 $hash = (Get-FileHash -LiteralPath '.\build\identity-profile\OSF Identity.dll').Hash
 & $submit -CheckStatus
 & $submit -Action script -ScriptPath (Resolve-Path '.\tools\test-runtime.ps1').Path `
-    -ScriptArgs @('-ProfileHash',$hash,'-SarahPreset','Stella','-AllSaveTypes','-SkipBuild') -TimeoutSeconds 1800
+    -ScriptArgs @('-ProfileHash',$hash,'-AllSaveTypes','-SkipBuild') -TimeoutSeconds 1800
 ```
 
 The runner verifies staged and loaded binaries and uses the independent appearance observer. Only the active process is timed. After the standard saves, Lodge clone and close-up, it adds eight more actors from the same template. All nine Lodge clones must be loaded, distinct and match the earlier appearance. This burst stays out of the reload saves. Profile runs exclude control, abbreviated, lifecycle, release package and recovery injection options.
@@ -123,7 +123,7 @@ For ordinary profiling builds, a successful check leads directly to finalization
 
 ## Neon Core frame times
 
-Run from the repository root. The default command tests the scorer offline. For an authorized live comparison use the [runtime prerequisites](TESTING.md), a verified observer, the Stella and Hana downloads, and the [release ZIP](TESTING.md#release-and-save-types) matching the local releasedbg DLL.
+Run from the repository root. The default command tests the scorer offline. For an authorized live comparison use the [runtime prerequisites](TESTING.md), a verified observer, and the [release ZIP](TESTING.md#release-and-save-types) matching the local releasedbg DLL.
 
 ```powershell
 pwsh -NoProfile -File .\tools\bench-city.ps1
@@ -132,13 +132,11 @@ pwsh -NoProfile -File .\tools\bench-city.ps1 -Live -ReleasePackage .\dist\OSF-Id
 
 Run the controller directly. It submits each fresh session to the desktop watcher and waits for cleanup. The default three pairs alternate Off/On, On/Off, Off/On. Add `-IncludeEmpty` to rotate through all three conditions, with three launches per condition by default. All use the same isolated seed, game harness, appearance observer and private frame observer. A timeout leaves the session outcome unknown. Check the watcher result and its log before retrying.
 
-For a control with the runtime active, choose one of these series. Run each series separately.
+For a control with the runtime active:
 
 ```powershell
-# Original male template, Off / Empty / Vanilla / On
+# Male template 000124AD, Off / Empty / Vanilla / On
 pwsh -NoProfile -File .\tools\bench-city.ps1 -Live -IncludeVanilla -ReleasePackage .\dist\OSF-Identity-1.0.0.zip
-# Female template with Stella, Empty / Vanilla / On
-pwsh -NoProfile -File .\tools\bench-city.ps1 -Live -StellaCrowd -ReleasePackage .\dist\OSF-Identity-1.0.0.zip
 ```
 
 | Condition | Release DLL | Presets staged in the test mod | Verification |
@@ -150,7 +148,7 @@ pwsh -NoProfile -File .\tools\bench-city.ps1 -Live -StellaCrowd -ReleasePackage 
 
 The runner archives the release DLL and pack inputs for replay. Empty uses the pack removal path. A missing Packs directory is expected. With zero assignments the startup scan returns before registering the save guard, scheduler and actor listener. Off to Empty measures the loaded DLL during gameplay. These windows exclude startup.
 
-The original crowd uses male template `000124AD` with a high-contrast Star Wars preset in On. Stella is assigned to Sarah. The separate Stella series uses female template `000124A4` with a byte-identical copy of Stella on the crowd in On. The scorer checks the observed preset fields against the pinned download. Keep these two templates in separate reports.
+The crowd uses male template `000124AD` with the high-contrast synthetic smoke preset in On.
 
 Vanilla reconstructs a CharGen v2 preset from the first Off or Empty trial. Only the stress template assignment changes between active conditions. All 24 actors must match the reference at spawn and after settling, including ordered head parts, morphs, colors and texture layers. The generated-face flag must switch on. Empty to Vanilla measures the combined cost of the active runtime and the engine's generated faces. Vanilla to On measures changing the preset with the runtime active. Identical observed fields cannot establish pixel identity, identical GPU work or plugin CPU time.
 

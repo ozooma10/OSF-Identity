@@ -98,7 +98,7 @@ namespace
         std::vector<std::filesystem::path> paths;
         for (const auto& pack : packs.packs)
             for (const auto& item : pack.assignments) paths.push_back(item.presetPath);
-        Require(paths.size() == 18, "missing shipped test inputs");
+        Require(paths.size() == 9, "missing shipped test inputs");
         cases.push_back({"startup.discover", paths.size(), [root] {
             auto result = Config::DiscoverPacks(root);
             Require(result.issues.empty(), "discovery failed");

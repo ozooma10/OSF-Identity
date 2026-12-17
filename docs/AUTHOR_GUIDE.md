@@ -25,9 +25,9 @@ Data/SFSE/Plugins/OSFIdentity/Packs/
       00005983.npc                  # target's plugin-local FormID
     ExampleCompanion.esm/
       0000082A.json
-  Lovely_Companions_Distribution/   # distribution pack using .ref pointers
+  Example_Companions_Distribution/  # distribution pack using .ref pointers
     Starfield.esm/
-      00005983.ref                  # contains: Lovely Sarah.json
+      00005983.ref                  # contains: Example_Sarah.json
 ```
 
 All pack folders and preset files must be installed as loose files. OSF Identity does not discover packs from BA2 archives.
@@ -37,10 +37,10 @@ All pack folders and preset files must be installed as loose files. OSF Identity
 To distribute an existing CharGenMenu preset mod without copying or redistributing the original author's preset files, place a plain UTF-8 `.ref` file at `<Pack>/<OwningPlugin>/<LocalFormID>.ref` containing a single relative path under `Data/SFSE/Plugins/Chargen/Presets/`, for example:
 
 ```text
-Lovely Sarah.json
+Example_Sarah.json
 ```
 
-Subfolders under `Data/SFSE/Plugins/Chargen/Presets/` are supported (`Subfolder/Lovely Sarah.json` or `Subfolder\Lovely Sarah.json`). Rules:
+Subfolders under `Data/SFSE/Plugins/Chargen/Presets/` are supported (`Subfolder/Example_Sarah.json` or `Subfolder\Example_Sarah.json`). Rules:
 
 - Must be a single line (no control characters, drive letters, leading slashes, or `..` segments) ending in `.json` or `.npc`. Chaining `.ref` to `.ref` is rejected.
 - Must resolve inside `Data/SFSE/Plugins/Chargen/Presets/` (symlinks escaping that directory are rejected).

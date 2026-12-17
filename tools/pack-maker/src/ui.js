@@ -2317,7 +2317,7 @@
           className: `input ref-path-input${refCheck.ok ? "" : " ref-invalid"}`,
           "data-slot-ref-input": String(slot.id),
           "aria-label": `Referenced CharGen preset path for ${slot.fileName}`,
-          placeholder: "e.g. Lovely Sarah.json",
+          placeholder: "e.g. My_Sarah_Preset.json",
           value: slot.referencePath || "",
           autocomplete: "off",
           spellcheck: "false",

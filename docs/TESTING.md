@@ -105,7 +105,7 @@ $submit = '..\OSF Test Harness\Submit-StarfieldTest.ps1'
 $zip = (Resolve-Path '.\dist\OSF-Identity-1.0.0.zip').Path
 & $submit -CheckStatus
 & $submit -Action script -ScriptPath (Resolve-Path '.\tools\test-runtime.ps1').Path `
-    -ScriptArgs @('-ReleasePackage',$zip,'-AllSaveTypes','-SarahPreset','Stella','-SkipBuild') -TimeoutSeconds 1800
+    -ScriptArgs @('-ReleasePackage',$zip,'-AllSaveTypes','-SkipBuild') -TimeoutSeconds 1800
 ```
 
 `-AllSaveTypes` makes a named save, issues `qsave` and calls
@@ -175,40 +175,3 @@ face must match its file, including sliders added by other mods. Compare
 the `baseline-*.png` and `active-*.png` pairs by eye. To rescore from the run
 folder, use `python .\runtime\portraits.py .`. Keep other authors' presets and
 captures local.
-
-## Optional Sarah tests with Stella and Hana
-
-Keep the original [Stella](https://www.nexusmods.com/starfield/mods/12925)
-and [Hana](https://www.nexusmods.com/starfield/mods/18164) ZIPs in the MO2
-downloads directory with their Nexus IDs in the filenames. The tests read
-only the two JSON members pinned by SHA-256 in `tools/runtime/nexus.py`.
-Keep the resulting packs and captures local. The repository and release
-contain no copies of these downloads.
-
-Run both scenarios offline with the native parser and a simulated game.
-
-```powershell
-pwsh -NoProfile -File .\tools\verify.ps1 -NexusDownloads '..\MO2\downloads'
-```
-
-For a requested live run, add one of the following arguments to the watcher
-submission above. Both scenarios use the original JSON files on Sarah.
-
-| Watcher argument | Expected active result | Fallback after removing the winner |
-| --- | --- | --- |
-| `-ScriptArgs @('-SarahPreset','Stella')` | ELEGANT absent. Hana must be rejected for its missing plugin. Stella wins. | CK Sarah |
-| `-ScriptArgs @('-SarahPreset','Hana')` | `IDG_Elegant_HairCollection.esm` loaded. Hana wins with hair `861`. | Stella |
-
-To test Hana without installing ELEGANT, extract version 1.4.1 to a private
-folder and add `'-HanaAssets',$folder` to the Hana arguments. Set `$folder`
-to the absolute directory containing `IDG_Elegant_HairCollection.esm` and
-`IDG_Elegant_HairCollection - Main.ba2`. The runner verifies both hashes,
-stages only those two files and enables the plugin in the disposable profile
-for all five sessions. Omit this option if the source profile already loads
-ELEGANT. The Stella rejection test requires a profile without ELEGANT.
-
-The observer records the hair plugin and local form ID. Replay checks the
-source headparts, colors, weights, supplied morphs and sliders, and the
-texture, color and intensity of each face layer. Keep the run's `packs/`
-directory alongside `appearances/` for replay. With no option the original
-smoke test runs without either download.

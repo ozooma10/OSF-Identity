@@ -1,0 +1,73 @@
+{
+  "BodyMorphRegionValuesA": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "BrowHairColor": "Brown",
+  "EyeColor": "Brown",
+  "FacialBoneRegionDataA": [
+    {
+      "RegionID": 1,
+      "SlidersA": [
+        {
+          "GroupName": "",
+          "ID": 8,
+          "Value": 0.1
+        }
+      ]
+    }
+  ],
+  "FacialHairColor": "Brown",
+  "FacialMorphSliderDataA": [
+    {
+      "Name": "male_eu_md2_Eyes",
+      "Value": 0.1
+    }
+  ],
+  "HairColor": "Brown",
+  "JewelryColor": "Silver",
+  "MiscHeadPartsA": [],
+  "MorphWeights": {
+    "x": 0.0,
+    "y": 0.2,
+    "z": 0.0
+  },
+  "NPCFormEditorID": "",
+  "PostBlendFaceCustomization": {
+    "LayersA": [
+      {
+        "Intensity": 0.5,
+        "ModulationValue": {
+          "Value": ""
+        },
+        "Name": "Dermaesthetic",
+        "Value": {
+          "Value": "European_Male_Md2_Sk8"
+        }
+      }
+    ]
+  },
+  "RaceFormID": "HumanRace",
+  "Sex": "Male",
+  "SkinTone": 2,
+  "TeethCustomization": "Teeth_Clean",
+  "UniqueHeadPartsA": [
+    "",
+    "Human_Male_Head",
+    "Human_Male_RightEye",
+    "SyntheticMissing_Hair",
+    "",
+    "",
+    "Human_Male_Eyebrow_Stern",
+    "",
+    "",
+    "Human_Male_Teeth",
+    "",
+    "",
+    "Human_Male_LeftEye",
+    "Human_Male_Eyelashes_01_Top"
+  ]
+}

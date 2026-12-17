@@ -1,0 +1,207 @@
+{
+    "AdditionalSliders": {
+        "108": 1e-09,
+        "128": 0.125,
+        "2": 0.25,
+        "4": -0.25
+    },
+    "BodyMorphRegionValues": [
+        0.1,
+        0.2,
+        0.0,
+        0.15,
+        0.05
+    ],
+    "Dependencies": [
+        "Starfield.esm",
+        "ExampleHairMod.esm"
+    ],
+    "EyeColor": "Green",
+    "EyebrowColor": "Brown",
+    "FacialHairColor": "Brown",
+    "Gender": "Female",
+    "HairColor": "Blonde",
+    "HeadPartData": [
+        {
+            "Color": {
+                "a": 0,
+                "b": 0,
+                "g": 0,
+                "r": 0
+            },
+            "Group": "Dermaesthetic",
+            "Intensity": 0.5,
+            "Name": "European_Female_Md1_Sk3",
+            "Texture": "textures/actors/human/faces/chargen/postblenddetails/dermaesthetic/female_eu_md1_sk3_derm_color.dds",
+            "Type": 2,
+            "unk04": 0
+        },
+        {
+            "Color": {
+                "a": 130,
+                "b": 40,
+                "g": 70,
+                "r": 166
+            },
+            "Group": "ComplexionMask1",
+            "Intensity": 0.0703125,
+            "Name": "Freckles_MidFace",
+            "Texture": "textures/actors/human/faces/chargen/postblenddetails/complexion/freckles_midface_mask.dds",
+            "Type": 1,
+            "unk04": 0
+        },
+        {
+            "Color": {
+                "a": 0,
+                "b": 0,
+                "g": 0,
+                "r": 0
+            },
+            "Group": "Complexion1",
+            "Intensity": 0.25,
+            "Name": "Color_Temperature_Pink",
+            "Texture": "textures/actors/human/faces/chargen/postblenddetails/complexion/complexion_colortemperature_pink_color.dds",
+            "Type": 2,
+            "unk04": 0
+        },
+        {
+            "Color": {
+                "a": 128,
+                "b": 90,
+                "g": 80,
+                "r": 180
+            },
+            "Group": "Cheeks1",
+            "Intensity": 0.25,
+            "Name": "Blush_Soft",
+            "Texture": "textures/actors/human/faces/chargen/postblenddetails/cheeks1/testblush02_mask.dds",
+            "Type": 1,
+            "unk04": 0
+        },
+        {
+            "Color": {
+                "a": 128,
+                "b": 90,
+                "g": 80,
+                "r": 180
+            },
+            "Group": "Cheeks2",
+            "Intensity": 0.125,
+            "Name": "Blush_Soft_Small",
+            "Texture": "textures/actors/human/faces/chargen/postblenddetails/cheeks2/testblush02_mask.dds",
+            "Type": 1,
+            "unk04": 0
+        },
+        {
+            "Color": {
+                "a": 128,
+                "b": 70,
+                "g": 60,
+                "r": 170
+            },
+            "Group": "Lipstick1",
+            "Intensity": 0.5,
+            "Name": "Lipstick_Soft",
+            "Texture": "textures/actors/human/faces/chargen/postblenddetails/lipstick1/testlipstick02_mask.dds",
+            "Type": 1,
+            "unk04": 0
+        },
+        {
+            "Color": {
+                "a": 200,
+                "b": 50,
+                "g": 50,
+                "r": 60
+            },
+            "Group": "Eyeshadow1",
+            "Intensity": 0.25,
+            "Name": "Conservative_Eyeshadow_Upper_mask",
+            "Texture": "textures/actors/human/faces/chargen/postblenddetails/eyeshadow1/conservative_eyeshadow_upper_mask.dds",
+            "Type": 1,
+            "unk04": 0
+        },
+        {
+            "Color": {
+                "a": 200,
+                "b": 50,
+                "g": 50,
+                "r": 60
+            },
+            "Group": "Eyeshadow2",
+            "Intensity": 0.125,
+            "Name": "EyeShadow_Lower_02",
+            "Texture": "textures/actors/human/faces/chargen/postblenddetails/eyeshadow2/testeyeshadowlower02_mask.dds",
+            "Type": 1,
+            "unk04": 0
+        },
+        {
+            "Color": {
+                "a": 255,
+                "b": 11,
+                "g": 11,
+                "r": 11
+            },
+            "Group": "Eyeliner1",
+            "Intensity": 0.5,
+            "Name": "Eyeliner_Upper_01",
+            "Texture": "textures/actors/human/faces/chargen/postblenddetails/eyeliner1/testeyelinerupper01_mask.dds",
+            "Type": 1,
+            "unk04": 0
+        },
+        {
+            "Color": {
+                "a": 255,
+                "b": 20,
+                "g": 20,
+                "r": 20
+            },
+            "Group": "Eyeliner2",
+            "Intensity": 0.25,
+            "Name": "EyeLinerConservative_Lower",
+            "Texture": "textures/actors/human/faces/chargen/postblenddetails/eyeliner2/eyelinerconservative_lower_mask.dds",
+            "Type": 1,
+            "unk04": 0
+        }
+    ],
+    "HeadParts": [
+        "ExampleHairMod.esm|801",
+        "ExampleHairMod.esm|802",
+        "Starfield.esm|26EB7",
+        "Starfield.esm|3E2B1",
+        "Starfield.esm|37223",
+        "Starfield.esm|3A289B",
+        "Starfield.esm|12203",
+        "Starfield.esm|3BE58F",
+        "Starfield.esm|12202",
+        "Starfield.esm|640B8",
+        "Starfield.esm|12201",
+        "Starfield.esm|78273"
+    ],
+    "JewelryColor": "Gold",
+    "Morphs": {
+        "1": {
+            "Chin": 0.1,
+            "Eyes": -0.05
+        },
+        "3": {
+            "Forehead": 0.05,
+            "Neck": -0.1
+        }
+    },
+    "Name": "Synthetic_00005983",
+    "Pronoun": 1,
+    "Race": "Starfield.esm|347D",
+    "ShapeBlendData": {
+        "female_eu_md2_Cheeks": 0.25,
+        "female_eu_md2_Mouth": 0.15
+    },
+    "SkinTone": 2,
+    "Teeth": "Teeth_Clean",
+    "Version": 2,
+    "Weight": {
+        "Heavy": 0.2,
+        "Muscular": 0.1,
+        "Thin": 0.3
+    },
+    "unk470": ""
+}

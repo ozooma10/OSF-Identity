@@ -1,12 +1,7 @@
 # No smoke fixtures, high-contrast edits or fallback packs in this session.
-$portraitTargets = [ordered]@{
-    '000124A4' = 'Vel-Sartha'
-    '000124B8' = 'Garm-Bel-Iblis'
-    '000124AD' = 'Ardus-Kaine'
-    '0029A8EB' = 'Davits-Draven'
-}
-$portraitPack = 'starwars-test'
-$portraitExtension = '.npc'
+$portraitTargets = [ordered]@{}
+$portraitPack = 'portrait-pack'
+$portraitExtension = '.json'
 $portraitExtensions = @{}
 $portraitRefs = @{}
 $portraitChargen = @()
@@ -83,60 +78,21 @@ function Add-PortraitDependencies {
 }
 
 function Copy-IdentityPortraits([string]$Root) {
-    if ($PackPortraits) {
-        $dest = Join-Path $Root "$portraitPack\Starfield.esm"
-        $null = [IO.Directory]::CreateDirectory($dest)
-        foreach ($id in $portraitTargets.Keys) {
-            $ext = if ($portraitExtensions.ContainsKey($id)) { $portraitExtensions[$id] } else { $portraitExtension }
-            [IO.File]::Copy((Join-Path $PackPortraits "presets\$id$ext"), (Join-Path $dest "$id$ext"))
-        }
-        if ($portraitChargen.Count) {
-            $cgRoot = Join-Path $script:Run.path 'chargen'
-            $null = [IO.Directory]::CreateDirectory($cgRoot)
-            foreach ($file in $portraitChargen) {
-                $cgDest = Assert-ChildPath $cgRoot (Join-Path $cgRoot $file.relative)
-                $null = [IO.Directory]::CreateDirectory((Split-Path $cgDest -Parent))
-                [IO.File]::Copy($file.source, $cgDest, $false)
-                Assert-Test ((Get-FileHash -LiteralPath $cgDest).Hash -ceq $file.sha256) "Verified chargen $($file.relative)"
-            }
-        }
-        return
-    }
-    $relative = 'starwars-test\Starfield.esm'
-    $src = Join-Path $script:ModRoot "OSF Identity - Star Wars Test\SFSE\Plugins\OSFIdentity\Packs\$relative"
-    $dest = Join-Path $Root $relative
+    $dest = Join-Path $Root "$portraitPack\Starfield.esm"
     $null = [IO.Directory]::CreateDirectory($dest)
     foreach ($id in $portraitTargets.Keys) {
-        $file = Join-Path $src "$id.npc"
-        $expected = if ($id -eq '000124B8') {
-            # Vanilla ponytail and moustache in place of the three missing custom head parts.
-            '0571732E1B3118FAF6C64F6016F66F5DA9E10DB0435F5160A0242B0C17DC4B37'
-        } else {
-            (Get-FileHash -LiteralPath (Join-Path $repoRoot "fixtures\osf-identity\Packs\$relative\$id.npc")).Hash
-        }
-        [IO.File]::Copy($file, (Join-Path $dest "$id.npc"))
-        Assert-Test ((Get-FileHash -LiteralPath (Join-Path $dest "$id.npc")).Hash -ceq $expected) "Verified $id $($portraitTargets[$id])" $expected
+        $ext = if ($portraitExtensions.ContainsKey($id)) { $portraitExtensions[$id] } else { $portraitExtension }
+        [IO.File]::Copy((Join-Path $PackPortraits "presets\$id$ext"), (Join-Path $dest "$id$ext"))
     }
-    if ($DavitsSkinControl) {
-        # Only change the private copy. Vanilla Daniel Blake uses this entry at 50/128.
-        $path = Join-Path $dest '0029A8EB.npc'
-        $preset = Read-JsonFile $path
-        $derm = @($preset.PostBlendFaceCustomization.LayersA | Where-Object Name -eq 'Dermaesthetic')
-        Assert-Test ($derm.Count -eq 1 -and $derm[0].Value.Value -ceq 'African_Female_yo1_Sk6' -and
-            $derm[0].Intensity -eq 21/128) 'Verified the original Davits skin detail'
-        if ($DavitsSkinControl -eq 'Blake') {
-            $derm[0].Value.Value = 'European_Male_Md2_Sk3'
-            $derm[0].Intensity = 50/128
-        } else {
-            foreach ($layer in $preset.PostBlendFaceCustomization.LayersA) {
-                if ($layer.Name -notin 'ComplexionMask2','Lipstick1') { continue }
-                $layer.Intensity = 1.0
-                # Distinct channels so byte reversal turns cyan into warm white and fails both checks.
-                $layer.ModulationValue = @{ Value=''; CustomColorValue=@{Red=0;Green=240;Blue=250;Rough=255} }
-            }
+    if ($portraitChargen.Count) {
+        $cgRoot = Join-Path $script:Run.path 'chargen'
+        $null = [IO.Directory]::CreateDirectory($cgRoot)
+        foreach ($file in $portraitChargen) {
+            $cgDest = Assert-ChildPath $cgRoot (Join-Path $cgRoot $file.relative)
+            $null = [IO.Directory]::CreateDirectory((Split-Path $cgDest -Parent))
+            [IO.File]::Copy($file.source, $cgDest, $false)
+            Assert-Test ((Get-FileHash -LiteralPath $cgDest).Hash -ceq $file.sha256) "Verified chargen $($file.relative)"
         }
-        Write-JsonFile $path $preset
-        $script:Run.davitsSkinControl = $DavitsSkinControl
     }
 }
 
@@ -182,11 +138,9 @@ function Invoke-PortraitSession([string]$Phase) {
                     $startup.Contains("preset winner: base=0x$id target Starfield.esm:$id pack='$portraitPack' preset='$id$ext'")) "Selected $id"
             }
         }
-        if ($PackPortraits) {
-            $n = $portraitTargets.Count
-            Assert-Test (!$startup.Contains('[PackScanner] preset rejected')) 'No preset was rejected'
-            Assert-Test ($startup.Contains("preset selection overview: $n valid, $n winning, 0 shadowed")) "Selected all $n presets"
-        }
+        $n = $portraitTargets.Count
+        Assert-Test (!$startup.Contains('[PackScanner] preset rejected')) 'No preset was rejected'
+        Assert-Test ($startup.Contains("preset selection overview: $n valid, $n winning, 0 shadowed")) "Selected all $n presets"
     }
     if ($LodgePortraits) {
         $null = Invoke-ConsoleCommand 'coc CityNewAtlantisLodgeInt'
@@ -243,20 +197,6 @@ function Invoke-PortraitSession([string]$Phase) {
         Start-Sleep -Milliseconds 2200
         $row.observed = Read-PortraitActor $id
         $row.front = Save-Capture "$Phase-$name"
-        if ($DavitsSkinControl -and $id -eq '0029A8EB') {
-            if ($DavitsSkinControl -eq 'Blake') {
-                $derm = @($row.observed.appearance.layers | Where-Object category -eq 'Dermaesthetic')
-                Assert-Test ($derm.Count -eq 1 -and $derm[0].name -ceq 'European_Male_Md2_Sk3' -and
-                    $derm[0].intensity -eq 50) 'Observed Daniel Blake skin detail on Davits'
-            } else {
-                $cyan = @($row.observed.appearance.layers | Where-Object {
-                    $_.category -in 'ComplexionMask2','Lipstick1' -and $_.intensity -eq 128 -and
-                    ($_.color -join ',') -eq '255,250,240,0'
-                })
-                Assert-Test ($cyan.Count -eq 2) 'Observed cyan stubble and lip layer values'
-            }
-            $row.repeat = Save-Capture 'control-repeat'
-        }
         $null = Invoke-ConsoleCommand "$ref.setangle z 210"
         Start-Sleep -Milliseconds 850
         $row.angle = Save-Capture "$Phase-$name-angle"
@@ -275,37 +215,10 @@ function Invoke-PortraitSession([string]$Phase) {
     Stop-TestGame
 }
 
-function Measure-IdentityTint([string]$Path) {
-    # Only for the bright, fixed-camera Davits fixture. Sample the lower
-    # face, allowing some horizontal movement. Exclude the jacket and sky.
-    Add-Type -AssemblyName System.Drawing
-    $shot = [Drawing.Bitmap]::new($Path)
-    try {
-        $samples = $cyan = 0
-        for ($y = [int]($shot.Height * .33); $y -lt $shot.Height * .49; $y += 3) {
-            for ($x = [int]($shot.Width * .41); $x -lt $shot.Width * .59; $x += 3) {
-                $color = $shot.GetPixel($x,$y)
-                if ([math]::Min([int]$color.G,[int]$color.B) - [int]$color.R -gt 12) { $cyan++ }
-                $samples++
-            }
-        }
-        return @{samples=$samples; cyan=$cyan; fraction=$cyan / $samples}
-    } finally { $shot.Dispose() }
-}
-
 function Invoke-IdentityPortraits {
     Set-IniValue $prefsIni 'Display' 'bDynamicResolutionEnabled' '0'
-    if (!$DavitsSkinControl) { Invoke-PortraitSession baseline }
+    Invoke-PortraitSession baseline
     Invoke-PortraitSession active
-    if ($DavitsSkinControl -eq 'Tint') {
-        $script:Run.tintPixels = @{}
-        foreach ($name in 'active-Davits-Draven','control-repeat') {
-            $sample = Measure-IdentityTint (Join-Path $script:Run.path "$name.png")
-            $script:Run.tintPixels[$name] = $sample
-            Assert-Test ($sample.fraction -ge .005) "Rendered cyan tint in $name" $sample
-        }
-    }
-    if ($DavitsSkinControl) { return }
     $json = & python -B (Join-Path $script:Run.path 'runtime\portraits.py') $script:Run.path
     $code = $LASTEXITCODE
     if (!$json -or $code -notin 0,1) { throw '[blocked] Incomplete portrait comparison.' }

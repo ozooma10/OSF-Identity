@@ -134,7 +134,7 @@ int main(const int a_argc, char* a_argv[])
     auto charGenCompositeResult = NA::LoadPreset(charGenFixtures / "Sarah.npc");
 
     const auto charGenJsonFixture = std::filesystem::path{
-        "fixtures/osf-identity/Packs/lovely-companions/Starfield.esm/00005983.json" };
+        "fixtures/osf-identity/Packs/osf.identity-chargen-smoke/Starfield.esm/00005983.json" };
     auto charGenJsonResult = NA::LoadPreset(charGenJsonFixture);
 
     auto* baseline = RequirePreset(baselineResult, "CK Baseline.npc decodes");
@@ -168,13 +168,13 @@ int main(const int a_argc, char* a_argv[])
           "CharGen JSON identity dependency and plugin-local race fields decode");
     Check(charGenJson->bodyMorphRegionValues.size() == 5 &&
               charGenJson->headPartForms.size() == 12 &&
-              charGenJson->facialMorphSliders.size() == 12 &&
-              charGenJson->facialBoneRegions.size() == 10 && charGenJsonBoneSliders == 88 &&
+              charGenJson->facialMorphSliders.size() == 2 &&
+              charGenJson->facialBoneRegions.size() == 3 && charGenJsonBoneSliders == 8 &&
               charGenJson->postBlendLayers.size() == 10,
           "CharGen JSON complete appearance sections normalize into the runtime model");
-    Check(charGenJson->morphWeights.x == 0.0005993153317831457 &&
-              charGenJson->morphWeights.y == 0.0 &&
-              charGenJson->morphWeights.z == 0.0027707500848919153,
+    Check(charGenJson->morphWeights.x == 0.3 &&
+              charGenJson->morphWeights.y == 0.1 &&
+              charGenJson->morphWeights.z == 0.2,
           "CharGen Thin Muscular Heavy weights map to runtime thin muscular fat axes");
     const auto* charGenJsonComplexion = FindTint(*charGenJson, "ComplexionMask1");
     const auto* charGenJsonEyeliner = FindTint(*charGenJson, "Eyeliner1");
@@ -350,11 +350,11 @@ int main(const int a_argc, char* a_argv[])
           "malformed CharGen JSON plugin-local form reference rejected");
 
     jsonModified = charGenJsonText;
-    Check(ReplaceOnce(jsonModified, R"("102": 0.10000000149011612)", R"("0": 0.10000000149011612)") && RejectsCharGenJson(jsonModified),
+    Check(ReplaceOnce(jsonModified, R"("128": 0.125)", R"("0": 0.125)") && RejectsCharGenJson(jsonModified),
           "zero CharGen additional-slider ID rejected before runtime normalization");
 
     jsonModified = charGenJsonText;
-    Check(ReplaceOnce(jsonModified, R"("Intensity": 0.2421875)", R"("Intensity": 0.24)") && RejectsCharGenJson(jsonModified),
+    Check(ReplaceOnce(jsonModified, R"("Intensity": 0.0703125)", R"("Intensity": 0.24)") && RejectsCharGenJson(jsonModified),
           "non-quantized CharGen JSON tint intensity rejected");
 
     jsonModified = charGenJsonText;

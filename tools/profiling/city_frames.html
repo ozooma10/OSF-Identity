@@ -62,7 +62,7 @@ const ids=modes.map(mode=>data.runs.flatMap((r,i)=>r.condition===mode?[i]:[]));
 $('emptyInfo').hidden=!modes.includes('Empty');
 $('offInfo').hidden=!modes.includes('Off');
 $('vanillaInfo').hidden=!modes.includes('Vanilla');
-$('preset').textContent=data.runs[0].config.crowdTemplate==='000124A4'?'Stella':'the high-contrast Star Wars preset';
+$('preset').textContent='the high-contrast synthetic preset';
 $('keys').innerHTML=modes.map(m=>'<span class="'+m.toLowerCase()+'">● '+m+'</span>').join('')+'<small>Lower is better · ms</small>';
 for(let i=0;i<ids[0].length;i++) pair.add(new Option('Trial '+(i+1),i));
 function draw(){

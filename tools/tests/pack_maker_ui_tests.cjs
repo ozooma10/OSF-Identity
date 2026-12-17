@@ -138,7 +138,7 @@ async function run() {
   fs.mkdirSync(profileDir, { recursive: true });
 
   // Prepare real & synthetic test inputs
-  const sarahJsonPath = path.join(repoRoot, "fixtures", "osf-identity", "Packs", "lovely-companions", "Starfield.esm", "00005983.json");
+  const sarahJsonPath = path.join(repoRoot, "fixtures", "osf-identity", "Packs", "osf.identity-chargen-smoke", "Starfield.esm", "00005983.json");
   const andrejaNpcPath = path.join(repoRoot, "fixtures", "osf-identity", "Packs", "osf.identity-companion-smoke", "Starfield.esm", "000059A7.npc");
   const sarahBytes = fs.readFileSync(sarahJsonPath);
   const andrejaBytes = fs.readFileSync(andrejaNpcPath);
@@ -397,7 +397,7 @@ async function run() {
     await cdp.eval("document.getElementById('tab-log').click()");
     const sampleLog = [
       "[08:28:12.499] [54312] [I] OSF Identity v1.0.0.0",
-      "[08:28:49.410] [11372] [W] [PackScanner] preset rejected: preset='Hana/Starfield.esm/00005983.json' unresolved dependency field='Dependencies' value='IDG_Elegant_HairCollection.esm' code='plugin_not_loaded' detail='required CharGen JSON plugin is not loaded'",
+      "[08:28:49.410] [11372] [W] [PackScanner] preset rejected: preset='Sarah_Alt/Starfield.esm/00005983.json' unresolved dependency field='Dependencies' value='ExampleHairMod.esm' code='plugin_not_loaded' detail='required CharGen JSON plugin is not loaded'",
       "[08:28:49.420] [11372] [I] [PackScanner] preset selection overview: 2 valid, 1 winning, 1 shadowed",
       "[08:28:49.422] [11372] [I] [PackScanner] preset loser: base=0x000059A7 target Starfield.esm:000059A7 pack='Z_Andreja' preset='Z_Andreja/Starfield.esm/000059A7.npc' is shadowed by alphabetically earlier pack='A_Andreja' preset='A_Andreja/Starfield.esm/000059A7.npc'",
       "[08:28:49.431] [11372] [I] [PackScanner] startup scan complete; overlay runtime armed",
@@ -411,7 +411,7 @@ async function run() {
     const logUi = await cdp.eval("document.getElementById('log-results').innerText");
     assert.match(logUi, /Sarah Morgan/);
     assert.match(logUi, /Andreja/);
-    assert.match(logUi, /IDG_Elegant_HairCollection\.esm/);
+    assert.match(logUi, /ExampleHairMod\.esm/);
     assert.match(logUi, /A_Andreja/);
     assert.match(logUi, /Runtime Warnings \(1\)/);
     assert.match(logUi, /Release builds log the total active winner count/);
@@ -503,12 +503,12 @@ async function run() {
     await cdp.eval("document.querySelector('[data-headpart-remove]').click()");
     await cdp.eval("document.querySelector('[data-headpart-remove]').click()");
     const afterHpRemove = await cdp.eval("document.querySelector('.preset-card').innerText");
-    assert.doesNotMatch(afterHpRemove, /Starfield_Hair\+Beards_Z\.esm/, "Removing all mod headparts must prune dependency warning");
+    assert.doesNotMatch(afterHpRemove, /ExampleHairMod\.esm/, "Removing all mod headparts must prune dependency warning");
 
     // Strip zero extra slider first, then strip all extra sliders
     await cdp.eval("document.querySelector('[data-strip-sliders=\"zero\"]').click()");
     const afterZeroStrip = await cdp.eval("document.querySelector('.preset-card').innerText");
-    assert.match(afterZeroStrip, /Needs extra face sliders \(11\)/);
+    assert.match(afterZeroStrip, /Needs extra face sliders \(1\)/);
     await cdp.eval("document.querySelector('[data-strip-sliders=\"all\"]').click()");
     const afterAllStrip = await cdp.eval("document.querySelector('.preset-card').innerText");
     assert.doesNotMatch(afterAllStrip, /Needs extra face sliders/);
@@ -625,18 +625,18 @@ async function run() {
     const auditBeforeFilter = await cdp.eval("document.getElementById('pack-audit').innerText");
     assert.match(auditBeforeFilter, /Used by: only Sarah Morgan/);
 
-    await cdp.eval("document.querySelector('[data-audit-filter-key=\"plugin:starfield_hair+beards_z.esm\"]').click()");
+    await cdp.eval("document.querySelector('[data-audit-filter-key=\"plugin:examplehairmod.esm\"]').click()");
     const afterDepFilter = await cdp.eval(`(() => ({
       visibleCards: document.querySelectorAll('.preset-card').length,
       cardText: document.querySelector('.preset-card').innerText,
       activeChip: document.querySelector('[data-active-dep-filter]')?.innerText || ''
     }))()`);
-    assert.equal(afterDepFilter.visibleCards, 1, "Dependency filter must show only the 1 preset requiring Starfield_Hair+Beards_Z.esm");
+    assert.equal(afterDepFilter.visibleCards, 1, "Dependency filter must show only the 1 preset requiring ExampleHairMod.esm");
     assert.match(afterDepFilter.cardText, /Sarah Morgan/);
-    assert.match(afterDepFilter.activeChip, /Starfield_Hair\+Beards_Z\.esm/);
+    assert.match(afterDepFilter.activeChip, /ExampleHairMod\.esm/);
 
     // Clear dependency filter
-    await cdp.eval("document.querySelector('[data-audit-filter-key=\"plugin:starfield_hair+beards_z.esm\"]').click()");
+    await cdp.eval("document.querySelector('[data-audit-filter-key=\"plugin:examplehairmod.esm\"]').click()");
 
     // Status filter tabs (Errors -> 1, Ready -> 2, All -> 3) & focus-stable roster search
     await cdp.eval("document.querySelector('[data-roster-filter=\"errors\"]').click()");
@@ -667,14 +667,14 @@ async function run() {
     // Editable Nexus URLs in sidebar update BBCode live without losing focus & reject unsafe schemes
     await cdp.eval("document.getElementById('dep-links-details').open = true");
     const depUrlTest = await cdp.eval(`(() => {
-      const inp = document.querySelector('[data-dep-url-key="plugin:starfield_hair+beards_z.esm"]');
+      const inp = document.querySelector('[data-dep-url-key="plugin:examplehairmod.esm"]');
       inp.value = 'javascript:alert(1)';
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       const badFlagged = inp.classList.contains('url-invalid');
       const bbBad = document.getElementById('bbcode-preview').textContent;
       inp.value = 'https://www.nexusmods.com/starfield/mods/8364';
       inp.dispatchEvent(new Event('input', { bubbles: true }));
-      const sameNode = document.querySelector('[data-dep-url-key="plugin:starfield_hair+beards_z.esm"]') === inp;
+      const sameNode = document.querySelector('[data-dep-url-key="plugin:examplehairmod.esm"]') === inp;
       const okCleared = !inp.classList.contains('url-invalid');
       const bbGood = document.getElementById('bbcode-preview').textContent;
       return { badFlagged, bbBad, sameNode, okCleared, bbGood };
@@ -683,7 +683,7 @@ async function run() {
     assert.doesNotMatch(depUrlTest.bbBad, /javascript:/);
     assert.equal(depUrlTest.sameNode, true, "Dependency URL input must remain mounted while typing");
     assert.equal(depUrlTest.okCleared, true);
-    assert.match(depUrlTest.bbGood, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/8364\]\[font=Courier New\]Starfield_Hair\+Beards_Z\.esm\[\/font\]\[\/url\]/);
+    assert.match(depUrlTest.bbGood, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/8364\]\[font=Courier New\]ExampleHairMod\.esm\[\/font\]\[\/url\]/);
 
     // Narrow viewport overflow check with Compact View + Dependency Links open
     for (const width of [1440, 820, 375]) {
@@ -797,9 +797,9 @@ async function run() {
     await loadFreshPage();
 
     const chargenDistZip = await zipMod.createZip([
-      { name: "SFSE/Plugins/Chargen/Presets/Lovely Sarah.json", data: sarahBytes }
+      { name: "SFSE/Plugins/Chargen/Presets/Example Sarah.json", data: sarahBytes }
     ]);
-    const chargenDistZipPath = path.join(tmpDir, "Lovely_Companions_CharGen.zip");
+    const chargenDistZipPath = path.join(tmpDir, "Example_Companions_CharGen.zip");
     fs.writeFileSync(chargenDistZipPath, chargenDistZip);
 
     await setInputFiles("#file-input", [chargenDistZipPath]);
@@ -831,11 +831,11 @@ async function run() {
         refData: refEntry ? refEntry.data : ''
       };
     })()`);
-    assert.equal(distState.refInputVal, "Lovely Sarah.json");
+    assert.equal(distState.refInputVal, "Example Sarah.json");
     assert.match(distState.treePreview, /Starfield\.esm\/00005983\.ref/);
     assert.match(distState.auditText, /Original CharGenMenu preset mod/);
     assert.match(distState.refName, /Starfield\.esm\/00005983\.ref$/);
-    assert.equal(distState.refData, "Lovely Sarah.json\n");
+    assert.equal(distState.refData, "Example Sarah.json\n");
 
     // Invalid reference path blocks export and shows inline error
     await cdp.eval(`(() => {
@@ -849,9 +849,9 @@ async function run() {
     // Reopen a .ref Distribution Pack ZIP cleanly
     await loadFreshPage();
     const reopenRefZip = await zipMod.createZip([
-      { name: "SFSE/Plugins/OSFIdentity/Packs/Lovely_Dist/Starfield.esm/00005983.ref", data: "Lovely Sarah.json\n" }
+      { name: "SFSE/Plugins/OSFIdentity/Packs/Example_Dist/Starfield.esm/00005983.ref", data: "Example Sarah.json\n" }
     ]);
-    const reopenRefZipPath = path.join(tmpDir, "Lovely_Dist.zip");
+    const reopenRefZipPath = path.join(tmpDir, "Example_Dist.zip");
     fs.writeFileSync(reopenRefZipPath, reopenRefZip);
     await setInputFiles("#file-input", [reopenRefZipPath]);
     await waitForEval("document.querySelectorAll('.preset-card').length === 1 && !document.getElementById('download-btn').disabled");
@@ -861,8 +861,8 @@ async function run() {
       distDisabled: document.getElementById('dist-toggle').disabled,
       distChecked: document.getElementById('dist-toggle').checked
     }))()`);
-    assert.equal(reopenedRefState.packName, "Lovely_Dist");
-    assert.equal(reopenedRefState.refVal, "Lovely Sarah.json");
+    assert.equal(reopenedRefState.packName, "Example_Dist");
+    assert.equal(reopenedRefState.refVal, "Example Sarah.json");
     assert.equal(reopenedRefState.distDisabled, true);
     assert.equal(reopenedRefState.distChecked, true);
     console.log("PASS UI Distribution Pack (.ref) export, validation, and round-trip reopen");

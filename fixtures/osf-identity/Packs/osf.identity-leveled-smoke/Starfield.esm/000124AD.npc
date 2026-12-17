@@ -1,0 +1,218 @@
+{
+  "BodyMorphRegionValuesA": [
+    0.0,
+    0.1,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "BrowHairColor": "Brown",
+  "EyeColor": "Brown",
+  "FacialBoneRegionDataA": [
+    {
+      "RegionID": 1,
+      "SlidersA": [
+        {
+          "GroupName": "",
+          "ID": 8,
+          "Value": 0.1
+        },
+        {
+          "GroupName": "",
+          "ID": 10,
+          "Value": -0.1
+        }
+      ]
+    }
+  ],
+  "FacialHairColor": "Brown",
+  "FacialMorphSliderDataA": [
+    {
+      "Name": "male_eu_md2_Eyes",
+      "Value": 0.2
+    }
+  ],
+  "HairColor": "Brown",
+  "JewelryColor": "Silver",
+  "MiscHeadPartsA": [],
+  "MorphWeights": {
+    "x": 0.1,
+    "y": 0.2,
+    "z": 0.1
+  },
+  "NPCFormEditorID": "",
+  "PostBlendFaceCustomization": {
+    "LayersA": [
+      {
+        "Intensity": 0.5,
+        "ModulationValue": {
+          "Value": ""
+        },
+        "Name": "Dermaesthetic",
+        "Value": {
+          "Value": "European_Male_Md2_Sk8"
+        }
+      },
+      {
+        "Intensity": 0.25,
+        "ModulationValue": {
+          "Value": "Liver_Spots"
+        },
+        "Name": "ComplexionMask1",
+        "Value": {
+          "Value": "Veins"
+        }
+      },
+      {
+        "Intensity": 0.25,
+        "ModulationValue": {
+          "Value": ""
+        },
+        "Name": "Complexion1",
+        "Value": {
+          "Value": "Crevice_Complexion_Warm"
+        }
+      },
+      {
+        "Intensity": 0.25,
+        "ModulationValue": {
+          "Value": ""
+        },
+        "Name": "Complexion2",
+        "Value": {
+          "Value": "Color_Temperature_Warm"
+        }
+      },
+      {
+        "Intensity": 0.25,
+        "ModulationValue": {
+          "Value": "Berry_Dark"
+        },
+        "Name": "Cheeks1",
+        "Value": {
+          "Value": "Blush"
+        }
+      },
+      {
+        "Intensity": 0.125,
+        "ModulationValue": {
+          "Value": "Berry_Dark"
+        },
+        "Name": "Cheeks2",
+        "Value": {
+          "Value": "Blush_Upper"
+        }
+      },
+      {
+        "Intensity": 0.5,
+        "ModulationValue": {
+          "Value": "Red"
+        },
+        "Name": "Lipstick1",
+        "Value": {
+          "Value": "LipStain_Top"
+        }
+      },
+      {
+        "Intensity": 0.5,
+        "ModulationValue": {
+          "Value": "Red_Dark"
+        },
+        "Name": "Lipstick2",
+        "Value": {
+          "Value": "LipStain_Bottom"
+        }
+      },
+      {
+        "Intensity": 0.25,
+        "ModulationValue": {
+          "Value": "Clay"
+        },
+        "Name": "Eyeshadow1",
+        "Value": {
+          "Value": "EyeShadow_Upper_01"
+        }
+      },
+      {
+        "Intensity": 0.125,
+        "ModulationValue": {
+          "Value": "Clay"
+        },
+        "Name": "Eyeshadow2",
+        "Value": {
+          "Value": "EyeShadow_Lower_02"
+        }
+      },
+      {
+        "Intensity": 0.25,
+        "ModulationValue": {
+          "Value": "Black"
+        },
+        "Name": "Eyeliner1",
+        "Value": {
+          "Value": "Eyeliner_Upper_01"
+        }
+      },
+      {
+        "Intensity": 0.125,
+        "ModulationValue": {
+          "Value": "Black"
+        },
+        "Name": "Eyeliner2",
+        "Value": {
+          "Value": "Eyeliner_Lower_01"
+        }
+      },
+      {
+        "Intensity": 0.25,
+        "ModulationValue": {
+          "Value": ""
+        },
+        "Name": "ColorlessAccents1",
+        "Value": {
+          "Value": "Accents_FullfaceMom_Wrinkles"
+        }
+      },
+      {
+        "Intensity": 0.25,
+        "ModulationValue": {
+          "Value": ""
+        },
+        "Name": "ColorlessAccents2",
+        "Value": {
+          "Value": "Accents_ChinCleft"
+        }
+      },
+      {
+        "Intensity": 0.125,
+        "ModulationValue": {
+          "Value": "Black"
+        },
+        "Name": "ComplexionMask2",
+        "Value": {
+          "Value": "Moles_Cheek_L"
+        }
+      }
+    ]
+  },
+  "RaceFormID": "HumanRace",
+  "Sex": "Male",
+  "SkinTone": 2,
+  "TeethCustomization": "Teeth_Clean",
+  "UniqueHeadPartsA": [
+    "",
+    "Human_Male_Head",
+    "Human_Male_RightEye",
+    "Human_Male_Hair_Messy_Bob",
+    "",
+    "",
+    "Human_Male_Eyebrow_Stern",
+    "",
+    "",
+    "Human_Male_Teeth",
+    "",
+    "",
+    "Human_Male_LeftEye",
+    "Human_Male_Eyelashes_01_Top"
+  ]
+}

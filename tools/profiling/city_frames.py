@@ -10,18 +10,17 @@ from statistics import fmean, median
 import struct
 
 from tools.runtime.performance import require
-from tools.runtime import city_preset, nexus
+from tools.runtime import city_preset
 
 WINDOWS = {"ambient": 15, "spawn": 5, "crowded": 25}
 FRAME = struct.Struct("<qiI")
 REVIEW_PERCENT = 5
 CELL = 0x71D5A
 ORIGINAL = "000124AD"
-STELLA = "000124A4"
 
 
 def crowd_pack(target, extension):
-    return f"03-starwars\\Starfield.esm\\{target}.{extension}"
+    return f"03-leveled-npc\\Starfield.esm\\{target}.{extension}"
 
 
 def digest(data):
@@ -70,10 +69,10 @@ def capture(folder):
             "Incomplete run or cleanup")
     require(run["scenario"] == "IdentityNeon" and run["id"] == meta["run"] and
             session["sessionId"] == meta["session"] and session["processStartFileTime"] == meta["processStart"]
-            and meta["schema"] == 1 and meta["sarahPreset"] == "Stella", "Wrong session, fixture or schema")
+            and meta["schema"] == 1 and meta["sarahPreset"] == "Smoke", "Wrong session, fixture or schema")
     mode = meta["city"]
     target = meta.get("crowdTemplate", ORIGINAL)
-    require(target in (ORIGINAL, STELLA), "Unexpected crowd template")
+    require(target == ORIGINAL, "Unexpected crowd template")
     enabled = mode in ("Vanilla", "On")
     loaded = mode != "Off"
     release = run["release"]["dll"]
@@ -81,8 +80,6 @@ def capture(folder):
             and digest((folder / "OSF Identity.dll").read_bytes()) == release, "Wrong release or condition")
     config = {k: meta[k] for k in ("machine", "fixture", "prefs", "observer", "frameDll", "frequency")}
     config.update(dll=release, runtime=session["gameVersion"], harness=session["buildIdentity"])
-    if target == STELLA:
-        config["crowdTemplate"] = target
     seeds = [f for f in read("fixture.json")["files"] if f["name"].lower().endswith(".sfs")]
     require(len(seeds) == 1 and seeds[0]["sha256"] == meta["fixture"], "Wrong save")
     packs = {}
@@ -110,22 +107,16 @@ def capture(folder):
     expected = "city loaded the verified OSF Identity.dll" if loaded else "city has no Identity framework loaded"
     require(expected in passed and "No stress clones in initial crowd" in passed, "Missing condition check")
     if enabled:
-        require("Seven winning assignments including Stella" in passed, "Stella selection missing")
+        require("Seven winning assignments armed" in passed, "Active pack selection missing")
         log = (folder / "logs/OSF Identity.log").read_text(encoding="utf-8-sig")
         require("startup scan complete; overlay runtime armed" in log and
                 "startup apply complete: ready=1 awaitingAVM=6 failed=0" in log,
                 "Missing active runtime evidence")
     if mode == "Vanilla":
-        preset = city_preset.encode(appearance, "Male" if target == ORIGINAL else "Female")
+        preset = city_preset.encode(appearance, "Male")
         expected = digest(json.dumps(preset, sort_keys=True, allow_nan=False).encode())
         require("Generated faces match the vanilla reference" in passed and
                 packs.get(crowd_pack(target, "json")) == expected, "Wrong vanilla preset or face")
-    elif target == STELLA and enabled:
-        preset = nexus.load_staged(folder / "packs")["Stella"]
-        observed = spawn["clones"][0]["appearance"]
-        require(packs.get(crowd_pack(target, "json")) == nexus.PRESETS["Stella"][3].upper() and
-                not nexus.compare_preset(preset, observed, face_source=int(target, 16)),
-                "Stella does not match the observed crowd")
     if mode == "Empty":
         log = (folder / "logs/OSF Identity.log").read_text(encoding="utf-8-sig")
         require("Zero assignments and inactive overlay runtime" in passed and
@@ -185,7 +176,7 @@ def compare(runs):
     target = config.get("crowdTemplate", ORIGINAL)
     for mode, rows in groups.items():
         expected = config
-        if mode == "Vanilla" or (target == STELLA and mode == "On"):
+        if mode == "Vanilla":
             # Only the stress template can change. Hold Sarah and all other assignments fixed.
             packs = dict(config["packs"])
             require(packs.pop(crowd_pack(target, "npc"), None) and crowd_pack(target, "json") not in packs,
@@ -240,7 +231,7 @@ def report(data):
     paired = len(modes) == 2
     count = len(data["runs"]) // len(modes)
     target = data["runs"][0]["config"].get("crowdTemplate", ORIGINAL)
-    preset = "Stella" if target == STELLA else "the high-contrast Star Wars preset"
+    preset = "the high-contrast synthetic preset"
     lines = ["# Neon Core frame times", "", f"{count} launches per condition, same scene. "
              f"On applies {preset} to 24 copies of template {target}.", ""]
     if "Off" in modes:
