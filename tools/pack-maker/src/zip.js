@@ -272,12 +272,13 @@
         hasFomod = true;
         continue;
       }
-      if (!lower.endsWith(".json") && !lower.endsWith(".npc")) continue;
+      if (!lower.endsWith(".json") && !lower.endsWith(".npc") && !lower.endsWith(".ref")) continue;
       // Ignore common non-preset metadata JSONs inside archives
       const base = entryName.split("/").pop();
       const baseLower = base.toLowerCase();
       if (baseLower === "manifest.json" || baseLower === "package.json" || baseLower === "metadata.json") continue;
-      if (uncompSize === 0 || uncompSize > 32 * 1024 * 1024) continue;
+      const maxSize = lower.endsWith(".ref") ? 4096 : 32 * 1024 * 1024;
+      if (uncompSize === 0 || uncompSize > maxSize) continue;
 
       if (localOff + 30 > bytes.byteLength || view.getUint32(localOff, true) !== 0x04034b50) {
         throw new Error(`Invalid local header for ZIP member "${entryName}".`);
@@ -306,7 +307,8 @@
         entryPath: entryName,
         fileName: base,
         bytes: raw,
-        packInfo: parseIdentityPackEntryPath(entryName)
+        packInfo: parseIdentityPackEntryPath(entryName),
+        charGenRefPath: parseCharGenPresetEntryPath(entryName)
       });
     }
 
@@ -318,11 +320,22 @@
     return res.presets;
   }
 
+  function parseCharGenPresetEntryPath(entryPath) {
+    const norm = String(entryPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+    const m = norm.match(/(?:^|\/)sfse\/plugins\/chargen\/presets\/(.+\.(?:json|npc))$/i);
+    if (!m) return null;
+    const rel = m[1];
+    if (rel.split("/").some(seg => !seg || seg === "." || seg === "..")) {
+      return null;
+    }
+    return rel;
+  }
+
   function parseIdentityPackEntryPath(entryPath) {
     const norm = String(entryPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
-    // Match SFSE/Plugins/OSFIdentity/Packs/<Pack>/<Plugin.esm>/<HexFormID>.<json|npc>
+    // Match SFSE/Plugins/OSFIdentity/Packs/<Pack>/<Plugin.esm>/<HexFormID>.<json|npc|ref>
     // with any optional leading Data/ or wrapper mod folder (e.g. MO2 mod folders & Nexus ZIPs).
-    const fullMatch = norm.match(/(?:^|\/)sfse\/plugins\/osfidentity\/packs\/([^/]+)\/([^/]+\.(?:esm|esp|esl))\/([0-9a-f]{1,8})\.(json|npc)$/i);
+    const fullMatch = norm.match(/(?:^|\/)sfse\/plugins\/osfidentity\/packs\/([^/]+)\/([^/]+\.(?:esm|esp|esl))\/([0-9a-f]{1,8})\.(json|npc|ref)$/i);
     if (fullMatch) {
       const fid = parseInt(fullMatch[3], 16);
       if (Number.isFinite(fid) && fid > 0 && fid <= 0x00ffffff) {
@@ -334,8 +347,8 @@
         };
       }
     }
-    // Also match loose folder drops: <Pack>/<Plugin.esm>/<HexFormID>.<json|npc>
-    const shortMatch = norm.match(/^([^/]+)\/([^/]+\.(?:esm|esp|esl))\/([0-9a-f]{1,8})\.(json|npc)$/i);
+    // Also match loose folder drops: <Pack>/<Plugin.esm>/<HexFormID>.<json|npc|ref>
+    const shortMatch = norm.match(/^([^/]+)\/([^/]+\.(?:esm|esp|esl))\/([0-9a-f]{1,8})\.(json|npc|ref)$/i);
     if (shortMatch) {
       const fid = parseInt(shortMatch[3], 16);
       if (Number.isFinite(fid) && fid > 0 && fid <= 0x00ffffff) {
@@ -350,7 +363,7 @@
     return null;
   }
 
-  const api = { crc32, createZip, extractPackArchive, extractPresetsFromZip, parseIdentityPackEntryPath };
+  const api = { crc32, createZip, extractPackArchive, extractPresetsFromZip, parseIdentityPackEntryPath, parseCharGenPresetEntryPath };
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

@@ -1111,6 +1111,46 @@ details.advanced summary {
   color: var(--err);
 }
 
+.ref-path-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(189, 167, 237, 0.28);
+  background: rgba(149, 112, 209, 0.08);
+}
+
+.ref-path-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ref-path-prefix {
+  font-family: var(--mono);
+  font-size: 11.4px;
+  color: var(--sub);
+  white-space: nowrap;
+}
+
+.ref-path-input {
+  flex: 1 1 200px;
+  min-width: 140px;
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 5px 8px;
+}
+
+.ref-path-input.ref-invalid {
+  border-color: var(--err-line);
+}
+
+.ref-path-err {
+  margin-top: 4px;
+  font-size: 11.4px;
+  color: var(--err);
+}
+
 /* Multi-NPC Roster Toolbar & Compact Rows */
 .roster-toolbar {
   margin-top: 12px;

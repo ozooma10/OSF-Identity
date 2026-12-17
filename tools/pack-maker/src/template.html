@@ -40,9 +40,9 @@
 
           <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop preset files or existing pack ZIP">
             <div>
-              <p class="dropzone-title">Drop CharGenMenu <code>.json</code>, CK <code>.npc</code>, or a <code>.zip</code> pack / Nexus preset</p>
+              <p class="dropzone-title">Drop CharGenMenu <code>.json</code>, CK <code>.npc</code>, <code>.ref</code> pointer, or a <code>.zip</code> pack / Nexus preset</p>
               <p class="dropzone-sub">Drop one preset or a whole batch. Drop an existing OSF Identity pack <code>.zip</code> to reopen and edit it.</p>
-              <p class="dropzone-tip">CharGenMenu saves exported presets in <code>Data\SFSE\Plugins\CharGenMenu\Presets\</code></p>
+              <p class="dropzone-tip">CharGenMenu presets live in <code>Data\SFSE\Plugins\Chargen\Presets\</code></p>
             </div>
             <div class="dropzone-actions">
               <button type="button" id="browse-btn" class="btn btn-primary">Choose Files…</button>
@@ -50,7 +50,7 @@
             </div>
           </div>
 
-          <input id="file-input" class="sr-only" type="file" accept=".json,.npc,.zip,.7z,.rar,.esm,.esp,.esl,.strings,.log" multiple>
+          <input id="file-input" class="sr-only" type="file" accept=".json,.npc,.ref,.zip,.7z,.rar,.esm,.esp,.esl,.strings,.log" multiple>
           <input id="folder-input" class="sr-only" type="file" webkitdirectory directory multiple>
           <input id="plugin-input" class="sr-only" type="file" accept=".esm,.esp,.esl,.strings" multiple>
 
@@ -114,6 +114,14 @@
               <input id="pack-summary" class="input" type="text" placeholder="Optional one-line summary for README &amp; Nexus">
             </div>
           </details>
+
+          <div class="fomod-option" id="dist-option-box">
+            <label class="toggle-label fomod-toggle-label" for="dist-toggle">
+              <input type="checkbox" id="dist-toggle">
+              <span>Distribution Pack (reference CharGen presets)</span>
+            </label>
+            <div id="dist-hint" class="fomod-hint">Exports tiny <code>.ref</code> pointers to <code>Data\SFSE\Plugins\Chargen\Presets\</code> instead of copying preset files — no asset redistribution and updates carry forward.</div>
+          </div>
 
           <div class="fomod-option" id="fomod-option-box">
             <label class="toggle-label fomod-toggle-label" for="fomod-toggle">

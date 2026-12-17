@@ -650,6 +650,102 @@ async function run() {
   assert.equal(bridge.summarizeTextureStatus("found_loose").cls, "ok");
   assert.equal(bridge.summarizeTextureStatus("not_found_loose").cls, "warn");
   console.log("PASS MO2 loopback bridge client (origin gating, token stripping, base64, status badges)");
+
+  // 17. Distribution packs (.ref validation, ZIP CharGen preset detection, FOMOD/README/BBCode, Log Inspector)
+  assert.deepEqual(validator.validateReferencePath("\uFEFFLovely Sarah.json\r\n"), {
+    ok: true,
+    path: "Lovely Sarah.json",
+    fileName: "Lovely Sarah.json",
+    targetFormat: "json"
+  });
+  assert.deepEqual(validator.validateReferencePath("Sub\\Lovely Andreja.npc"), {
+    ok: true,
+    path: "Sub/Lovely Andreja.npc",
+    fileName: "Lovely Andreja.npc",
+    targetFormat: "npc"
+  });
+  for (const badRef of ["", "  \n", "../escape.json", "/abs.json", "C:\\abs.json", "a.json\nb.json", "chain.ref", "readme.txt", "sub//a.json"]) {
+    assert.equal(validator.validateReferencePath(badRef).ok, false, `Expected invalid reference: ${JSON.stringify(badRef)}`);
+  }
+
+  const refFileRes = validator.validatePresetFile("00005983.ref", Buffer.from("Lovely Sarah.json\n", "utf8"), catalog);
+  assert.equal(refFileRes.ok, true);
+  assert.equal(refFileRes.meta.isReference, true);
+  assert.equal(refFileRes.meta.format, "ref");
+  assert.equal(refFileRes.meta.referencePath, "Lovely Sarah.json");
+  assert.equal(refFileRes.meta.presetName, "Lovely Sarah");
+  assert.equal(validator.suggestNpcForPreset("00005983.ref", refFileRes.meta, catalog.npcs).n, "Sarah Morgan");
+  assert.equal(validator.checkTargetCompatibility(refFileRes.meta, { plugin: "Starfield.esm", localFormId: "00005983", sex: "F", race: "HumanRace" }).ok, true);
+
+  // ZIP extraction detects SFSE/Plugins/Chargen/Presets/ paths AND .ref pack entries
+  assert.equal(zip.parseCharGenPresetEntryPath("SFSE/Plugins/Chargen/Presets/Lovely Sarah.json"), "Lovely Sarah.json");
+  assert.equal(zip.parseCharGenPresetEntryPath("Data/SFSE/Plugins/Chargen/Presets/Pack/Lovely Sarah.json"), "Pack/Lovely Sarah.json");
+  assert.equal(zip.parseIdentityPackEntryPath("SFSE/Plugins/OSFIdentity/Packs/Lovely_Dist/Starfield.esm/00005983.ref").ext, "ref");
+
+  const cgZip = await zip.createZip([
+    { name: "SFSE/Plugins/Chargen/Presets/Lovely Sarah.json", data: sarahJsonBytes }
+  ]);
+  const cgExtracted = await zip.extractPackArchive(cgZip);
+  assert.equal(cgExtracted.presets.length, 1);
+  assert.equal(cgExtracted.presets[0].charGenRefPath, "Lovely Sarah.json");
+
+  const refPackZip = await zip.createZip([
+    { name: "SFSE/Plugins/OSFIdentity/Packs/Lovely_Dist/Starfield.esm/00005983.ref", data: "Lovely Sarah.json\n" }
+  ]);
+  const refExtracted = await zip.extractPackArchive(refPackZip);
+  assert.equal(refExtracted.presets.length, 1);
+  assert.equal(refExtracted.presets[0].packInfo.packName, "Lovely_Dist");
+  assert.equal(refExtracted.presets[0].packInfo.ext, "ref");
+
+  // Distribution pack audit, README, BBCode, and FOMOD
+  const distEntries = [
+    {
+      sourceFileName: "Lovely Sarah.json",
+      meta: sarahJsonRes.meta,
+      target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983", group: "companion" },
+      referencePath: "Lovely Sarah.json"
+    },
+    {
+      sourceFileName: "Lovely Andreja.json",
+      meta: sarahJsonRes.meta,
+      target: { name: "Andreja", plugin: "Starfield.esm", localFormId: "000059A7", group: "companion" },
+      referencePath: "Lovely Andreja.json"
+    }
+  ];
+  const distAudit = validator.collectPackAudit(distEntries);
+  assert.deepEqual(distAudit.referencedPresets, ["Lovely Andreja.json", "Lovely Sarah.json"]);
+  assert.ok(distAudit.requirements.some(r => r.key === "chargen_presets"));
+
+  const distReadme = validator.buildPackReadme("Lovely_Dist", distEntries, {
+    includeFomod: true,
+    dependencyUrls: { chargen_presets: "https://www.nexusmods.com/starfield/mods/14100" }
+  });
+  assert.match(distReadme, /SFSE\\Plugins\\Chargen\\Presets\\Lovely Sarah\.json/);
+  assert.match(distReadme, /https:\/\/www\.nexusmods\.com\/starfield\/mods\/14100/);
+  assert.match(distReadme, /ref: Lovely Sarah\.json/);
+
+  const distBbcode = validator.buildNexusBbcode("Lovely_Dist", distEntries, {
+    dependencyUrls: { chargen_presets: "https://www.nexusmods.com/starfield/mods/14100" }
+  });
+  assert.match(distBbcode, /\[url=https:\/\/www\.nexusmods\.com\/starfield\/mods\/14100\]\[b\]Original CharGenMenu preset mod\[\/b\]\[\/url\]/);
+  assert.match(distBbcode, /Lovely Sarah\.json/);
+
+  const distFomod = fomod.buildFomodModuleConfigXml("Lovely_Dist", distEntries, {});
+  assert.match(distFomod, /SFSE\\Plugins\\OSFIdentity\\Packs\\Lovely_Dist\\Starfield\.esm\\00005983\.ref/);
+  assert.match(distFomod, /CharGenMenu preset file: SFSE\\Plugins\\Chargen\\Presets\\Lovely Sarah\.json/);
+
+  // Log Inspector handles .ref warnings and arrows
+  const refLog = [
+    "[08:28:12.499] [1] [W] [PackScanner] discovery issue: Lovely_Dist\\Starfield.esm\\00005983.ref:0: referenced_preset_missing (referenced preset 'Lovely Sarah.json' was not found under SFSE/Plugins/Chargen/Presets/)",
+    "[08:28:12.500] [1] [W] [PackScanner] preset rejected: preset='Lovely_Dist\\Starfield.esm\\000059A7.ref -> Lovely Andreja.json' unresolved dependency field='Dependencies' value='Starfield_Hair+Beards_Z.esm' code='plugin_not_loaded' detail='plugin not loaded'"
+  ].join("\n");
+  const refLogReport = logInspector.parseIdentityLog(refLog, catalog);
+  assert.equal(refLogReport.issues.length, 2);
+  assert.equal(refLogReport.issues[0].npcName, "Sarah Morgan");
+  assert.equal(refLogReport.issues[0].code, "referenced_preset_missing");
+  assert.match(refLogReport.issues[0].hint, /Chargen\/Presets/);
+  assert.equal(refLogReport.issues[1].npcName, "Andreja");
+  console.log("PASS distribution packs (.ref validation, ZIP extraction, FOMOD/README/BBCode, Log Inspector)");
 }
 
 run().catch(err => {

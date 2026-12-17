@@ -102,7 +102,7 @@ _INVALID_NAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _PLUGIN_EXT_RE = re.compile(r"^[^\\/:|]+\.(esm|esp|esl)$", re.IGNORECASE)
 _HEX_FORM_ID_RE = re.compile(r"^[0-9A-Fa-f]{1,8}$")
 _PACK_PRESET_REL_RE = re.compile(
-    r"^([^/]+\.(?:esm|esp|esl))/([0-9A-Fa-f]{1,8})\.(json|npc)$",
+    r"^([^/]+\.(?:esm|esp|esl))/([0-9A-Fa-f]{1,8})\.(json|npc|ref)$",
     re.IGNORECASE,
 )
 
@@ -527,9 +527,12 @@ class MO2BridgeBackend:
 
         # 2. SFSE plugin presence
         osf_installed = self._resolve_virtual_file("SFSE/Plugins/OSF Identity.dll", data_dir) is not None
-        chargen_installed = self._resolve_virtual_file("SFSE/Plugins/CharGenMenu.dll", data_dir) is not None
+        chargen_installed = (
+            self._resolve_virtual_file("SFSE/Plugins/sfee.dll", data_dir) is not None
+            or self._resolve_virtual_file("SFSE/Plugins/CharGenMenu.dll", data_dir) is not None
+        )
 
-        # 3. Active packs in virtual SFSE/Plugins/OSFIdentity/Packs/<Pack>/<Plugin>/<Hex>.<json|npc>
+        # 3. Active packs in virtual SFSE/Plugins/OSFIdentity/Packs/<Pack>/<Plugin>/<Hex>.<json|npc|ref>
         pack_files_map = self._list_virtual_subdir_files(
             "SFSE/Plugins/OSFIdentity/Packs",
             data_dir,
@@ -546,7 +549,7 @@ class MO2BridgeBackend:
             if not is_safe_pack_name(pack_id) or not is_plugin_name(plugin_dir_name):
                 continue
             ext = Path(fname).suffix.lower()
-            if ext not in (".json", ".npc"):
+            if ext not in (".json", ".npc", ".ref"):
                 continue
             fid = parse_local_form_id(Path(fname).stem)
             if fid is None:
@@ -579,26 +582,27 @@ class MO2BridgeBackend:
         preset_file_lookup: dict[tuple[str, str], Path] = {}
 
         vfs_presets = self._list_virtual_subdir_files(
-            "SFSE/Plugins/CharGenMenu/Presets",
+            "SFSE/Plugins/Chargen/Presets",
             data_dir,
-            recursive=False,
+            recursive=True,
         )
         seen_preset_realpaths: set[str] = set()
         for parts, phys in vfs_presets.values():
-            fname = parts[-1]
-            if Path(fname).suffix.lower() not in (".json", ".npc"):
+            rel_name = "/".join(parts)
+            if Path(rel_name).suffix.lower() not in (".json", ".npc"):
                 continue
             try:
                 st_info = phys.stat()
             except OSError:
                 continue
             seen_preset_realpaths.add(os.path.normcase(str(phys.resolve(strict=False))))
-            preset_file_lookup[("data", fold_ascii(fname))] = phys
+            preset_file_lookup[("data", fold_ascii(rel_name))] = phys
             preset_entries.append(
                 (
                     st_info.st_mtime,
                     {
-                        "name": fname,
+                        "name": rel_name,
+                        "relPath": rel_name,
                         "source": "data",
                         "sourceLabel": "Active MO2 VFS",
                         "sizeBytes": int(st_info.st_size),
@@ -607,9 +611,9 @@ class MO2BridgeBackend:
                 )
             )
 
-        docs_presets_dir = docs_dir / "Data" / "SFSE" / "Plugins" / "CharGenMenu" / "Presets"
+        docs_presets_dir = docs_dir / "Data" / "SFSE" / "Plugins" / "Chargen" / "Presets"
         if docs_presets_dir.is_dir():
-            for child in docs_presets_dir.iterdir():
+            for child in docs_presets_dir.rglob("*"):
                 if not child.is_file() or child.suffix.lower() not in (".json", ".npc"):
                     continue
                 norm_real = os.path.normcase(str(child.resolve(strict=False)))
@@ -619,12 +623,14 @@ class MO2BridgeBackend:
                     st_info = child.stat()
                 except OSError:
                     continue
-                preset_file_lookup[("docs", fold_ascii(child.name))] = child
+                rel_name = child.relative_to(docs_presets_dir).as_posix()
+                preset_file_lookup[("docs", fold_ascii(rel_name))] = child
                 preset_entries.append(
                     (
                         st_info.st_mtime,
                         {
-                            "name": child.name,
+                            "name": rel_name,
+                            "relPath": rel_name,
                             "source": "docs",
                             "sourceLabel": "Documents (My Games)",
                             "sizeBytes": int(st_info.st_size),
@@ -781,13 +787,14 @@ class MO2BridgeBackend:
         return {"ok": True, "presets": snap["presets"]}
 
     def read_preset_file(self, source: str, name: str) -> tuple[int, bytes | dict[str, Any]]:
-        if not name or _INVALID_NAME_RE.search(name) or name in (".", ".."):
+        norm_name = str(name or "").replace("\\", "/")
+        if not is_safe_rel_path(norm_name):
             return 400, {"ok": False, "error": "Invalid preset filename."}
-        if Path(name).suffix.lower() not in (".json", ".npc"):
+        if Path(norm_name).suffix.lower() not in (".json", ".npc"):
             return 400, {"ok": False, "error": "Only .json and .npc presets may be read."}
         src_key = "docs" if source == "docs" else "data"
         snap = self.get_snapshot()
-        phys = snap["presetFileLookup"].get((src_key, fold_ascii(name)))
+        phys = snap["presetFileLookup"].get((src_key, fold_ascii(norm_name)))
         if phys is None or not phys.is_file():
             return 404, {"ok": False, "error": "Preset file not found."}
         if phys.stat().st_size > MAX_PRESET_FILE_BYTES:
@@ -798,7 +805,7 @@ class MO2BridgeBackend:
         if (
             not is_safe_pack_name(pack)
             or not is_plugin_name(plugin)
-            or not re.match(r"^[0-9A-Fa-f]{1,8}\.(json|npc)$", file_name or "", re.IGNORECASE)
+            or not re.match(r"^[0-9A-Fa-f]{1,8}\.(json|npc|ref)$", file_name or "", re.IGNORECASE)
         ):
             return 400, {"ok": False, "error": "Invalid pack preset path."}
         snap = self.get_snapshot()

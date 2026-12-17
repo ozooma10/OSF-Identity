@@ -226,26 +226,26 @@ function Invoke-FindPresets {
     $roots = [Collections.Generic.List[object]]::new()
     $docsDir = Get-StarfieldDocumentsDir
     if ($docsDir) {
-        $docsPresetDir = Join-Path $docsDir 'Data\SFSE\Plugins\CharGenMenu\Presets'
+        $docsPresetDir = Join-Path $docsDir 'Data\SFSE\Plugins\Chargen\Presets'
         if (Test-Path -LiteralPath $docsPresetDir -PathType Container) {
             $roots.Add([PSCustomObject]@{ Source = 'Documents (My Games)'; Path = $docsPresetDir })
         }
     }
     $gameData = Get-DefaultGameDataPath
     if ($gameData) {
-        $gamePresetDir = Join-Path $gameData 'SFSE\Plugins\CharGenMenu\Presets'
+        $gamePresetDir = Join-Path $gameData 'SFSE\Plugins\Chargen\Presets'
         if (Test-Path -LiteralPath $gamePresetDir -PathType Container) {
             $roots.Add([PSCustomObject]@{ Source = 'Starfield Data'; Path = $gamePresetDir })
         }
     }
     $mo2Mods = Get-EffectiveModsPath
     if ($mo2Mods) {
-        $overwriteDir = Join-Path (Split-Path -Path $mo2Mods -Parent) 'overwrite\SFSE\Plugins\CharGenMenu\Presets'
+        $overwriteDir = Join-Path (Split-Path -Path $mo2Mods -Parent) 'overwrite\SFSE\Plugins\Chargen\Presets'
         if (Test-Path -LiteralPath $overwriteDir -PathType Container) {
             $roots.Add([PSCustomObject]@{ Source = 'MO2 Overwrite'; Path = $overwriteDir })
         }
         foreach ($mod in (Get-ChildItem -LiteralPath $mo2Mods -Directory -ErrorAction SilentlyContinue)) {
-            $pDir = Join-Path $mod.FullName 'SFSE\Plugins\CharGenMenu\Presets'
+            $pDir = Join-Path $mod.FullName 'SFSE\Plugins\Chargen\Presets'
             if (Test-Path -LiteralPath $pDir -PathType Container) {
                 $roots.Add([PSCustomObject]@{ Source = "MO2 Mod: $($mod.Name)"; Path = $pDir })
             }
@@ -503,7 +503,7 @@ function Invoke-CheckConflicts {
             $packId = $packDir.Name
             foreach ($rf in (Get-ChildItem -LiteralPath $packDir.FullName -File -ErrorAction SilentlyContinue)) {
                 $ext = $rf.Extension.ToLowerInvariant()
-                if ($ext -eq '.npc' -or ($ext -eq '.json' -and $null -ne (Parse-LocalFormId $rf.BaseName))) {
+                if ($ext -eq '.npc' -or (($ext -eq '.json' -or $ext -eq '.ref') -and $null -ne (Parse-LocalFormId $rf.BaseName))) {
                     $layoutIssues.Add("[$($root.Source)] Preset at pack root '$packId/$($rf.Name)' (must be under <OwningPlugin>/)")
                 }
             }
@@ -515,7 +515,7 @@ function Invoke-CheckConflicts {
                 }
                 foreach ($file in (Get-ChildItem -LiteralPath $pluginDir.FullName -File -ErrorAction SilentlyContinue)) {
                     $ext = $file.Extension.ToLowerInvariant()
-                    if ($ext -ne '.json' -and $ext -ne '.npc') { continue }
+                    if ($ext -ne '.json' -and $ext -ne '.npc' -and $ext -ne '.ref') { continue }
                     $fid = Parse-LocalFormId $file.BaseName
                     if ($null -eq $fid) {
                         $layoutIssues.Add("[$($root.Source)] Invalid hex FormID filename '$packId/$($pluginDir.Name)/$($file.Name)'")
@@ -677,7 +677,7 @@ function Invoke-InstallZip {
             if ($subParts.Count -lt 2 -or -not (Test-SafePackName $subParts[0])) {
                 throw "Invalid pack folder name in archive entry: $norm"
             }
-            if ($rel -match '^SFSE/Plugins/OSFIdentity/Packs/([^/]+)/([^/]+\.(?:esm|esp|esl))/([0-9A-Fa-f]{1,8})\.(json|npc)$') {
+            if ($rel -match '^SFSE/Plugins/OSFIdentity/Packs/([^/]+)/([^/]+\.(?:esm|esp|esl))/([0-9A-Fa-f]{1,8})\.(json|npc|ref)$') {
                 if (-not (Test-PluginName $Matches[2])) {
                     throw "Invalid owning plugin folder in archive entry: $norm"
                 }
@@ -691,7 +691,7 @@ function Invoke-InstallZip {
     }
 
     if ($presetCount -eq 0 -or $packNames.Count -eq 0) {
-        throw "Archive '$zipFull' does not contain an OSF Identity pack (expected SFSE/Plugins/OSFIdentity/Packs/<PackName>/<Plugin>/<LocalFormID>.<json|npc>)."
+        throw "Archive '$zipFull' does not contain an OSF Identity pack (expected SFSE/Plugins/OSFIdentity/Packs/<PackName>/<Plugin>/<LocalFormID>.<json|npc|ref>)."
     }
 
     $modFolderName = if ($packNames.Count -eq 1) {
@@ -931,7 +931,7 @@ function Get-LiveEnvironmentSnapshot {
 
     if ($dataDir -and (Test-Path -LiteralPath $dataDir -PathType Container)) {
         $osfIdentityInstalled = Test-Path -LiteralPath (Join-Path $dataDir 'SFSE\Plugins\OSF Identity.dll') -PathType Leaf
-        $charGenMenuInstalled = Test-Path -LiteralPath (Join-Path $dataDir 'SFSE\Plugins\CharGenMenu.dll') -PathType Leaf
+        $charGenMenuInstalled = (Test-Path -LiteralPath (Join-Path $dataDir 'SFSE\Plugins\sfee.dll') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $dataDir 'SFSE\Plugins\CharGenMenu.dll') -PathType Leaf)
 
         $stringsDir = Join-Path $dataDir 'Strings'
         $dataPlugins = @(Get-ChildItem -LiteralPath $dataDir -File -ErrorAction SilentlyContinue |
@@ -985,7 +985,7 @@ function Get-LiveEnvironmentSnapshot {
                     if (-not (Test-PluginName $pluginDir.Name)) { continue }
                     foreach ($f in (Get-ChildItem -LiteralPath $pluginDir.FullName -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
                         $ext = $f.Extension.ToLowerInvariant()
-                        if ($ext -ne '.json' -and $ext -ne '.npc') { continue }
+                        if ($ext -ne '.json' -and $ext -ne '.npc' -and $ext -ne '.ref') { continue }
                         $fid = Parse-LocalFormId $f.BaseName
                         if ($null -eq $fid -or $fid -eq 0) { continue }
                         $hex = $fid.ToString('X8')
@@ -1018,20 +1018,23 @@ function Get-LiveEnvironmentSnapshot {
     $presetList = [Collections.Generic.List[object]]::new()
     $presetSources = @()
     if ($dataDir) {
-        $presetSources += [PSCustomObject]@{ Id = 'data'; Label = 'Active Data (MO2)'; Dir = (Join-Path $dataDir 'SFSE\Plugins\CharGenMenu\Presets') }
+        $presetSources += [PSCustomObject]@{ Id = 'data'; Label = 'Active Data (MO2)'; Dir = (Join-Path $dataDir 'SFSE\Plugins\Chargen\Presets') }
     }
-    $docsPresetDir = if ($docsDir) { Join-Path $docsDir 'Data\SFSE\Plugins\CharGenMenu\Presets' } else { '' }
-    if ($docsPresetDir -and (-not $dataDir -or ([IO.Path]::GetFullPath($docsPresetDir) -ine [IO.Path]::GetFullPath((Join-Path $dataDir 'SFSE\Plugins\CharGenMenu\Presets'))))) {
+    $docsPresetDir = if ($docsDir) { Join-Path $docsDir 'Data\SFSE\Plugins\Chargen\Presets' } else { '' }
+    if ($docsPresetDir -and (-not $dataDir -or ([IO.Path]::GetFullPath($docsPresetDir) -ine [IO.Path]::GetFullPath((Join-Path $dataDir 'SFSE\Plugins\Chargen\Presets'))))) {
         $presetSources += [PSCustomObject]@{ Id = 'docs'; Label = 'Documents (My Games)'; Dir = $docsPresetDir }
     }
     foreach ($src in $presetSources) {
         if (-not (Test-Path -LiteralPath $src.Dir -PathType Container)) { continue }
-        $files = @(Get-ChildItem -LiteralPath $src.Dir -File -ErrorAction SilentlyContinue |
+        $srcRootFull = [IO.Path]::GetFullPath($src.Dir).TrimEnd('\', '/')
+        $files = @(Get-ChildItem -LiteralPath $src.Dir -File -Recurse -ErrorAction SilentlyContinue |
             Where-Object { $_.Extension.ToLowerInvariant() -in @('.json', '.npc') } |
             Sort-Object LastWriteTime -Descending)
         foreach ($f in $files) {
+            $rel = [IO.Path]::GetFullPath($f.FullName).Substring($srcRootFull.Length).TrimStart('\', '/').Replace('\', '/')
             $presetList.Add([PSCustomObject]@{
-                name        = $f.Name
+                name        = $rel
+                relPath     = $rel
                 source      = $src.Id
                 sourceLabel = $src.Label
                 sizeBytes   = [int64]$f.Length
@@ -1403,8 +1406,8 @@ function Invoke-LiveBridgeServer {
                 if ($req.Method -eq 'GET' -and $req.Path -eq '/api/preset-file') {
                     $snap = Get-LiveEnvironmentSnapshot
                     $srcId = if ($req.Query.ContainsKey('source')) { [string]$req.Query['source'] } else { 'data' }
-                    $fname = if ($req.Query.ContainsKey('name')) { [string]$req.Query['name'] } else { '' }
-                    if ([string]::IsNullOrWhiteSpace($fname) -or $fname -match '[<>:"/\\|?*\x00-\x1f\x7f]' -or $fname -eq '.' -or $fname -eq '..') {
+                    $fname = if ($req.Query.ContainsKey('name')) { ([string]$req.Query['name']).Replace('\', '/') } else { '' }
+                    if (-not (Test-SafeArchiveRelativePath $fname)) {
                         Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = 'Invalid preset filename.' }
                         continue
                     }
@@ -1413,12 +1416,12 @@ function Invoke-LiveBridgeServer {
                         Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = 'Only .json and .npc presets may be read.' }
                         continue
                     }
-                    $baseDir = if ($srcId -eq 'docs') { $snap.docsPresetDir } elseif ($snap.dataDir) { Join-Path $snap.dataDir 'SFSE\Plugins\CharGenMenu\Presets' } else { '' }
+                    $baseDir = if ($srcId -eq 'docs') { $snap.docsPresetDir } elseif ($snap.dataDir) { Join-Path $snap.dataDir 'SFSE\Plugins\Chargen\Presets' } else { '' }
                     if (-not $baseDir -or -not (Test-Path -LiteralPath $baseDir -PathType Container)) {
                         Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = 'Presets directory not found.' }
                         continue
                     }
-                    $fullFile = Join-Path $baseDir $fname
+                    $fullFile = Join-Path $baseDir ($fname -replace '/', '\')
                     Assert-UnderPath -Path $fullFile -AllowedRoot $baseDir -Label 'CharGenMenu Presets'
                     if (-not (Test-Path -LiteralPath $fullFile -PathType Leaf)) {
                         Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = 'Preset file not found.' }
@@ -1434,7 +1437,7 @@ function Invoke-LiveBridgeServer {
                     $pPack = if ($req.Query.ContainsKey('pack')) { [string]$req.Query['pack'] } else { '' }
                     $pPlugin = if ($req.Query.ContainsKey('plugin')) { [string]$req.Query['plugin'] } else { '' }
                     $pFile = if ($req.Query.ContainsKey('file')) { [string]$req.Query['file'] } else { '' }
-                    if (-not $snap.dataDir -or -not (Test-SafePackName $pPack) -or -not (Test-PluginName $pPlugin) -or $pFile -notmatch '^[0-9A-Fa-f]{1,8}\.(json|npc)$') {
+                    if (-not $snap.dataDir -or -not (Test-SafePackName $pPack) -or -not (Test-PluginName $pPlugin) -or $pFile -notmatch '^[0-9A-Fa-f]{1,8}\.(json|npc|ref)$') {
                         Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = 'Invalid pack preset path.' }
                         continue
                     }
@@ -1551,7 +1554,7 @@ function Invoke-LiveBridgeServer {
                             break
                         }
                         $isReadme = ($relPath -ceq 'README.txt')
-                        $isPreset = ($relPath -match '^([^/]+\.(?:esm|esp|esl))/([0-9A-Fa-f]{1,8})\.(json|npc)$') -and (Test-PluginName $Matches[1]) -and ($null -ne (Parse-LocalFormId $Matches[2]))
+                        $isPreset = ($relPath -match '^([^/]+\.(?:esm|esp|esl))/([0-9A-Fa-f]{1,8})\.(json|npc|ref)$') -and (Test-PluginName $Matches[1]) -and ($null -ne (Parse-LocalFormId $Matches[2]))
                         if (-not $isReadme -and -not $isPreset) {
                             $badEntry = "Disallowed pack entry: $relPath"
                             break

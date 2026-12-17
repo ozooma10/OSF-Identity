@@ -55,6 +55,7 @@
     packName: "",
     packNameDirty: false,
     priority: "normal",
+    distributionMode: false,
     includeFomod: false,
     rosterFilter: "all",
     rosterSearch: "",
@@ -170,7 +171,7 @@
     if (assigned.length === 1) {
       const slot = assigned[0];
       const npcPart = slot.target.name || `${slot.target.plugin.replace(/\.(esm|esp|esl)$/i, "")}_${slot.target.localFormId}`;
-      const stem = slot.fileName.replace(/\.(json|npc)$/i, "");
+      const stem = slot.fileName.replace(/\.(json|npc|ref)$/i, "");
       const isHexStem = /^[0-9a-f]{4,8}$/i.test(stem);
       const presetHint = slot.validation.meta.presetName || (isHexStem ? "" : stem);
       let combined = npcPart;
@@ -184,7 +185,7 @@
       base = validator.sanitizePackName(`${authorPrefix}Starfield_NPC_Pack_${assigned.length}`);
     } else if (state.slots.length === 1 && state.slots[0].validation.ok) {
       const meta = state.slots[0].validation.meta;
-      const stem = state.slots[0].fileName.replace(/\.(json|npc)$/i, "");
+      const stem = state.slots[0].fileName.replace(/\.(json|npc|ref)$/i, "");
       const friendly = meta.presetName || (/^[0-9a-f]{4,8}$/i.test(stem) ? "" : stem);
       base = friendly ? validator.sanitizePackName(`${authorPrefix}${friendly}`) : "";
     }
@@ -210,10 +211,34 @@
     };
   }
 
+  function isSlotReferenceOutput(slot) {
+    return Boolean(slot && (slot.isReferenceOnly || state.distributionMode));
+  }
+
+  function getSlotReferenceCheck(slot) {
+    return validator.validateReferencePath(slot ? slot.referencePath : "");
+  }
+
+  function getSlotPackedItem(slot) {
+    const isRef = isSlotReferenceOutput(slot);
+    const refCheck = isRef ? getSlotReferenceCheck(slot) : null;
+    return {
+      sourceFileName: slot.fileName,
+      meta: slot.validation.meta,
+      inspection: slot.inspection,
+      target: slot.target,
+      referencePath: (refCheck && refCheck.ok) ? refCheck.path : ""
+    };
+  }
+
   function refreshSlotDerived(slot) {
     slot.validation = validator.validatePresetFile(slot.fileName, slot.bytes, CATALOG);
-    slot.inspection = slot.validation.ok ? editor.inspectPreset(slot.fileName, slot.bytes, CATALOG) : null;
+    slot.isReferenceOnly = Boolean(slot.validation.ok && slot.validation.meta && slot.validation.meta.isReference);
+    slot.inspection = (slot.validation.ok && !slot.isReferenceOnly) ? editor.inspectPreset(slot.fileName, slot.bytes, CATALOG) : null;
     slot.fixableIssues = slot.validation.ok ? [] : editor.diagnoseFixableIssues(slot.fileName, slot.bytes, slot.validation, CATALOG);
+    if (slot.isReferenceOnly) {
+      slot.referencePath = slot.validation.meta.referencePath;
+    }
     if (slot.validation.ok && !slot.target) {
       slot.suggestedNpc = suggestNpcForPreset(slot.fileName, slot.validation.meta);
     } else if (!slot.validation.ok) {
@@ -346,8 +371,9 @@
     }
   }
 
-  function addPresetSlot(fileName, bytes, sourceArchive, packInfo) {
+  function addPresetSlot(fileName, bytes, sourceArchive, packInfo, charGenRefPath) {
     const validation = validator.validatePresetFile(fileName, bytes, CATALOG);
+    const isReferenceOnly = Boolean(validation.ok && validation.meta && validation.meta.isReference);
     let preTarget = null;
     if (validation.ok && packInfo) {
       const known = lookupNpcByPluginAndId(packInfo.plugin, packInfo.localFormId);
@@ -366,6 +392,10 @@
       }
     }
 
+    const defaultRefPath = isReferenceOnly
+      ? validation.meta.referencePath
+      : (charGenRefPath || (/\.(json|npc)$/i.test(fileName) ? fileName : ""));
+
     const slot = {
       id: state.nextId++,
       fileName,
@@ -373,12 +403,15 @@
       sourceArchive: sourceArchive || null,
       sourcePackName: (packInfo && packInfo.packName) ? packInfo.packName : "",
       pickedOverPack: "",
+      isReferenceOnly,
+      referencePath: defaultRefPath,
+      referenceDetected: Boolean(charGenRefPath),
       bytes,
       originalBytes: bytes,
       edited: false,
       editLog: [],
       validation,
-      inspection: validation.ok ? editor.inspectPreset(fileName, bytes, CATALOG) : null,
+      inspection: (validation.ok && !isReferenceOnly) ? editor.inspectPreset(fileName, bytes, CATALOG) : null,
       fixableIssues: validation.ok ? [] : editor.diagnoseFixableIssues(fileName, bytes, validation, CATALOG),
       target: preTarget,
       pickerOpen: !preTarget,
@@ -450,7 +483,7 @@
             lower === "manifest.json" || lower === "package.json" || lower === "metadata.json") {
           continue;
         }
-        if (!lower.endsWith(".json") && !lower.endsWith(".npc") &&
+        if (!lower.endsWith(".json") && !lower.endsWith(".npc") && !lower.endsWith(".ref") &&
             !lower.endsWith(".esm") && !lower.endsWith(".esp") && !lower.endsWith(".esl") && !lower.endsWith(".zip")) {
           continue;
         }
@@ -481,13 +514,13 @@
           const archive = await zip.extractPackArchive(buf);
           const members = archive.presets;
           if (members.length === 0) {
-            errors.push(`No .json or .npc preset files found inside "${f.name}".`);
+            errors.push(`No .json, .npc, or .ref preset files found inside "${f.name}".`);
           } else {
             if (archive.hasFomod) {
               reloadedFomod = true;
             }
             for (const m of members) {
-              addPresetSlot(m.fileName, m.bytes, f.name, m.packInfo);
+              addPresetSlot(m.fileName, m.bytes, f.name, m.packInfo, m.charGenRefPath);
               addedPresets++;
               if (m.packInfo) {
                 reloadedPackCount++;
@@ -505,7 +538,8 @@
       try {
         const bytes = new Uint8Array(await f.arrayBuffer());
         const relPackInfo = f.webkitRelativePath ? zip.parseIdentityPackEntryPath(f.webkitRelativePath) : null;
-        addPresetSlot(f.name, bytes, null, relPackInfo);
+        const relCharGenPath = f.webkitRelativePath ? zip.parseCharGenPresetEntryPath(f.webkitRelativePath) : null;
+        addPresetSlot(f.name, bytes, null, relPackInfo, relCharGenPath);
         addedPresets++;
         if (relPackInfo) {
           reloadedPackCount++;
@@ -608,12 +642,17 @@
     const packCheck = validator.validatePackName(state.packName);
     const validSlots = [];
     let hasInvalidPreset = false;
+    let hasInvalidRef = false;
     let hasUnassigned = false;
     let hasCompatError = false;
 
     for (const s of state.slots) {
       if (!s.validation.ok) {
         hasInvalidPreset = true;
+        continue;
+      }
+      if (isSlotReferenceOutput(s) && !getSlotReferenceCheck(s).ok) {
+        hasInvalidRef = true;
         continue;
       }
       if (!s.target) {
@@ -631,6 +670,7 @@
     const ready = (
       state.slots.length > 0 &&
       !hasInvalidPreset &&
+      !hasInvalidRef &&
       !hasUnassigned &&
       !hasCompatError &&
       duplicateKeys.size === 0 &&
@@ -644,6 +684,7 @@
       duplicateKeys,
       packCheck,
       hasInvalidPreset,
+      hasInvalidRef,
       hasUnassigned,
       hasCompatError
     };
@@ -652,19 +693,38 @@
   function buildArchiveEntries(packName, slots, options) {
     const opts = options || {};
     const useFomod = slots.length >= 2 && (opts.includeFomod !== undefined ? Boolean(opts.includeFomod) : state.includeFomod);
+    const useDist = opts.distributionMode !== undefined ? Boolean(opts.distributionMode) : state.distributionMode;
     const entries = [];
+    const packedItems = [];
     for (const s of slots) {
       const fid = validator.formatLocalFormId(validator.parseLocalFormId(s.target.localFormId));
-      const ext = s.validation.meta.format;
-      const path = `SFSE/Plugins/OSFIdentity/Packs/${packName}/${s.target.plugin}/${fid}.${ext}`;
-      entries.push({ name: path, data: s.bytes });
+      const asRef = Boolean(s.isReferenceOnly || useDist);
+      let refPath = "";
+      if (asRef) {
+        const refCheck = getSlotReferenceCheck(s);
+        if (!refCheck.ok) {
+          throw new Error(refCheck.error);
+        }
+        refPath = refCheck.path;
+        entries.push({
+          name: `SFSE/Plugins/OSFIdentity/Packs/${packName}/${s.target.plugin}/${fid}.ref`,
+          data: `${refPath}\n`
+        });
+      } else {
+        const ext = s.validation.meta.format;
+        entries.push({
+          name: `SFSE/Plugins/OSFIdentity/Packs/${packName}/${s.target.plugin}/${fid}.${ext}`,
+          data: s.bytes
+        });
+      }
+      packedItems.push({
+        sourceFileName: s.fileName,
+        meta: s.validation.meta,
+        inspection: s.inspection,
+        target: s.target,
+        referencePath: refPath
+      });
     }
-    const packedItems = slots.map(s => ({
-      sourceFileName: s.fileName,
-      meta: s.validation.meta,
-      inspection: s.inspection,
-      target: s.target
-    }));
     const readme = validator.buildPackReadme(
       packName,
       packedItems,
@@ -687,7 +747,7 @@
     const useFomod = state.includeFomod && evalState.validSlots.length >= 2;
     return validator.buildNexusBbcode(
       state.packName,
-      evalState.validSlots.map(s => ({ sourceFileName: s.fileName, meta: s.validation.meta, target: s.target })),
+      evalState.validSlots.map(getSlotPackedItem),
       { ...getAuthorMeta(), includeFomod: useFomod }
     );
   }
@@ -1553,6 +1613,9 @@
     if (key === "custom_textures") {
       return (meta.customTextures || []).length > 0;
     }
+    if (key === "chargen_presets") {
+      return isSlotReferenceOutput(slot) && getSlotReferenceCheck(slot).ok;
+    }
     if (key.startsWith("plugin:")) {
       const targetPlugin = key.slice(7);
       return (meta.thirdPartyDeps || []).some(p => validator.foldAscii(p) === targetPlugin);
@@ -1582,12 +1645,17 @@
       }
     }
 
+    const isRefOut = isSlotReferenceOutput(slot);
+    const refCheck = (v.ok && isRefOut) ? getSlotReferenceCheck(slot) : null;
+    const isInvalidRef = Boolean(refCheck && !refCheck.ok);
+
     const isInvalid = !v.ok;
-    const hasError = isInvalid || (compat && !compat.ok) || isDuplicate;
+    const hasError = isInvalid || isInvalidRef || (compat && !compat.ok) || isDuplicate;
     const needsTarget = v.ok && !slot.target;
     const isReady = v.ok && Boolean(slot.target) && !hasError;
     const hasWarnings = Boolean(
       v.ok && meta && (
+        (isRefOut && slot.edited) ||
         (meta.thirdPartyDeps && meta.thirdPartyDeps.length > 0) ||
         (meta.customTextures && meta.customTextures.length > 0) ||
         (meta.extraFaceSliders && meta.extraFaceSliders.length > 0) ||
@@ -1597,7 +1665,7 @@
       )
     );
 
-    return { compat, isDuplicate, isInvalid, hasError, needsTarget, isReady, hasWarnings };
+    return { compat, isDuplicate, isInvalid, isInvalidRef, refCheck, hasError, needsTarget, isReady, hasWarnings };
   }
 
   function slotMatchesRosterControls(slot, flags) {
@@ -1613,6 +1681,7 @@
       const hayParts = [
         slot.fileName,
         slot.sourceArchive || "",
+        slot.referencePath || "",
         slot.target ? slot.target.name : "",
         slot.target ? slot.target.plugin : "",
         slot.target ? slot.target.localFormId : "",
@@ -1645,6 +1714,9 @@
       sourceArchive: slot.sourceArchive,
       sourcePackName: "",
       pickedOverPack: "",
+      isReferenceOnly: Boolean(slot.isReferenceOnly),
+      referencePath: slot.referencePath || "",
+      referenceDetected: Boolean(slot.referenceDetected),
       bytes: clonedBytes,
       originalBytes: clonedBytes,
       edited: false,
@@ -1665,7 +1737,7 @@
       advancedOpen: false,
       suggestedNpc: null
     };
-    clone.inspection = clone.validation.ok ? editor.inspectPreset(clone.fileName, clone.bytes, CATALOG) : null;
+    clone.inspection = (clone.validation.ok && !clone.isReferenceOnly) ? editor.inspectPreset(clone.fileName, clone.bytes, CATALOG) : null;
     const idx = state.slots.findIndex(s => s.id === slot.id);
     if (idx >= 0) state.slots.splice(idx + 1, 0, clone);
     else state.slots.push(clone);
@@ -1996,6 +2068,7 @@
               state.rosterSearch = "";
               state.rosterDepFilter = null;
               state.compactView = false;
+              state.distributionMode = false;
               state.includeFomod = false;
               state.lastBuilt = null;
               if (!state.packNameDirty) state.packName = "";
@@ -2062,7 +2135,8 @@
           el("span", { className: "compact-row-target", text: targetLabel }),
           slot.target || !v.ok ? el("span", { className: "compact-row-file", text: slot.fileName }) : null,
           slot.sourcePackName ? el("span", { className: "pill", text: `Pack: ${slot.sourcePackName}` }) : null,
-          meta ? el("span", { className: "pill accent", text: meta.sexLabel }) : null,
+          isSlotReferenceOutput(slot) ? el("span", { className: "pill accent", text: `ref: ${slot.referencePath || "?"}` }) : null,
+          meta && meta.sexLabel ? el("span", { className: "pill accent", text: meta.sexLabel }) : null,
           slot.edited ? el("span", { className: "pill accent", "data-slot-edited-pill": String(slot.id), text: "Edited" }) : null,
           ...warnTags
         ),
@@ -2211,15 +2285,76 @@
         continue;
       }
 
-      card.appendChild(
-        el("div", { className: "card-meta" },
-          el("span", { className: "pill accent", text: meta.sexLabel }),
-          el("span", { className: "pill", text: meta.isHumanRace ? "HumanRace" : `Race: ${meta.raceRef}` }),
-          el("span", { className: "pill", text: `${meta.headPartCount} headparts` }),
-          el("span", { className: "pill", text: `${meta.tintLayerCount} face layers` }),
-          meta.presetName ? el("span", { className: "pill", text: `Preset: ${meta.presetName}` }) : null
-        )
-      );
+      if (meta.isReference) {
+        card.appendChild(
+          el("div", { className: "card-meta" },
+            el("span", { className: "pill accent", text: "Distribution Pointer (.ref)" }),
+            el("span", { className: "pill", text: `Target format: .${meta.referencedFormat}` }),
+            meta.presetName ? el("span", { className: "pill", text: `Preset: ${meta.presetName}` }) : null
+          )
+        );
+      } else {
+        card.appendChild(
+          el("div", { className: "card-meta" },
+            el("span", { className: "pill accent", text: meta.sexLabel }),
+            el("span", { className: "pill", text: meta.isHumanRace ? "HumanRace" : `Race: ${meta.raceRef}` }),
+            el("span", { className: "pill", text: `${meta.headPartCount} headparts` }),
+            el("span", { className: "pill", text: `${meta.tintLayerCount} face layers` }),
+            meta.presetName ? el("span", { className: "pill", text: `Preset: ${meta.presetName}` }) : null
+          )
+        );
+      }
+
+      if (isSlotReferenceOutput(slot)) {
+        const refCheck = getSlotReferenceCheck(slot);
+        const refErrEl = el("div", {
+          className: `ref-path-err${refCheck.ok ? " hidden" : ""}`,
+          "data-slot-ref-err": String(slot.id),
+          text: refCheck.ok ? "" : refCheck.error
+        });
+        const refInput = el("input", {
+          type: "text",
+          className: `input ref-path-input${refCheck.ok ? "" : " ref-invalid"}`,
+          "data-slot-ref-input": String(slot.id),
+          "aria-label": `Referenced CharGen preset path for ${slot.fileName}`,
+          placeholder: "e.g. Lovely Sarah.json",
+          value: slot.referencePath || "",
+          autocomplete: "off",
+          spellcheck: "false",
+          onInput: e => {
+            slot.referencePath = e.target.value;
+            const check = getSlotReferenceCheck(slot);
+            refInput.classList.toggle("ref-invalid", !check.ok);
+            refErrEl.textContent = check.ok ? "" : check.error;
+            refErrEl.classList.toggle("hidden", check.ok);
+            if (slot.isReferenceOnly && check.ok) {
+              slot.bytes = new TextEncoder().encode(`${check.path}\n`);
+              slot.validation = validator.validatePresetFile(slot.fileName, slot.bytes, CATALOG);
+            }
+            state.lastBuilt = null;
+            renderSidebar();
+          }
+        });
+        card.appendChild(
+          el("div", { className: "ref-path-box", "data-slot-ref-box": String(slot.id) },
+            el("div", { className: "ref-path-row" },
+              el("span", { className: "ref-path-prefix", text: "SFSE\\Plugins\\Chargen\\Presets\\" }),
+              refInput
+            ),
+            refErrEl
+          )
+        );
+        if (slot.edited && !slot.isReferenceOnly) {
+          card.appendChild(
+            el("div", { className: "banner warn" },
+              el("strong", { text: "Local edits won't be exported in Distribution Pack mode: " }),
+              "The game loads the unmodified preset from ",
+              el("code", { text: `SFSE\\Plugins\\Chargen\\Presets\\${refCheck.ok ? refCheck.path : slot.referencePath}` }),
+              ". Uncheck Distribution Pack to ship your edited copy."
+            )
+          );
+        }
+      }
 
       if (meta.thirdPartyDeps && meta.thirdPartyDeps.length > 0) {
         const depLivePills = [];
@@ -2328,7 +2463,7 @@
         card.appendChild(el("div", { className: "banner info", text: w }));
       }
 
-      const inspectorEl = renderPresetInspector(slot);
+      const inspectorEl = meta.isReference ? null : renderPresetInspector(slot);
       if (inspectorEl) card.appendChild(inspectorEl);
 
       if (!slot.target && slot.suggestedNpc) {
@@ -2356,7 +2491,7 @@
                 el("div", { className: "selected-sub" },
                   t.tag ? `${t.tag} · ` : "",
                   t.sex ? `${t.sex === "F" ? "Female" : "Male"} · ` : "",
-                  el("code", { text: `${t.plugin} / ${t.localFormId}.${meta.format}` })
+                  el("code", { text: `${t.plugin} / ${t.localFormId}.${isSlotReferenceOutput(slot) ? "ref" : meta.format}` })
                 )
               ),
               el("button", {
@@ -2515,11 +2650,15 @@
     checks.replaceChildren();
     const items = [
       {
-        ok: state.slots.length > 0 && !evalState.hasInvalidPreset,
-        err: evalState.hasInvalidPreset,
+        ok: state.slots.length > 0 && !evalState.hasInvalidPreset && !evalState.hasInvalidRef,
+        err: evalState.hasInvalidPreset || evalState.hasInvalidRef,
         text: state.slots.length === 0
-          ? "Drop at least one .json or .npc preset"
-          : (evalState.hasInvalidPreset ? "Fix or remove invalid preset(s)" : `${state.slots.length} valid preset${state.slots.length === 1 ? "" : "s"} loaded`)
+          ? "Drop at least one .json, .npc, or .ref preset"
+          : (evalState.hasInvalidPreset
+              ? "Fix or remove invalid preset(s)"
+              : (evalState.hasInvalidRef
+                  ? "Fix invalid CharGen preset reference path(s)"
+                  : `${state.slots.length} valid preset${state.slots.length === 1 ? "" : "s"} loaded`))
       },
       {
         ok: state.slots.length > 0 && !evalState.hasUnassigned && !evalState.hasCompatError && evalState.duplicateKeys.size === 0,
@@ -2553,7 +2692,7 @@
     let activeAudit = null;
 
     if (evalState.validSlots.length > 0) {
-      const auditEntries = evalState.validSlots.map(s => ({ sourceFileName: s.fileName, meta: s.validation.meta, target: s.target }));
+      const auditEntries = evalState.validSlots.map(getSlotPackedItem);
       const audit = validator.collectPackAudit(auditEntries);
       activeAudit = audit;
 
@@ -2708,6 +2847,31 @@
       }
     }
 
+    const distToggle = $("dist-toggle");
+    const distBox = $("dist-option-box");
+    const distHint = $("dist-hint");
+    const allRefOnly = state.slots.length > 0 && state.slots.every(s => s.isReferenceOnly);
+    const detectedRefCount = state.slots.filter(s => s.referenceDetected && !s.isReferenceOnly).length;
+    const distActive = Boolean(state.distributionMode || allRefOnly);
+    if (distToggle) {
+      distToggle.disabled = allRefOnly;
+      distToggle.checked = distActive;
+    }
+    if (distBox) {
+      distBox.classList.toggle("active", distActive);
+    }
+    if (distHint) {
+      if (allRefOnly) {
+        distHint.textContent = "This reopened pack uses .ref pointers to Data\\SFSE\\Plugins\\Chargen\\Presets\\ — edits will export as .ref pointers.";
+      } else if (state.distributionMode) {
+        distHint.textContent = "Enabled — exports tiny .ref pointers to Data\\SFSE\\Plugins\\Chargen\\Presets\\ instead of copying presets. Updates to the original preset mod carry forward automatically.";
+      } else if (detectedRefCount > 0) {
+        distHint.textContent = `Detected ${detectedRefCount} preset${detectedRefCount === 1 ? "" : "s"} from SFSE\\Plugins\\Chargen\\Presets\\ — enable this to ship a Distribution Pack without copying the original files.`;
+      } else {
+        distHint.textContent = "Exports tiny .ref pointers to Data\\SFSE\\Plugins\\Chargen\\Presets\\ instead of copying preset files — no asset redistribution and updates carry forward.";
+      }
+    }
+
     const canFomod = evalState.validSlots.length >= 2;
     const fomodActive = canFomod && state.includeFomod;
     const fomodToggle = $("fomod-toggle");
@@ -2794,12 +2958,7 @@
       const showFomodXml = fomodActive && evalState.packCheck.ok;
       fomodDetails.classList.toggle("hidden", !showFomodXml);
       if (showFomodXml) {
-        const packedItems = evalState.validSlots.map(s => ({
-          sourceFileName: s.fileName,
-          meta: s.validation.meta,
-          inspection: s.inspection,
-          target: s.target
-        }));
+        const packedItems = evalState.validSlots.map(getSlotPackedItem);
         fomodPreview.textContent = fomod.buildFomodModuleConfigXml(state.packName, packedItems, getAuthorMeta());
       } else {
         fomodPreview.textContent = "";
@@ -2810,7 +2969,9 @@
     if (evalState.validSlots.length > 0 && evalState.packCheck.ok) {
       preview.textContent = buildArchiveEntries(state.packName, evalState.validSlots).map(e => e.name).join("\n");
     } else {
-      preview.textContent = "SFSE/Plugins/OSFIdentity/Packs/<PackName>/<Plugin>/<LocalFormID>.json";
+      preview.textContent = state.distributionMode
+        ? "SFSE/Plugins/OSFIdentity/Packs/<PackName>/<Plugin>/<LocalFormID>.ref"
+        : "SFSE/Plugins/OSFIdentity/Packs/<PackName>/<Plugin>/<LocalFormID>.json";
     }
 
     const nextHost = $("next-steps-host");
@@ -3205,7 +3366,8 @@
     if (!bridge || !bridge.isActive()) return;
     try {
       const bytes = await bridge.fetchPresetFile(presetItem.source, presetItem.name);
-      addPresetSlot(presetItem.name, bytes, presetItem.sourceLabel, null);
+      const refPath = presetItem.source === "data" ? (presetItem.relPath || presetItem.name) : null;
+      addPresetSlot(presetItem.name, bytes, presetItem.sourceLabel, null, refPath);
       state.lastBuilt = null;
       setToast("ok", `Loaded "${presetItem.name}" from ${presetItem.sourceLabel}.`);
       render();
@@ -3305,17 +3467,30 @@
 
   function buildLoosePackFiles(packName, slots) {
     const files = [];
+    const packedItems = [];
     for (const s of slots) {
       const fid = validator.formatLocalFormId(validator.parseLocalFormId(s.target.localFormId));
-      const ext = s.validation.meta.format;
-      files.push({ relPath: `${s.target.plugin}/${fid}.${ext}`, data: s.bytes });
+      const asRef = isSlotReferenceOutput(s);
+      let refPath = "";
+      if (asRef) {
+        const refCheck = getSlotReferenceCheck(s);
+        if (!refCheck.ok) {
+          throw new Error(refCheck.error);
+        }
+        refPath = refCheck.path;
+        files.push({ relPath: `${s.target.plugin}/${fid}.ref`, data: `${refPath}\n` });
+      } else {
+        const ext = s.validation.meta.format;
+        files.push({ relPath: `${s.target.plugin}/${fid}.${ext}`, data: s.bytes });
+      }
+      packedItems.push({
+        sourceFileName: s.fileName,
+        meta: s.validation.meta,
+        inspection: s.inspection,
+        target: s.target,
+        referencePath: refPath
+      });
     }
-    const packedItems = slots.map(s => ({
-      sourceFileName: s.fileName,
-      meta: s.validation.meta,
-      inspection: s.inspection,
-      target: s.target
-    }));
     const readme = validator.buildPackReadme(
       packName,
       packedItems,
@@ -3727,6 +3902,14 @@
       });
     }
 
+    const distToggle = $("dist-toggle");
+    if (distToggle) {
+      distToggle.addEventListener("change", e => {
+        state.distributionMode = e.target.checked;
+        state.lastBuilt = null;
+        render();
+      });
+    }
     $("fomod-toggle").addEventListener("change", e => {
       state.includeFomod = e.target.checked;
       state.lastBuilt = null;

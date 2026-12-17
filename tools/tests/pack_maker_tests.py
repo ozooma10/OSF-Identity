@@ -314,9 +314,9 @@ process.stdout.write(JSON.stringify(files));
             for idx, sh in enumerate(shells):
                 sh_root = tmp_path / f"env_{idx}"
                 fake_data = sh_root / "GameData"
-                (fake_data / "SFSE" / "Plugins" / "CharGenMenu" / "Presets").mkdir(parents=True)
+                (fake_data / "SFSE" / "Plugins" / "Chargen" / "Presets").mkdir(parents=True)
                 (fake_data / "Starfield.esm").write_bytes(b"TES4")
-                (fake_data / "SFSE" / "Plugins" / "CharGenMenu" / "Presets" / "MyExport.json").write_bytes(SARAH_JSON.read_bytes())
+                (fake_data / "SFSE" / "Plugins" / "Chargen" / "Presets" / "MyExport.json").write_bytes(SARAH_JSON.read_bytes())
 
                 fake_mo2 = sh_root / "MO2" / "mods"
                 fake_mo2.mkdir(parents=True)
@@ -424,6 +424,24 @@ process.stdout.write(JSON.stringify(files));
                 self.assertTrue((fake_mo2 / "Fomod_Pack" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Fomod_Pack" / "Starfield.esm" / "00005983.json").exists())
                 self.assertFalse((fake_mo2 / "Fomod_Pack" / "fomod").exists(), f"{sh} must not copy fomod/ metadata into MO2 mod dir")
 
+                # Valid .ref Distribution Pack ZIP installs cleanly and participates in conflict checking
+                ref_zip = sh_root / "Lovely_Dist_Pack.zip"
+                with zipfile.ZipFile(ref_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Lovely_Dist_Pack/Starfield.esm/00005983.ref", "MyExport.json\n")
+                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Lovely_Dist_Pack/README.txt", "Distribution pack")
+                proc_ref = subprocess.run(
+                    [sh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script), "-InstallZip", str(ref_zip), "-ModsPath", str(fake_mo2), "-GameDataPath", str(fake_data)],
+                    cwd=str(REPO_ROOT),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc_ref.returncode, 0, f"{sh}: {proc_ref.stdout}\n{proc_ref.stderr}")
+                installed_ref = fake_mo2 / "Lovely_Dist_Pack" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Lovely_Dist_Pack" / "Starfield.esm" / "00005983.ref"
+                self.assertTrue(installed_ref.exists())
+                self.assertEqual(installed_ref.read_text(encoding="utf-8"), "MyExport.json\n")
+                self.assertIn("SHADOWED: Lovely_Dist_Pack", proc_ref.stdout)
+
                 # -CheckConflicts ordinal ASCII ordering matches C++ AssignmentSelection.cpp ('a-z' < 'a_z' < 'aa')
                 # and JSON without Dependencies property does not crash under Set-StrictMode.
                 ord_packs = sh_root / "OrdinalPacks"
@@ -514,19 +532,19 @@ process.stdout.write(JSON.stringify(files));
             for idx, sh in enumerate(shells):
                 env_root = tmp_path / f"bridge_{idx}"
                 fake_data = env_root / "Data"
-                (fake_data / "SFSE" / "Plugins" / "CharGenMenu" / "Presets").mkdir(parents=True)
+                (fake_data / "SFSE" / "Plugins" / "Chargen" / "Presets").mkdir(parents=True)
                 (fake_data / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm").mkdir(parents=True)
                 (fake_data / "Textures" / "actors" / "human" / "faces" / "chargen" / "postblenddetails" / "lipstick1").mkdir(parents=True)
                 (fake_data / "Strings").mkdir(parents=True)
 
                 (fake_data / "SFSE" / "Plugins" / "OSF Identity.dll").write_bytes(b"MZ")
-                (fake_data / "SFSE" / "Plugins" / "CharGenMenu.dll").write_bytes(b"MZ")
+                (fake_data / "SFSE" / "Plugins" / "sfee.dll").write_bytes(b"MZ")
                 (fake_data / "Starfield.esm").write_bytes(b"TES4")
                 (fake_data / "EnabledHair.esm").write_bytes(b"TES4_ENABLED_MOD")
                 (fake_data / "Strings" / "EnabledHair_en.strings").write_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00")
                 (fake_data / "DisabledMod.esm").write_bytes(b"TES4_DISABLED_MOD")
                 (fake_data / "Textures" / "actors" / "human" / "faces" / "chargen" / "postblenddetails" / "lipstick1" / "present_custom.dds").write_bytes(b"DDS ")
-                (fake_data / "SFSE" / "Plugins" / "CharGenMenu" / "Presets" / "MyCharGen.json").write_bytes(sarah_bytes)
+                (fake_data / "SFSE" / "Plugins" / "Chargen" / "Presets" / "MyCharGen.json").write_bytes(sarah_bytes)
                 (fake_data / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm" / "00005983.json").write_bytes(sarah_bytes)
 
                 plugins_txt = env_root / "Plugins.txt"
@@ -877,8 +895,8 @@ process.stdout.write(JSON.stringify(files));
             tex_file.write_bytes(b"DDS ")
             (mod_active / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm").mkdir(parents=True)
             (mod_active / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm" / "00005983.json").write_bytes(sarah_bytes)
-            (overwrite_dir / "SFSE" / "Plugins" / "CharGenMenu" / "Presets").mkdir(parents=True)
-            (overwrite_dir / "SFSE" / "Plugins" / "CharGenMenu" / "Presets" / "OverwritePreset.json").write_bytes(sarah_bytes)
+            (overwrite_dir / "SFSE" / "Plugins" / "Chargen" / "Presets").mkdir(parents=True)
+            (overwrite_dir / "SFSE" / "Plugins" / "Chargen" / "Presets" / "OverwritePreset.json").write_bytes(sarah_bytes)
 
             # Inactive mod: must be ignored by VFS snapshot
             mod_inactive = mods_dir / "DisabledPackMod"
@@ -1005,6 +1023,29 @@ process.stdout.write(JSON.stringify(files));
                 self.assertEqual(code, 200)
                 self.assertIn("notes=keep me", mod_meta_ini.read_text(encoding="utf-8"))
 
+                # Save a .ref distribution pack as a standalone MO2 mod and read it back via /api/pack-file
+                ref_save_req = {
+                    "packName": "Lovely_Dist_MO2",
+                    "overwrite": False,
+                    "files": [
+                        {
+                            "relPath": "Starfield.esm/00005983.ref",
+                            "base64": base64.b64encode(b"OverwritePreset.json\n").decode("ascii"),
+                        },
+                        {
+                            "relPath": "README.txt",
+                            "base64": base64.b64encode(b"Distribution pack\n").decode("ascii"),
+                        },
+                    ],
+                }
+                code, body = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=json.dumps(ref_save_req).encode("utf-8"))
+                self.assertEqual(code, 200, body.decode("utf-8", errors="replace"))
+                saved_ref = mods_dir / "Lovely_Dist_MO2" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Lovely_Dist_MO2" / "Starfield.esm" / "00005983.ref"
+                self.assertEqual(saved_ref.read_text(encoding="utf-8"), "OverwritePreset.json\n")
+                code, body = http_req(base_url + "/api/pack-file?pack=Lovely_Dist_MO2&plugin=Starfield.esm&file=00005983.ref", headers=auth)
+                self.assertEqual(code, 200)
+                self.assertEqual(body, b"OverwritePreset.json\n")
+
                 # Overwrite fallback when save-as-mo2-mod is False
                 settings["save-as-mo2-mod"] = False
                 ow_req = dict(save_req, packName="Overwrite_Only_Pack", overwrite=False)
@@ -1070,7 +1111,7 @@ process.stdout.write(JSON.stringify(files));
                                     ])
                                 ])
                             ]),
-                            FakeTreeEntry("CharGenMenu", [
+                            FakeTreeEntry("Chargen", [
                                 FakeTreeEntry("Presets", [FakeTreeEntry("OverwritePreset.json")])
                             ])
                         ])

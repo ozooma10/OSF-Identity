@@ -6,6 +6,7 @@
   "use strict";
 
   const MAX_PRESET_BYTES = 32 * 1024 * 1024;
+  const MAX_REFERENCE_BYTES = 4096;
   const BODY_MORPH_REGION_COUNT = 5;
   const MIN_SIGNED_32 = -2147483648;
   const MAX_UINT_32 = 4294967295;
@@ -668,13 +669,115 @@
     };
   }
 
+  function validateReferencePath(raw) {
+    let text = String(raw == null ? "" : raw);
+    if (text.charCodeAt(0) === 0xfeff) {
+      text = text.slice(1);
+    }
+    text = text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+    if (!text) {
+      return { ok: false, error: "Preset reference path cannot be empty." };
+    }
+    if (text.startsWith("/") || text.startsWith("\\")) {
+      return { ok: false, error: "Preset reference must be a relative path under SFSE/Plugins/Chargen/Presets/." };
+    }
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code < 0x20 || code === 0x7f) {
+        return { ok: false, error: "Preset reference must be a single line without control characters." };
+      }
+      const ch = text[i];
+      if (ch === ":" || ch === "<" || ch === ">" || ch === '"' || ch === "|" || ch === "?" || ch === "*") {
+        return { ok: false, error: "Preset reference contains an invalid path character." };
+      }
+    }
+    const rawSegs = text.split(/[\\/]/);
+    for (const seg of rawSegs) {
+      if (!seg) {
+        return { ok: false, error: "Preset reference contains an empty path segment." };
+      }
+      if (seg === "." || seg === "..") {
+        return { ok: false, error: "Preset reference cannot contain '.' or '..' segments." };
+      }
+      if (seg.endsWith(" ") || seg.endsWith(".")) {
+        return { ok: false, error: "Preset reference path segment cannot end with a space or dot." };
+      }
+    }
+    const lastSeg = rawSegs[rawSegs.length - 1];
+    const extMatch = lastSeg.toLowerCase().match(/\.(json|npc)$/);
+    if (!extMatch) {
+      return { ok: false, error: "Referenced preset path must end with .json or .npc (chaining .ref is not allowed)." };
+    }
+    return {
+      ok: true,
+      path: rawSegs.join("/"),
+      fileName: lastSeg,
+      targetFormat: extMatch[1]
+    };
+  }
+
+  function parseReferenceFileBytes(bytes) {
+    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+    if (arr.byteLength === 0) {
+      return { ok: false, error: { code: "invalid_reference", message: "Reference file is empty." } };
+    }
+    if (arr.byteLength > MAX_REFERENCE_BYTES) {
+      return { ok: false, error: { code: "invalid_reference", message: "Reference file exceeds the 4 KiB safety limit." } };
+    }
+    let text;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(arr);
+    } catch (_e) {
+      return { ok: false, error: { code: "invalid_reference", message: "Reference file is not valid UTF-8 text." } };
+    }
+    const parsed = validateReferencePath(text);
+    if (!parsed.ok) {
+      return { ok: false, error: { code: "invalid_reference", message: parsed.error } };
+    }
+    return { ok: true, ref: parsed };
+  }
+
   function validatePresetFile(fileName, bytes, catalog) {
     const extMatch = String(fileName || "").toLowerCase().match(/\.([a-z0-9]+)$/);
     const ext = extMatch ? extMatch[1] : "";
+    if (ext === "ref") {
+      const refRes = parseReferenceFileBytes(bytes);
+      if (!refRes.ok) {
+        return { ok: false, issues: [refRes.error], meta: null };
+      }
+      const ref = refRes.ref;
+      return {
+        ok: true,
+        issues: [],
+        meta: {
+          format: "ref",
+          formatLabel: `CharGen Reference (.ref → .${ref.targetFormat})`,
+          isReference: true,
+          referencePath: ref.path,
+          referencedFormat: ref.targetFormat,
+          presetName: ref.fileName.replace(/\.(json|npc)$/i, ""),
+          sex: null,
+          sexLabel: null,
+          raceRef: "",
+          isHumanRace: true,
+          dependencies: [],
+          thirdPartyDeps: [],
+          faceTextures: [],
+          textureDlcPlugins: [],
+          customTextures: [],
+          faceSliderIds: [],
+          extraFaceSliders: [],
+          headPartCount: 0,
+          tintLayerCount: 0,
+          hasBodyMorphs: true,
+          warnings: []
+        }
+      };
+    }
     if (ext !== "json" && ext !== "npc") {
       return {
         ok: false,
-        issues: [{ code: "invalid_extension", message: "Unsupported file type. Drop a CharGenMenu .json, Creation Kit .npc, or preset .zip archive." }],
+        issues: [{ code: "invalid_extension", message: "Unsupported file type. Drop a CharGenMenu .json, Creation Kit .npc, .ref pointer, or preset .zip archive." }],
         meta: null
       };
     }
@@ -791,7 +894,7 @@
     if (npcTarget.race && npcTarget.race === "HumanRace" && !presetMeta.isHumanRace) {
       errors.push(`Race mismatch: preset race is ${presetMeta.raceRef}, but ${npcTarget.name || "this NPC"} uses HumanRace. OSF Identity skips race mismatches.`);
     }
-    if (npcTarget.race && npcTarget.race !== "HumanRace" && presetMeta.isHumanRace) {
+    if (npcTarget.race && npcTarget.race !== "HumanRace" && presetMeta.isHumanRace && !presetMeta.isReference) {
       warnings.push(`${npcTarget.name || "This NPC"} uses race ${npcTarget.race}, while the preset targets HumanRace. Make sure their races match.`);
     }
     return { ok: errors.length === 0, errors, warnings };
@@ -844,6 +947,7 @@
     const textureDlcPlugins = new Set();
     const customTextures = new Set();
     const extraFaceSliders = new Set();
+    const referencedPresets = new Set();
 
     const targetPluginNpcs = new Map();
     const assetPluginNpcs = new Map();
@@ -851,6 +955,7 @@
     const customTexNpcs = new Set();
     const extraSliderNpcs = new Set();
     const missingBodyNpcs = new Set();
+    const referencedPresetNpcs = new Set();
 
     let extraSliderPresetCount = 0;
     let missingBodyCount = 0;
@@ -866,6 +971,11 @@
       if (item.target && foldAscii(item.target.plugin) !== "starfield.esm") {
         targetPlugins.add(item.target.plugin);
         addMapNpc(targetPluginNpcs, item.target.plugin, npcName);
+      }
+      const refPath = String(item.referencePath || (item.meta && item.meta.referencePath) || "").trim();
+      if (refPath) {
+        referencedPresets.add(refPath);
+        referencedPresetNpcs.add(npcName);
       }
       if (item.meta) {
         if (item.meta.format === "npc") npcFormatCount++;
@@ -899,8 +1009,22 @@
     const sortedCustomTextures = [...customTextures].sort();
     const sortedExtraSliders = [...extraFaceSliders].sort((a, b) => a - b);
     const sortedMissingBodyNpcs = [...missingBodyNpcs].sort();
+    const sortedReferencedPresets = [...referencedPresets].sort();
 
     const requirements = [];
+    if (sortedReferencedPresets.length > 0) {
+      const npcs = [...referencedPresetNpcs].sort();
+      requirements.push({
+        key: "chargen_presets",
+        kind: "chargen_presets",
+        label: `Original CharGenMenu preset mod (${sortedReferencedPresets.length} referenced preset${sortedReferencedPresets.length === 1 ? "" : "s"})`,
+        role: "required CharGenMenu preset files",
+        filterToken: "",
+        npcs,
+        count: npcs.length,
+        details: sortedReferencedPresets
+      });
+    }
     for (const p of sortedTargetPlugins) {
       const npcs = [...(targetPluginNpcs.get(p) || [])].sort();
       requirements.push({
@@ -977,6 +1101,7 @@
       extraSliderPresetCount,
       missingBodyCount,
       missingBodyNpcs: sortedMissingBodyNpcs,
+      referencedPresets: sortedReferencedPresets,
       npcFormatCount,
       requirements
     };
@@ -1022,6 +1147,13 @@
       `- OSF Identity (main framework) installed and enabled${urlSuffix("framework:osf_identity")}`,
       "- Starfield Steam Edition with SFSE and Address Library for SFSE Plugins"
     );
+    if (audit.referencedPresets.length > 0) {
+      lines.push(`- Original CharGenMenu preset mod providing the referenced preset file(s) under Data\\SFSE\\Plugins\\Chargen\\Presets\\${subsetNote("chargen_presets")}${urlSuffix("chargen_presets")}:`);
+      for (const refPath of audit.referencedPresets) {
+        lines.push(`    SFSE\\Plugins\\Chargen\\Presets\\${refPath.replace(/\//g, "\\")}`);
+      }
+      lines.push("  (This pack ships .ref pointers only — updates to the original preset mod carry forward automatically.)");
+    }
     for (const p of audit.targetPlugins) {
       const key = `target:${foldAscii(p)}`;
       lines.push(`- Target NPC plugin enabled: ${p}${subsetNote(key)}${urlSuffix(key)}`);
@@ -1062,7 +1194,9 @@
         notes.push("extra face sliders");
       }
       const suffix = notes.length ? ` [${notes.join("; ")}]` : "";
-      lines.push(`- ${label}  <-  ${item.sourceFileName}${suffix}`);
+      const refPath = String(item.referencePath || (item.meta && item.meta.referencePath) || "").trim();
+      const sourceLabel = refPath ? `ref: ${refPath}` : item.sourceFileName;
+      lines.push(`- ${label}  <-  ${sourceLabel}${suffix}`);
     }
 
     lines.push(
@@ -1114,6 +1248,9 @@
       `[*]${wrapLink("framework:osf_identity", "[b]OSF Identity[/b]")} (main framework — drop-in runtime NPC appearance loader; no patch plugin needed)[/*]`,
       "[*]Starfield Steam Edition with SFSE and Address Library for SFSE Plugins[/*]"
     );
+    if (audit.referencedPresets.length > 0) {
+      lines.push(`[*]${wrapLink("chargen_presets", "[b]Original CharGenMenu preset mod[/b]")} providing: ${audit.referencedPresets.map(r => `[font=Courier New]${r}[/font]`).join(", ")} under [font=Courier New]SFSE\\Plugins\\Chargen\\Presets\\[/font] (distribution pack — no preset files copied; updates carry forward automatically${subsetNote("chargen_presets")})[/*]`);
+    }
     for (const p of audit.targetPlugins) {
       const key = `target:${foldAscii(p)}`;
       lines.push(`[*]${wrapLink(key, `[font=Courier New]${p}[/font]`)} (target NPC plugin${subsetNote(key)})[/*]`);
@@ -1210,7 +1347,7 @@
 
   function suggestNpcForPreset(fileName, meta, npcs) {
     if (!meta || !Array.isArray(npcs) || npcs.length === 0) return null;
-    const stem = String(fileName || "").replace(/\.(json|npc)$/i, "").trim();
+    const stem = String(fileName || "").replace(/\.(json|npc|ref)$/i, "").trim();
     const candidates = npcs.filter(n => !meta.sex || n.s === meta.sex);
 
     // 1. Exact local FormID filename match (e.g. 00005983.json or DLC 00004220.json)
@@ -1233,6 +1370,7 @@
 
   const api = {
     MAX_PRESET_BYTES,
+    MAX_REFERENCE_BYTES,
     foldAscii,
     fnv1a32Hex,
     classifySingleFaceTexture,
@@ -1241,6 +1379,8 @@
     isPluginName,
     parseLocalFormId,
     formatLocalFormId,
+    validateReferencePath,
+    parseReferenceFileBytes,
     validatePresetFile,
     sanitizePackName,
     validatePackName,

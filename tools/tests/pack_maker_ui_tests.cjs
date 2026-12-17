@@ -793,6 +793,80 @@ async function run() {
     assert.match(afterDupAssign.cardsText, /Target: Noel/);
     console.log("PASS Multi-Pack Mix & Conflict Resolver, minimal 00_ override patch, and Duplicate preset to multiple NPCs");
 
+    // 10b. Distribution Pack (.ref) workflow: drop CharGen preset ZIP -> toggle Distribution Pack -> validate & reopen .ref pack
+    await loadFreshPage();
+
+    const chargenDistZip = await zipMod.createZip([
+      { name: "SFSE/Plugins/Chargen/Presets/Lovely Sarah.json", data: sarahBytes }
+    ]);
+    const chargenDistZipPath = path.join(tmpDir, "Lovely_Companions_CharGen.zip");
+    fs.writeFileSync(chargenDistZipPath, chargenDistZip);
+
+    await setInputFiles("#file-input", [chargenDistZipPath]);
+    await waitForEval("document.querySelectorAll('.preset-card').length === 1");
+
+    // Hint should report auto-detected CharGen preset
+    assert.match(await cdp.eval("document.getElementById('dist-hint').textContent"), /Detected 1 preset from SFSE\\Plugins\\Chargen\\Presets\\/);
+
+    // Assign Sarah Morgan and enable Distribution Pack mode
+    await cdp.eval(`(() => {
+      const chip = [...document.querySelectorAll('.quick-chips .chip')].find(c => c.textContent === 'Sarah Morgan');
+      chip.click();
+    })()`);
+    await waitForEval("!document.getElementById('download-btn').disabled");
+
+    await cdp.eval("document.getElementById('dist-toggle').click()");
+    await waitForEval("Boolean(document.querySelector('[data-slot-ref-input]'))");
+
+    const distState = await cdp.eval(`(() => {
+      const app = window.OSFPackMaker.app;
+      const st = app.getState();
+      const entries = app.buildArchiveEntries(st.packName, app.evaluatePackState().validSlots);
+      const refEntry = entries.find(e => e.name.endsWith('.ref'));
+      return {
+        refInputVal: document.querySelector('[data-slot-ref-input]').value,
+        treePreview: document.getElementById('tree-preview').textContent,
+        auditText: document.getElementById('pack-audit').innerText,
+        refName: refEntry ? refEntry.name : '',
+        refData: refEntry ? refEntry.data : ''
+      };
+    })()`);
+    assert.equal(distState.refInputVal, "Lovely Sarah.json");
+    assert.match(distState.treePreview, /Starfield\.esm\/00005983\.ref/);
+    assert.match(distState.auditText, /Original CharGenMenu preset mod/);
+    assert.match(distState.refName, /Starfield\.esm\/00005983\.ref$/);
+    assert.equal(distState.refData, "Lovely Sarah.json\n");
+
+    // Invalid reference path blocks export and shows inline error
+    await cdp.eval(`(() => {
+      const inp = document.querySelector('[data-slot-ref-input]');
+      inp.value = '../escape.json';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitForEval("document.getElementById('download-btn').disabled");
+    assert.match(await cdp.eval("document.querySelector('[data-slot-ref-err]').textContent"), /\.\./);
+
+    // Reopen a .ref Distribution Pack ZIP cleanly
+    await loadFreshPage();
+    const reopenRefZip = await zipMod.createZip([
+      { name: "SFSE/Plugins/OSFIdentity/Packs/Lovely_Dist/Starfield.esm/00005983.ref", data: "Lovely Sarah.json\n" }
+    ]);
+    const reopenRefZipPath = path.join(tmpDir, "Lovely_Dist.zip");
+    fs.writeFileSync(reopenRefZipPath, reopenRefZip);
+    await setInputFiles("#file-input", [reopenRefZipPath]);
+    await waitForEval("document.querySelectorAll('.preset-card').length === 1 && !document.getElementById('download-btn').disabled");
+    const reopenedRefState = await cdp.eval(`(() => ({
+      packName: document.getElementById('pack-name').value,
+      refVal: document.querySelector('[data-slot-ref-input]').value,
+      distDisabled: document.getElementById('dist-toggle').disabled,
+      distChecked: document.getElementById('dist-toggle').checked
+    }))()`);
+    assert.equal(reopenedRefState.packName, "Lovely_Dist");
+    assert.equal(reopenedRefState.refVal, "Lovely Sarah.json");
+    assert.equal(reopenedRefState.distDisabled, true);
+    assert.equal(reopenedRefState.distChecked, true);
+    console.log("PASS UI Distribution Pack (.ref) export, validation, and round-trip reopen");
+
     assert.deepEqual(externalRequests, [], `Offline tests must make zero HTTP/HTTPS requests: ${externalRequests.join(", ")}`);
 
     // 11. Live MO2 / USVFS Loopback Bridge end-to-end against real osf-pack-maker.ps1 -Serve -NoBrowser
@@ -801,7 +875,7 @@ async function run() {
     const livePluginsTxt = path.join(liveRoot, "Plugins.txt");
     const liveLogPath = path.join(liveRoot, "OSF Identity.log");
     const liveSfseDir = path.join(liveData, "SFSE", "Plugins");
-    const livePresetsDir = path.join(liveSfseDir, "CharGenMenu", "Presets");
+    const livePresetsDir = path.join(liveSfseDir, "Chargen", "Presets");
     const liveExistingPackDir = path.join(liveSfseDir, "OSFIdentity", "Packs", "00_Existing_Sarah", "Starfield.esm");
     const liveTexRel = "textures/actors/human/faces/chargen/postblenddetails/lipstick1/live_custom_glam.dds";
     const liveTexPath = path.join(liveData, ...liveTexRel.split("/"));

@@ -79,6 +79,10 @@
     }
 
     const reqs = [];
+    const refPath = String(entry.referencePath || (meta && meta.referencePath) || "").trim();
+    if (refPath) {
+      reqs.push(`CharGenMenu preset file: SFSE\\Plugins\\Chargen\\Presets\\${refPath.replace(/\//g, "\\")}`);
+    }
     if (validator.foldAscii(t.plugin) !== "starfield.esm") {
       reqs.push(`Target NPC plugin: ${t.plugin}`);
     }
@@ -152,7 +156,8 @@
     const items = (entries || []).map(entry => {
       const parsedId = validator.parseLocalFormId(entry.target.localFormId);
       const fid = validator.formatLocalFormId(parsedId !== null ? parsedId : 0);
-      const ext = entry.meta.format;
+      const refPath = String(entry.referencePath || (entry.meta && entry.meta.referencePath) || "").trim();
+      const ext = refPath ? "ref" : entry.meta.format;
       const baseLabel = entry.target.name ? String(entry.target.name).trim() : `${entry.target.plugin}:${fid}`;
       return {
         entry,

@@ -42,13 +42,17 @@
       case "package_root_missing":
         return "No packs folder exists yet. Install at least one OSF Identity appearance pack under Data/SFSE/Plugins/OSFIdentity/Packs/.";
       case "invalid_convention_layout":
-        return "Move preset files inside Packs/<PackName>/<OwningPlugin>/<LocalFormID>.<json|npc>.";
+        return "Move preset files inside Packs/<PackName>/<OwningPlugin>/<LocalFormID>.<json|npc|ref>.";
       case "invalid_convention_plugin":
         return "Rename the target folder to an owning plugin filename ending in .esm, .esp, or .esl.";
       case "invalid_convention_form_id":
         return "Rename the preset to the target's 1–8 digit hexadecimal plugin-local FormID (without 0x, <= 00FFFFFF).";
       case "duplicate_target":
-        return "This pack contains two presets for the same NPC. Keep only one (.json or .npc).";
+        return "This pack contains two presets for the same NPC. Keep only one (.json, .npc, or .ref).";
+      case "referenced_preset_missing":
+        return "Install the required CharGenMenu preset mod so the referenced preset exists under Data/SFSE/Plugins/Chargen/Presets/, then restart Starfield.";
+      case "invalid_reference":
+        return "Fix the .ref file so it contains a single relative path ending in .json or .npc under Data/SFSE/Plugins/Chargen/Presets/.";
       case "unsupported_version":
         return "Re-export the preset using CharGenMenu Version 2.";
       case "missing_dependency":
@@ -141,7 +145,7 @@
       }
       if ((m = line.match(/\[PackScanner\] preset rejected:\s*preset='(.+?)'\s+unresolved dependency field='([^']*)'\s+value='([^']*)'\s+code='([^']+)'\s+detail='(.*)'$/))) {
         const presetPath = m[1];
-        const pathMatch = presetPath.replace(/\\/g, "/").match(/([^/]+\.(?:esm|esp|esl))\/([0-9A-Fa-f]{1,8})\.(?:json|npc)$/i);
+        const pathMatch = presetPath.replace(/\\/g, "/").match(/([^/]+\.(?:esm|esp|esl))\/([0-9A-Fa-f]{1,8})\.(?:json|npc|ref)(?:\s*->|$)/i);
         const npcName = pathMatch ? lookupNpcName(byKey, pathMatch[1], pathMatch[2]) : null;
         if (m[4] === "bone_slider_not_found") {
           // One line is logged per missing slider. Show one issue per preset.
@@ -165,7 +169,7 @@
       }
       if ((m = line.match(/\[PackScanner\] (discovery|preset) issue:\s*(.+?):(\d+):\s*([a-z0-9_]+)\s*\((.+?)\)?$/i))) {
         const presetPath = m[2];
-        const pathMatch = presetPath.replace(/\\/g, "/").match(/([^/]+\.(?:esm|esp|esl))\/([0-9A-Fa-f]{1,8})\.(?:json|npc)$/i);
+        const pathMatch = presetPath.replace(/\\/g, "/").match(/([^/]+\.(?:esm|esp|esl))\/([0-9A-Fa-f]{1,8})\.(?:json|npc|ref)(?:\s*->|$)/i);
         const npcName = pathMatch ? lookupNpcName(byKey, pathMatch[1], pathMatch[2]) : null;
         result.issues.push({
           kind: m[1].toLowerCase(),
