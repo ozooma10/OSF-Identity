@@ -101,7 +101,7 @@ namespace UI
         std::string detailTitle;
         std::string detailSubtitle;
         StatusKind detailSubtitleKind{ StatusKind::kMuted };
-        std::string attentionBanner; // Plain-English explanation if something can't load
+        std::string attentionBanner; // Why the selected or open entry can't load, in plain English
         std::string feedbackBanner;  // Short calm confirmation or error
         bool feedbackIsError{ false };
         std::string choicesHeading;
@@ -146,9 +146,9 @@ namespace UI
     class ManagerViewModel
     {
     public:
-        static constexpr std::size_t kVisibleListRows = 12;
-        static constexpr std::size_t kVisibleDetailChoices = 6;
-        static constexpr std::size_t kVisibleDetailChoicesExpanded = 4;
+        static constexpr std::size_t kVisibleListRows = 17;
+        static constexpr std::size_t kVisibleDetailChoices = 9;
+        static constexpr std::size_t kVisibleDetailChoicesExpanded = 5;
 
         explicit ManagerViewModel(ManagerCallbacks a_callbacks = {});
 

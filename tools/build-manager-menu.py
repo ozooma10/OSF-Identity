@@ -17,44 +17,47 @@ def tag(code, data=b""):
     return header + (struct.pack("<I", size) if size >= 63 else b"") + data
 
 
-def text_symbols():
-    # DefineEditText referencing Starfield's native shared fonts with no embedded glyphs.
-    bindings = (
-        (1, 3, b"IdentityLabelField", b"$MAIN_Font_Bold"),
-        (2, 4, b"IdentityBodyField", b"$NB_Grotesk_Semibold"),
-    )
+# Library classes in scaleform/ and the native font each one binds.
+FONT_FIELDS = (
+    (b"IdentityLightField", b"$MAIN_Font"),
+    (b"IdentityLabelField", b"$MAIN_Font_Bold"),
+    (b"IdentityBodyField", b"$NB_Grotesk_Semibold"),
+    (b"IdentityGlyphField", b"$Controller_Buttons"),
+)
+
+
+def text_symbols(embedded=None):
+    """DefineEditText symbols that name Starfield's shared fonts, with no embedded glyphs.
+
+    The offline preview has no game fonts to import, so it passes {font name: DefineFont3 data}.
+    """
     bits = "10000" + "".join(f"{v:016b}" for v in (0, 20000, 0, 2000)) + "000"
     rect = int(bits, 2).to_bytes(9, "big")
     out = bytearray()
-    for text_id, sprite_id, _cls_name, font_name in bindings:
-        field = tag(
-            37,
-            struct.pack("<H", text_id)
-            + rect
-            + b"\x8c\xb1"
-            + font_name
-            + b"\0"
-            + struct.pack("<HI", 560, 0xFFFFFFFF)
-            + bytes(11),
-        )
+    symbols = struct.pack("<H", len(FONT_FIELDS))
+    for index, (class_name, font_name) in enumerate(FONT_FIELDS):
+        text_id, sprite_id, font_id = index + 1, index + 11, index + 21
+        if embedded:
+            out += tag(75, struct.pack("<H", font_id) + embedded[font_name][2:])
+            font = b"\x8d\x31" + struct.pack("<H", font_id)
+        else:
+            font = b"\x8c\xb1" + font_name + b"\0"
+        out += tag(37, struct.pack("<H", text_id) + rect + font + struct.pack("<HI", 560, 0xFFFFFFFF) + bytes(11))
         place = tag(26, b"\x26\x01\x00" + struct.pack("<H", text_id) + b"\x00textField\0")
-        sprite = tag(39, struct.pack("<HH", sprite_id, 1) + place + tag(1) + tag(0))
-        out += field + sprite
-    symbol_entries = struct.pack("<H", len(bindings))
-    for _text_id, sprite_id, cls_name, _font_name in bindings:
-        symbol_entries += struct.pack("<H", sprite_id) + cls_name + b"\0"
-    out += tag(76, symbol_entries)
+        out += tag(39, struct.pack("<HH", sprite_id, 1) + place + tag(1) + tag(0))
+        symbols += struct.pack("<H", sprite_id) + class_name + b"\0"
+    out += tag(76, symbols)
     return bytes(out)
 
 
-def link_movie(raw, suffix):
+def link_movie(raw, suffix, embedded=None):
     if raw[:3] not in (b"CWS", b"FWS"):
         raise ValueError("Invalid SWF header")
     body = zlib.decompress(raw[8:]) if raw[:3] == b"CWS" else raw[8:]
     first = (5 + 4 * (body[0] >> 3) + 7) // 8 + 4
     if len(body) + 8 != int.from_bytes(raw[4:8], "little") or body[first:first + 2] != tag(69, bytes(4))[:2]:
         raise ValueError("Invalid SWF length or FileAttributes")
-    # Flex must emit code only. Reserve character IDs 1..4 for the font symbols.
+    # Flex must emit code only. The font symbols own every character ID.
     offset = first
     frame = None
     while offset < len(body):
@@ -70,11 +73,11 @@ def link_movie(raw, suffix):
         offset += size
     if frame is None or offset != len(body):
         raise ValueError("Incomplete movie")
-    imports = b"".join(
+    imports = b"" if embedded else b"".join(
         tag(71, name.encode("ascii") + b"\0\x01\0\0\0")
         for name in ("fonts_en.swf", f"SettingsPanel{suffix}.swf")
     )
-    body = body[:first + 6] + imports + body[first + 6:frame] + text_symbols() + body[frame:]
+    body = body[:first + 6] + imports + body[first + 6:frame] + text_symbols(embedded) + body[frame:]
     return b"FWS" + raw[3:4] + struct.pack("<I", len(body) + 8) + body
 
 

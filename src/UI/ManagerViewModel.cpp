@@ -67,6 +67,24 @@ namespace UI
             return nullptr;
         }
 
+        std::string NpcProblem(const Config::CatalogNpc& a_npc)
+        {
+            if (!a_npc.targetResolved) {
+                return "This character's mod isn't loaded in your game right now.";
+            }
+            if (const auto* issue = FirstNpcIssue(a_npc)) {
+                return PlainIssueSummary(*issue);
+            }
+            return "This character's face textures couldn't finish loading.";
+        }
+
+        std::string PackProblem(const Config::CatalogPack& a_pack)
+        {
+            const auto count = std::max(a_pack.failedCount, a_pack.issueCount);
+            return count == 0 ? std::string{}
+                : std::format("{} {} in this pack couldn't load.", count, count == 1 ? "look" : "looks");
+        }
+
         std::string SummarizeIssueValues(const Config::CatalogNpc& a_npc, const std::string_view a_code)
         {
             std::vector<std::string> unique;
@@ -655,6 +673,7 @@ namespace UI
                     static_cast<std::ptrdiff_t>(total) - 1));
                 if (next != m_choiceSelected) {
                     m_choiceSelected = next;
+                    m_feedback.clear();
                     ClampChoiceWindow();
                     m_changed = true;
                     return true;
@@ -696,6 +715,20 @@ namespace UI
                 return false;
             }
             return ExecuteChoice(m_choiceSelected);
+        }
+
+        if (a_command == "hoverChoice") {
+            int idx = 0;
+            if (m_mode == ViewMode::kDetail && ParseInt(a_arg, idx) && idx >= 0) {
+                const auto next = static_cast<std::size_t>(idx);
+                if (next != m_choiceSelected && next < BuildSnapshot().choiceTotal) {
+                    m_choiceSelected = next;
+                    m_feedback.clear();
+                    m_changed = true;
+                    return true;
+                }
+            }
+            return false;
         }
 
         if (a_command == "clickChoice") {
@@ -776,7 +809,11 @@ namespace UI
                 } else {
                     const auto selFlat = SelectableIndexToFlat(flat, snap.selectedItem);
                     if (selFlat < flat.size() && !flat[selFlat].isHeader) {
-                        populatePreviewFromNpc(m_data.catalog.npcs[flat[selFlat].dataIndex]);
+                        const auto& selected = m_data.catalog.npcs[flat[selFlat].dataIndex];
+                        populatePreviewFromNpc(selected);
+                        if (NpcNeedsAttention(selected, m_data.runtimeStages)) {
+                            snap.attentionBanner = NpcProblem(selected);
+                        }
                     }
                 }
 
@@ -848,6 +885,9 @@ namespace UI
                     snap.emptySubtitle = "Add packs under Data/SFSE/Plugins/OSFIdentity/Packs/ and restart.";
                 } else {
                     const auto& selectedPack = m_data.catalog.packs[snap.selectedItem];
+                    if (selectedPack.enabled) {
+                        snap.attentionBanner = PackProblem(selectedPack);
+                    }
                     if (const auto featID = FeaturedNpcForPack(m_data.catalog, selectedPack.id); featID != 0) {
                         for (const auto& npc : m_data.catalog.npcs) {
                             if (npc.runtimeFormID == featID) {
@@ -877,15 +917,15 @@ namespace UI
                         row.rightTagKind = StatusKind::kMuted;
                     } else if (pack.failedCount > 0 || pack.issueCount > 0) {
                         const auto issueTotal = std::max(pack.failedCount, pack.issueCount);
-                        row.subtitle = std::format("{} {}  ·  {} need{} attention",
+                        row.subtitle = std::format("{} {} · {} can't load",
                             pack.activeCount, pack.activeCount == 1 ? "person" : "people",
-                            issueTotal, issueTotal == 1 ? "s" : "");
+                            issueTotal);
                         row.subtitleKind = StatusKind::kWarning;
                         row.rightTag = std::format("#{}", pack.priorityIndex + 1);
                         row.rightTagKind = StatusKind::kWarning;
                     } else {
                         row.subtitle = pack.shadowedCount > 0
-                            ? std::format("{} active  ·  {} overridden", pack.activeCount, pack.shadowedCount)
+                            ? std::format("{} active · {} overridden", pack.activeCount, pack.shadowedCount)
                             : std::format("{} {}", pack.activeCount, pack.activeCount == 1 ? "person" : "people");
                         row.subtitleKind = StatusKind::kMuted;
                         row.rightTag = std::format("#{}", pack.priorityIndex + 1);
@@ -920,13 +960,7 @@ namespace UI
             if (attention) {
                 snap.detailSubtitle = "Needs attention";
                 snap.detailSubtitleKind = StatusKind::kWarning;
-                if (!npc.targetResolved) {
-                    snap.attentionBanner = "This character's mod isn't loaded in your game right now.";
-                } else if (const auto* issue = FirstNpcIssue(npc)) {
-                    snap.attentionBanner = PlainIssueSummary(*issue);
-                } else {
-                    snap.attentionBanner = "This character's face textures couldn't finish loading.";
-                }
+                snap.attentionBanner = NpcProblem(npc);
             } else if (nearby) {
                 snap.detailSubtitle = "Nearby";
                 snap.detailSubtitleKind = StatusKind::kActive;
@@ -936,7 +970,7 @@ namespace UI
             }
 
             if (npc.targetResolved) {
-                snap.choicesHeading = "CHOOSE A LOOK";
+                snap.choicesHeading = "Look";
                 for (std::size_t c = 0; c < npc.candidates.size(); ++c) {
                     const auto& cand = npc.candidates[c];
                     const bool isWinner = npc.activeCandidateIndex.has_value() && *npc.activeCandidateIndex == c;
@@ -947,7 +981,7 @@ namespace UI
                     if (failed && !cand.issues.empty()) {
                         sub = PlainIssueSummary(cand.issues.front());
                     } else if (disabledPack) {
-                        sub = "Pack is turned off in Packs";
+                        sub = "Turn this pack on in Packs to use it.";
                     }
 
                     snap.choices.push_back(DetailChoiceRow{
@@ -955,7 +989,7 @@ namespace UI
                         .arg = npc.canonicalKey + "|" + cand.packID,
                         .label = FriendlyDisplayName(cand.packID),
                         .sublabel = std::move(sub),
-                        .rightTag = isWinner ? "Active" : (failed ? "Can't load" : (disabledPack ? "Off" : "")),
+                        .rightTag = isWinner ? "" : (failed ? "Can't load" : (disabledPack ? "Pack off" : "")),
                         .kind = isWinner ? StatusKind::kActive
                             : (failed ? StatusKind::kWarning : StatusKind::kMuted),
                         .active = isWinner,
@@ -968,8 +1002,8 @@ namespace UI
                     .command = "npcVanilla",
                     .arg = npc.canonicalKey,
                     .label = "Original look",
-                    .sublabel = "Use the character's unmodified appearance",
-                    .rightTag = isVanilla ? "Active" : "",
+                    .sublabel = "The character as the game made them.",
+                    .rightTag = "",
                     .kind = isVanilla ? StatusKind::kActive : StatusKind::kMuted,
                     .active = isVanilla,
                     .enabled = true
@@ -980,7 +1014,7 @@ namespace UI
                         .command = "npcAuto",
                         .arg = npc.canonicalKey,
                         .label = "Automatic",
-                        .sublabel = "Follow your pack priority order",
+                        .sublabel = "Use the highest pack in your priority order.",
                         .rightTag = "",
                         .kind = StatusKind::kNeutral,
                         .active = false,
@@ -991,14 +1025,14 @@ namespace UI
 
             // Selectable Technical details toggle (gamepad/keyboard/mouse reachable).
             if (snap.choicesHeading.empty()) {
-                snap.choicesHeading = "DETAILS";
+                snap.choicesHeading = "Details";
             }
             snap.choices.push_back(DetailChoiceRow{
                 .command = "toggleTechnical",
                 .arg = {},
-                .label = m_showTechnical ? "Hide technical details" : "Technical details",
-                .sublabel = m_showTechnical ? "Collapse IDs and diagnostics" : "Form ID, preset path, and diagnostics",
-                .rightTag = m_showTechnical ? "HIDE" : "SHOW",
+                .label = "Technical details",
+                .sublabel = "Form ID, preset file and error codes.",
+                .rightTag = m_showTechnical ? "Hide" : "Show",
                 .kind = StatusKind::kInfo,
                 .active = m_showTechnical,
                 .enabled = true,
@@ -1069,18 +1103,14 @@ namespace UI
                 : "Turned off";
             snap.detailSubtitleKind = pack.enabled ? StatusKind::kMuted : StatusKind::kWarning;
 
-            if (pack.failedCount > 0 || pack.issueCount > 0) {
-                snap.attentionBanner = std::format("{} item{} in this pack couldn't load. Open Technical details or inspect its people.",
-                    std::max(pack.failedCount, pack.issueCount),
-                    std::max(pack.failedCount, pack.issueCount) == 1 ? "" : "s");
-            }
+            snap.attentionBanner = PackProblem(pack);
 
-            snap.choicesHeading = "PACK OPTIONS";
+            snap.choicesHeading = "Options";
             snap.choices.push_back(DetailChoiceRow{
                 .command = "packToggle",
                 .arg = pack.id,
-                .label = pack.enabled ? "Turn pack off" : "Turn pack on",
-                .sublabel = pack.enabled ? "Fall back to lower packs or original looks" : "Apply this pack in priority order",
+                .label = "Use this pack",
+                .sublabel = pack.enabled ? "Turn off to use lower packs or original looks instead." : "Turn on to apply this pack in priority order.",
                 .rightTag = pack.enabled ? "On" : "Off",
                 .kind = pack.enabled ? StatusKind::kActive : StatusKind::kMuted,
                 .active = pack.enabled,
@@ -1089,8 +1119,8 @@ namespace UI
             snap.choices.push_back(DetailChoiceRow{
                 .command = "packUp",
                 .arg = pack.id,
-                .label = "Move higher in priority",
-                .sublabel = "Takes precedence over packs below it",
+                .label = "Move up",
+                .sublabel = "When two packs change the same person, the higher one wins.",
                 .rightTag = "",
                 .kind = StatusKind::kNeutral,
                 .enabled = pack.priorityIndex > 0
@@ -1098,8 +1128,8 @@ namespace UI
             snap.choices.push_back(DetailChoiceRow{
                 .command = "packDown",
                 .arg = pack.id,
-                .label = "Move lower in priority",
-                .sublabel = "Yields to packs above it",
+                .label = "Move down",
+                .sublabel = "When two packs change the same person, the higher one wins.",
                 .rightTag = "",
                 .kind = StatusKind::kNeutral,
                 .enabled = pack.priorityIndex + 1 < m_data.catalog.packs.size()
@@ -1107,9 +1137,9 @@ namespace UI
             snap.choices.push_back(DetailChoiceRow{
                 .command = "packSeePeople",
                 .arg = pack.id,
-                .label = std::format("See people in this pack ({})", pack.totalEntries),
-                .sublabel = "Browse everyone this pack changes",
-                .rightTag = "",
+                .label = "Show people",
+                .sublabel = "Everyone this pack has a look for.",
+                .rightTag = std::to_string(pack.totalEntries),
                 .kind = StatusKind::kInfo,
                 .enabled = pack.totalEntries > 0
             });
@@ -1118,9 +1148,9 @@ namespace UI
                     .command = "packResetOrder",
                     .arg = {},
                     .label = "Reset pack order",
-                    .sublabel = "Return to default alphabetical priority",
+                    .sublabel = "Go back to alphabetical order.",
                     .rightTag = "",
-                    .kind = StatusKind::kWarning,
+                    .kind = StatusKind::kNeutral,
                     .enabled = true
                 });
             }
@@ -1128,9 +1158,9 @@ namespace UI
             snap.choices.push_back(DetailChoiceRow{
                 .command = "toggleTechnical",
                 .arg = {},
-                .label = m_showTechnical ? "Hide technical details" : "Technical details",
-                .sublabel = m_showTechnical ? "Collapse folder info and errors" : "Folder name, counts, and error codes",
-                .rightTag = m_showTechnical ? "HIDE" : "SHOW",
+                .label = "Technical details",
+                .sublabel = "Folder name, counts and error codes.",
+                .rightTag = m_showTechnical ? "Hide" : "Show",
                 .kind = StatusKind::kInfo,
                 .active = m_showTechnical,
                 .enabled = true,

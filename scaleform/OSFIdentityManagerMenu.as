@@ -7,7 +7,7 @@ package
     import flash.events.KeyboardEvent;
     import flash.ui.Keyboard;
 
-    [SWF(width="1920", height="1080", frameRate="60", backgroundColor="#0A161D")]
+    [SWF(width="1920", height="1080", frameRate="60", backgroundColor="#07131A")]
     public final class OSFIdentityManagerMenu extends MovieClip
     {
         public var BGSCodeObj:Object = {};

@@ -391,6 +391,7 @@ namespace
         EXPECT(snap.rows[4].isHeader && snap.rows[4].title == "Elsewhere");
         EXPECT(!snap.rows[5].isHeader && snap.rows[5].title == "Amelia Earhart");
         EXPECT(snap.previewNpcFormID == 0x0029D488); // Sam selected first
+        EXPECT(snap.attentionBanner.find("slider") != std::string::npos); // The list already says why
 
         // Hovering Sarah updates the 3D portrait target without leaving the list.
         EXPECT(vm.HandleCommand("hoverRow", "1"));
@@ -399,6 +400,7 @@ namespace
         EXPECT(snap.previewNpcFormID == 0x00005983);
         EXPECT(snap.previewNpcName == "Sarah Morgan");
         EXPECT(snap.previewLookName == "Frontier Sarah");
+        EXPECT(snap.attentionBanner.empty());
 
         // Opening Sarah enters detail drawer with technical details hidden by default
         // and reachable as the last selectable choice for gamepad/keyboard navigation.
@@ -433,12 +435,20 @@ namespace
         snap = vm.BuildSnapshot();
         EXPECT(!snap.showTechnical);
 
+        // Pointing at a choice moves the one highlight and ignores rows that don't exist.
+        EXPECT(vm.HandleCommand("hoverChoice", "1"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.choices[1].selected && !snap.choices[3].selected);
+        EXPECT(snap.pendingLiveChanges == 0);
+        EXPECT(!vm.HandleCommand("hoverChoice", "9"));
+
         // Pick Lovely Companions (choice 1) -> fires preview reload callback + sets active.
         EXPECT(vm.HandleCommand("clickChoice", "1"));
         snap = vm.BuildSnapshot();
         EXPECT(lastPreviewReloaded == 0x00005983);
         EXPECT(snap.pendingLiveChanges == 1);
         EXPECT(snap.choices[1].active);
+        EXPECT(snap.feedbackBanner == "Updated look");
         EXPECT(snap.previewLookName == "Lovely Companions");
         EXPECT(snap.choices.size() == 5); // + Automatic + Technical details
 
@@ -446,6 +456,9 @@ namespace
         EXPECT(vm.HandleCommand("clickChoice", "2"));
         snap = vm.BuildSnapshot();
         EXPECT(snap.choices[2].active);
+        // Moving on clears the confirmation so the next description shows.
+        EXPECT(vm.HandleCommand("move", "-1"));
+        EXPECT(vm.BuildSnapshot().feedbackBanner.empty());
         EXPECT(snap.previewLookName == "Original look");
 
         // Back returns to People list.
