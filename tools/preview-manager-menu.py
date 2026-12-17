@@ -194,25 +194,25 @@ package
             var list:Array;
             if (currentTab == 1) {
                 list = [
-                    choice("Use this pack", "Turn off to use lower packs or original looks instead.", "On", 1, true),
-                    choice("Move up", "When two packs change the same person, the higher one wins."),
-                    choice("Move down", "When two packs change the same person, the higher one wins."),
-                    choice("Show people", "Everyone this pack has a look for.", "7", 5)
+                    choice("Use this pack", "", "On", 1, true),
+                    choice("Move up", "Higher packs win conflicts."),
+                    choice("Move down", "Higher packs win conflicts."),
+                    choice("Show people", "", "7", 5)
                 ];
             } else if (rowFor(selectedItem)[0] == "Sam Coe") {
                 list = [
                     choice("Weathered Sam", "Needs a face slider mod that isn't installed.", "Can't load", 2, false, false),
-                    choice("Original look", "The character as the game made them.")
+                    choice("Original look", "")
                 ];
             } else {
                 list = [
                     choice("Frontier Sarah", "", "", 1, look == 0),
                     choice("Lovely Companions", "Preset: Sarah Studio V2", "", 4, look == 1),
-                    choice("Classic Constellation", "Turn this pack on in Packs to use it.", "Pack off", 4, false, false),
-                    choice("Original look", "The character as the game made them.", "", 4, look == 3)
+                    choice("Classic Constellation", "Turn this pack on in Packs first.", "Pack off", 4, false, false),
+                    choice("Original look", "", "", 4, look == 3)
                 ];
             }
-            list.push(choice("Technical details", "Form ID, preset file and error codes.", showTech ? "Hide" : "Show", 5, showTech, true, true));
+            list.push(choice("Technical details", "", showTech ? "Hide" : "Show", 5, showTech, true, true));
             for (var i:int = 0; i < list.length; ++i) {
                 list[i].index = i;
                 list[i].selected = i == choiceSelected;
@@ -228,7 +228,7 @@ package
             var selected:Array = rowFor(selectedItem);
             var sam:Boolean = currentTab == 0 && selected[0] == "Sam Coe";
             var problem:String = sam ? "Needs a face slider mod that isn't installed."
-                : (selected[0] == "Weathered Sam" ? "1 look in this pack couldn't load." : "");
+                : (selected[0] == "Weathered Sam" ? "1 look can't load." : "");
             var rows:Array = [];
             var item:int = 0;
             for (var i:int = 0; i < source.length; ++i) {

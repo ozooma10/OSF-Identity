@@ -334,34 +334,29 @@ namespace
         };
 
         UI::ManagerViewModel vm{ UI::ManagerCallbacks{
-            .togglePack = [&](std::string_view p, std::string& fb) {
+            .togglePack = [&](std::string_view p) {
                 cfg.SetPackDisabled(p, !cfg.IsPackDisabled(p));
                 ++pendingChanges;
-                fb = "Toggled";
                 return true;
             },
-            .movePack = [&](std::string_view p, int d, std::string& fb) {
+            .movePack = [&](std::string_view p, int d) {
                 std::vector<std::string> ids{ "01_Frontier_Sarah", "02_Lovely_Companions", "03_Weathered_Sam" };
                 if (!cfg.MovePack(ids, p, d)) return false;
                 ++pendingChanges;
-                fb = "Moved";
                 return true;
             },
-            .resetPackOrder = [&](std::string& fb) {
+            .resetPackOrder = [&]() {
                 cfg.ResetPackOrder();
-                fb = "Order reset";
                 return true;
             },
-            .resetAllOverrides = [&](std::string& fb) {
+            .resetAllOverrides = [&]() {
                 cfg.ResetAll();
                 pendingChanges = 0;
-                fb = "All reset";
                 return true;
             },
-            .setNpcOverride = [&](std::string_view key, const Config::NpcOverride& ov, std::string& fb) {
+            .setNpcOverride = [&](std::string_view key, const Config::NpcOverride& ov) {
                 cfg.SetNpcOverride(key, ov);
                 ++pendingChanges;
-                fb = "Updated look";
                 return true;
             },
             .onPreviewAppearanceChanged = [&](std::uint32_t baseID) {
@@ -449,7 +444,7 @@ namespace
         EXPECT(lastPreviewReloaded == 0x00005983);
         EXPECT(snap.pendingLiveChanges == 1);
         EXPECT(snap.choices[1].active);
-        EXPECT(snap.feedbackBanner == "Updated look");
+        EXPECT(snap.feedbackBanner.empty()); // The check mark is the confirmation
         EXPECT(snap.previewLookName == "Lovely Companions");
         EXPECT(snap.choices.size() == 5); // + Automatic + Technical details
 
@@ -457,9 +452,6 @@ namespace
         EXPECT(vm.HandleCommand("clickChoice", "2"));
         snap = vm.BuildSnapshot();
         EXPECT(snap.choices[2].active);
-        // Moving on clears the confirmation so the next description shows.
-        EXPECT(vm.HandleCommand("move", "-1"));
-        EXPECT(vm.BuildSnapshot().feedbackBanner.empty());
         EXPECT(snap.previewLookName == "Original look");
 
         // Back returns to People list.
@@ -494,6 +486,13 @@ namespace
         EXPECT(vm.HandleCommand("clickChoice", "1")); // Move higher in priority
         snap = vm.BuildSnapshot();
         EXPECT(snap.detailSubtitle.find("#1") != std::string::npos);
+
+        // It can't go higher: say why, then clear that once the player moves on.
+        EXPECT(!vm.HandleCommand("clickChoice", "1"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.feedbackIsError && snap.feedbackBanner == "Already at the top.");
+        EXPECT(vm.HandleCommand("move", "1"));
+        EXPECT(vm.BuildSnapshot().feedbackBanner.empty());
 
         // "See people in this pack" switches to People filtered to 02_Lovely_Companions (Sarah + Amelia).
         EXPECT(vm.HandleCommand("clickChoice", "3"));

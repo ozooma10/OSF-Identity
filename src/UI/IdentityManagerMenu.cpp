@@ -39,20 +39,20 @@ namespace UI
         ManagerCallbacks MakeServiceCallbacks()
         {
             return ManagerCallbacks{
-                .togglePack = [](std::string_view a_packID, std::string& a_feedback) {
-                    return Runtime::GetIdentityService().TogglePackEnabled(a_packID, a_feedback);
+                .togglePack = [](std::string_view a_packID) {
+                    return Runtime::GetIdentityService().TogglePackEnabled(a_packID);
                 },
-                .movePack = [](std::string_view a_packID, int a_delta, std::string& a_feedback) {
-                    return Runtime::GetIdentityService().MovePack(a_packID, a_delta, a_feedback);
+                .movePack = [](std::string_view a_packID, int a_delta) {
+                    return Runtime::GetIdentityService().MovePack(a_packID, a_delta);
                 },
-                .resetPackOrder = [](std::string& a_feedback) {
-                    return Runtime::GetIdentityService().ResetPackOrder(a_feedback);
+                .resetPackOrder = []() {
+                    return Runtime::GetIdentityService().ResetPackOrder();
                 },
-                .resetAllOverrides = [](std::string& a_feedback) {
-                    return Runtime::GetIdentityService().ResetAllOverrides(a_feedback);
+                .resetAllOverrides = []() {
+                    return Runtime::GetIdentityService().ResetAllOverrides();
                 },
-                .setNpcOverride = [](std::string_view a_key, const Config::NpcOverride& a_override, std::string& a_feedback) {
-                    return Runtime::GetIdentityService().SetNpcOverride(a_key, a_override, a_feedback);
+                .setNpcOverride = [](std::string_view a_key, const Config::NpcOverride& a_override) {
+                    return Runtime::GetIdentityService().SetNpcOverride(a_key, a_override);
                 },
                 .onPreviewAppearanceChanged = [](std::uint32_t a_baseFormID) {
                     if (a_baseFormID != 0) {

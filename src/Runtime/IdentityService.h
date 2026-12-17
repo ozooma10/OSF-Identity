@@ -44,11 +44,11 @@ namespace Runtime
         [[nodiscard]] bool IsInitialized() const noexcept;
         [[nodiscard]] ServiceSnapshot Snapshot(const std::unordered_set<std::uint32_t>& a_nearbyBases) const;
 
-        bool TogglePackEnabled(std::string_view a_packID, std::string& a_feedback);
-        bool MovePack(std::string_view a_packID, int a_delta, std::string& a_feedback);
-        bool ResetPackOrder(std::string& a_feedback);
-        bool ResetAllOverrides(std::string& a_feedback);
-        bool SetNpcOverride(std::string_view a_canonicalKey, const Config::NpcOverride& a_override, std::string& a_feedback);
+        bool TogglePackEnabled(std::string_view a_packID);
+        bool MovePack(std::string_view a_packID, int a_delta);
+        bool ResetPackOrder();
+        bool ResetAllOverrides();
+        bool SetNpcOverride(std::string_view a_canonicalKey, const Config::NpcOverride& a_override);
 
         std::size_t CommitPendingLiveChanges();
         void FlushConfig();
@@ -58,8 +58,8 @@ namespace Runtime
 
     private:
         [[nodiscard]] static std::string CacheKey(std::string_view a_canonicalKey, std::string_view a_packID);
-        bool EnsureWinningCandidatesPreparedLocked(std::string& a_feedback);
-        bool EnsureCandidatePreparedLocked(Config::CatalogNpc& a_npc, std::size_t a_candidateIndex, std::string& a_feedback);
+        void EnsureWinningCandidatesPreparedLocked();
+        bool EnsureCandidatePreparedLocked(Config::CatalogNpc& a_npc, std::size_t a_candidateIndex);
         [[nodiscard]] Config::PreparedAssignmentMap BuildDesiredMapLocked() const;
         [[nodiscard]] std::size_t CountPendingDiffLocked() const;
         void PersistConfigLocked();

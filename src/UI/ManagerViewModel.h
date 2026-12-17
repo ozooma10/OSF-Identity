@@ -102,7 +102,7 @@ namespace UI
         std::string detailSubtitle;
         StatusKind detailSubtitleKind{ StatusKind::kMuted };
         std::string attentionBanner; // Why the selected or open entry can't load, in plain English
-        std::string feedbackBanner;  // Short calm confirmation or error
+        std::string feedbackBanner;  // Why the last action failed, or a startup problem
         bool feedbackIsError{ false };
         std::string choicesHeading;
         std::size_t choiceTotal{ 0 };
@@ -134,11 +134,11 @@ namespace UI
 
     struct ManagerCallbacks
     {
-        std::function<bool(std::string_view packID, std::string& feedback)> togglePack;
-        std::function<bool(std::string_view packID, int delta, std::string& feedback)> movePack;
-        std::function<bool(std::string& feedback)> resetPackOrder;
-        std::function<bool(std::string& feedback)> resetAllOverrides;
-        std::function<bool(std::string_view canonicalKey, const Config::NpcOverride& override, std::string& feedback)> setNpcOverride;
+        std::function<bool(std::string_view packID)> togglePack;
+        std::function<bool(std::string_view packID, int delta)> movePack;
+        std::function<bool()> resetPackOrder;
+        std::function<bool()> resetAllOverrides;
+        std::function<bool(std::string_view canonicalKey, const Config::NpcOverride& override)> setNpcOverride;
         std::function<void(std::uint32_t baseFormID)> onPreviewAppearanceChanged;
         std::function<ManagerDataSource()> refreshData;
     };
@@ -179,7 +179,7 @@ namespace UI
 
         void ClampListWindow();
         void ClampChoiceWindow();
-        void SetFeedback(std::string a_message, bool a_isError);
+        void RejectChoice(const DetailChoiceRow& a_choice);
         bool ExecuteChoice(std::size_t a_choiceIndex);
 
         ManagerCallbacks m_callbacks;
@@ -199,7 +199,6 @@ namespace UI
         bool m_showTechnical{ false };
 
         std::string m_feedback;
-        bool m_feedbackIsError{ false };
         bool m_changed{ true };
     };
 

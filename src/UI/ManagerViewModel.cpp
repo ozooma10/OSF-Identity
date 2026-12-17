@@ -70,19 +70,19 @@ namespace UI
         std::string NpcProblem(const Config::CatalogNpc& a_npc)
         {
             if (!a_npc.targetResolved) {
-                return "This character's mod isn't loaded in your game right now.";
+                return "This character's mod isn't loaded.";
             }
             if (const auto* issue = FirstNpcIssue(a_npc)) {
                 return PlainIssueSummary(*issue);
             }
-            return "This character's face textures couldn't finish loading.";
+            return "Face textures couldn't load.";
         }
 
         std::string PackProblem(const Config::CatalogPack& a_pack)
         {
             const auto count = std::max(a_pack.failedCount, a_pack.issueCount);
             return count == 0 ? std::string{}
-                : std::format("{} {} in this pack couldn't load.", count, count == 1 ? "look" : "looks");
+                : std::format("{} {} can't load.", count, count == 1 ? "look" : "looks");
         }
 
         std::string SummarizeIssueValues(const Config::CatalogNpc& a_npc, const std::string_view a_code)
@@ -234,13 +234,13 @@ namespace UI
         if (a_issue.code == "missing_dependency") {
             return "Preset file is missing a required mod entry.";
         }
-        return "This preset couldn't load cleanly. Open Technical details for specifics.";
+        return "This preset couldn't load. See Technical details.";
     }
 
     const char* RuntimeStageLabel(const Runtime::OverlayPlan::Stage a_stage) noexcept
     {
         switch (a_stage) {
-        case Runtime::OverlayPlan::Stage::Dormant: return "Waiting for first sight (face makeup)";
+        case Runtime::OverlayPlan::Stage::Dormant: return "Waiting for the NPC to load";
         case Runtime::OverlayPlan::Stage::Submit: return "Preparing face textures";
         case Runtime::OverlayPlan::Stage::Compose: return "Compositing face textures";
         case Runtime::OverlayPlan::Stage::Publish: return "Publishing face textures";
@@ -280,10 +280,9 @@ namespace UI
         return was;
     }
 
-    void ManagerViewModel::SetFeedback(std::string a_message, const bool a_isError)
+    void ManagerViewModel::RejectChoice(const DetailChoiceRow& a_choice)
     {
-        m_feedback = std::move(a_message);
-        m_feedbackIsError = a_isError;
+        m_feedback = a_choice.enabled || a_choice.sublabel.empty() ? "That didn't work. See OSF Identity.log." : a_choice.sublabel;
         m_changed = true;
     }
 
@@ -430,7 +429,7 @@ namespace UI
         }
         if (!found) return false;
         if (!found->enabled) {
-            SetFeedback(found->sublabel.empty() ? "That option isn't available." : found->sublabel, true);
+            RejectChoice(*found);
             return false;
         }
 
@@ -441,7 +440,6 @@ namespace UI
             return true;
         }
 
-        std::string feedback;
         bool ok = false;
         std::uint32_t previewReloadFormID = 0;
 
@@ -450,32 +448,32 @@ namespace UI
             if (sep != std::string::npos && m_callbacks.setNpcOverride) {
                 const auto key = std::string_view(found->arg).substr(0, sep);
                 const auto pack = std::string(std::string_view(found->arg).substr(sep + 1));
-                ok = m_callbacks.setNpcOverride(key, Config::NpcOverride{ Config::NpcOverrideMode::kPack, pack }, feedback);
+                ok = m_callbacks.setNpcOverride(key, Config::NpcOverride{ Config::NpcOverrideMode::kPack, pack });
                 if (ok) previewReloadFormID = snap.previewNpcFormID;
             }
         } else if (found->command == "npcVanilla") {
             if (m_callbacks.setNpcOverride) {
-                ok = m_callbacks.setNpcOverride(found->arg, Config::NpcOverride{ Config::NpcOverrideMode::kVanilla, {} }, feedback);
+                ok = m_callbacks.setNpcOverride(found->arg, Config::NpcOverride{ Config::NpcOverrideMode::kVanilla, {} });
                 if (ok) previewReloadFormID = snap.previewNpcFormID;
             }
         } else if (found->command == "npcAuto") {
             if (m_callbacks.setNpcOverride) {
-                ok = m_callbacks.setNpcOverride(found->arg, Config::NpcOverride{ Config::NpcOverrideMode::kAuto, {} }, feedback);
+                ok = m_callbacks.setNpcOverride(found->arg, Config::NpcOverride{ Config::NpcOverrideMode::kAuto, {} });
                 if (ok) previewReloadFormID = snap.previewNpcFormID;
             }
         } else if (found->command == "packToggle") {
             if (m_callbacks.togglePack) {
-                ok = m_callbacks.togglePack(found->arg, feedback);
+                ok = m_callbacks.togglePack(found->arg);
                 if (ok) previewReloadFormID = snap.previewNpcFormID;
             }
         } else if (found->command == "packUp") {
             if (m_callbacks.movePack) {
-                ok = m_callbacks.movePack(found->arg, -1, feedback);
+                ok = m_callbacks.movePack(found->arg, -1);
                 if (ok) previewReloadFormID = snap.previewNpcFormID;
             }
         } else if (found->command == "packDown") {
             if (m_callbacks.movePack) {
-                ok = m_callbacks.movePack(found->arg, 1, feedback);
+                ok = m_callbacks.movePack(found->arg, 1);
                 if (ok) previewReloadFormID = snap.previewNpcFormID;
             }
         } else if (found->command == "packSeePeople") {
@@ -491,12 +489,12 @@ namespace UI
             return true;
         } else if (found->command == "packResetOrder") {
             if (m_callbacks.resetPackOrder) {
-                ok = m_callbacks.resetPackOrder(feedback);
+                ok = m_callbacks.resetPackOrder();
                 if (ok) previewReloadFormID = snap.previewNpcFormID;
             }
         } else if (found->command == "resetAll") {
             if (m_callbacks.resetAllOverrides) {
-                ok = m_callbacks.resetAllOverrides(feedback);
+                ok = m_callbacks.resetAllOverrides();
                 if (ok) previewReloadFormID = snap.previewNpcFormID;
             }
         }
@@ -506,8 +504,13 @@ namespace UI
         }
 
         Refresh();
-        if (!feedback.empty()) {
-            SetFeedback(std::move(feedback), !ok);
+        if (!ok) {
+            // The refreshed row knows why, for example a preset that failed on first use.
+            const auto after = BuildSnapshot();
+            const auto row = std::ranges::find_if(after.choices, [&](const DetailChoiceRow& c) {
+                return c.command == found->command && c.arg == found->arg;
+            });
+            RejectChoice(row != after.choices.end() ? *row : *found);
         }
         return ok;
     }
@@ -764,7 +767,7 @@ namespace UI
 
         if (!m_feedback.empty()) {
             snap.feedbackBanner = m_feedback;
-            snap.feedbackIsError = m_feedbackIsError;
+            snap.feedbackIsError = true;
         } else if (!m_data.statusBanner.empty()) {
             snap.feedbackBanner = m_data.statusBanner;
             snap.feedbackIsError = !m_data.runtimeOperational;
@@ -804,7 +807,7 @@ namespace UI
                 if (selCount == 0) {
                     snap.emptyTitle = m_data.catalog.npcs.empty() ? "No appearance packs installed" : "No people in this pack";
                     snap.emptySubtitle = m_data.catalog.npcs.empty()
-                        ? "Install an appearance pack in your mod manager and restart Starfield."
+                        ? "Install one with your mod manager, then restart Starfield."
                         : "Clear the pack filter to view everyone.";
                 } else {
                     const auto selFlat = SelectableIndexToFlat(flat, snap.selectedItem);
@@ -881,8 +884,8 @@ namespace UI
                 snap.selectedItem = packCount == 0 ? 0 : std::min(m_selectedItem, packCount - 1);
 
                 if (packCount == 0) {
-                    snap.emptyTitle = "No packs installed";
-                    snap.emptySubtitle = "Add packs under Data/SFSE/Plugins/OSFIdentity/Packs/ and restart.";
+                    snap.emptyTitle = "No appearance packs installed";
+                    snap.emptySubtitle = "Install one with your mod manager, then restart Starfield.";
                 } else {
                     const auto& selectedPack = m_data.catalog.packs[snap.selectedItem];
                     if (selectedPack.enabled) {
@@ -981,7 +984,7 @@ namespace UI
                     if (failed && !cand.issues.empty()) {
                         sub = PlainIssueSummary(cand.issues.front());
                     } else if (disabledPack) {
-                        sub = "Turn this pack on in Packs to use it.";
+                        sub = "Turn this pack on in Packs first.";
                     }
 
                     snap.choices.push_back(DetailChoiceRow{
@@ -1002,7 +1005,6 @@ namespace UI
                     .command = "npcVanilla",
                     .arg = npc.canonicalKey,
                     .label = "Original look",
-                    .sublabel = "The character as the game made them.",
                     .rightTag = "",
                     .kind = isVanilla ? StatusKind::kActive : StatusKind::kMuted,
                     .active = isVanilla,
@@ -1014,7 +1016,7 @@ namespace UI
                         .command = "npcAuto",
                         .arg = npc.canonicalKey,
                         .label = "Automatic",
-                        .sublabel = "Use the highest pack in your priority order.",
+                        .sublabel = "Uses your pack order.",
                         .rightTag = "",
                         .kind = StatusKind::kNeutral,
                         .active = false,
@@ -1031,7 +1033,6 @@ namespace UI
                 .command = "toggleTechnical",
                 .arg = {},
                 .label = "Technical details",
-                .sublabel = "Form ID, preset file and error codes.",
                 .rightTag = m_showTechnical ? "Hide" : "Show",
                 .kind = StatusKind::kInfo,
                 .active = m_showTechnical,
@@ -1098,9 +1099,8 @@ namespace UI
             }
 
             snap.detailTitle = FriendlyDisplayName(pack.id);
-            snap.detailSubtitle = pack.enabled
-                ? std::format("Priority #{} of {}  ·  {} active", pack.priorityIndex + 1, m_data.catalog.packs.size(), pack.activeCount)
-                : "Turned off";
+            snap.detailSubtitle = std::format("Priority #{} of {}  ·  {}", pack.priorityIndex + 1, m_data.catalog.packs.size(),
+                pack.enabled ? std::format("{} active", pack.activeCount) : "Turned off");
             snap.detailSubtitleKind = pack.enabled ? StatusKind::kMuted : StatusKind::kWarning;
 
             snap.attentionBanner = PackProblem(pack);
@@ -1110,7 +1110,6 @@ namespace UI
                 .command = "packToggle",
                 .arg = pack.id,
                 .label = "Use this pack",
-                .sublabel = pack.enabled ? "Turn off to use lower packs or original looks instead." : "Turn on to apply this pack in priority order.",
                 .rightTag = pack.enabled ? "On" : "Off",
                 .kind = pack.enabled ? StatusKind::kActive : StatusKind::kMuted,
                 .active = pack.enabled,
@@ -1120,7 +1119,7 @@ namespace UI
                 .command = "packUp",
                 .arg = pack.id,
                 .label = "Move up",
-                .sublabel = "When two packs change the same person, the higher one wins.",
+                .sublabel = pack.priorityIndex > 0 ? "Higher packs win conflicts." : "Already at the top.",
                 .rightTag = "",
                 .kind = StatusKind::kNeutral,
                 .enabled = pack.priorityIndex > 0
@@ -1129,7 +1128,7 @@ namespace UI
                 .command = "packDown",
                 .arg = pack.id,
                 .label = "Move down",
-                .sublabel = "When two packs change the same person, the higher one wins.",
+                .sublabel = pack.priorityIndex + 1 < m_data.catalog.packs.size() ? "Higher packs win conflicts." : "Already at the bottom.",
                 .rightTag = "",
                 .kind = StatusKind::kNeutral,
                 .enabled = pack.priorityIndex + 1 < m_data.catalog.packs.size()
@@ -1138,7 +1137,7 @@ namespace UI
                 .command = "packSeePeople",
                 .arg = pack.id,
                 .label = "Show people",
-                .sublabel = "Everyone this pack has a look for.",
+                .sublabel = pack.totalEntries > 0 ? "" : "No people in this pack.",
                 .rightTag = std::to_string(pack.totalEntries),
                 .kind = StatusKind::kInfo,
                 .enabled = pack.totalEntries > 0
@@ -1148,7 +1147,7 @@ namespace UI
                     .command = "packResetOrder",
                     .arg = {},
                     .label = "Reset pack order",
-                    .sublabel = "Go back to alphabetical order.",
+                    .sublabel = "Sorts packs by name.",
                     .rightTag = "",
                     .kind = StatusKind::kNeutral,
                     .enabled = true
@@ -1159,7 +1158,6 @@ namespace UI
                 .command = "toggleTechnical",
                 .arg = {},
                 .label = "Technical details",
-                .sublabel = "Folder name, counts and error codes.",
                 .rightTag = m_showTechnical ? "Hide" : "Show",
                 .kind = StatusKind::kInfo,
                 .active = m_showTechnical,
@@ -1169,7 +1167,7 @@ namespace UI
 
             snap.hasTechnical = true;
             snap.technicalRows.push_back({ "Folder name", pack.id });
-            snap.technicalRows.push_back({ "Entries", std::format("{} total  ·  {} active  ·  {} shadowed  ·  {} failed",
+            snap.technicalRows.push_back({ "Entries", std::format("{} total  ·  {} active  ·  {} overridden  ·  {} failed",
                 pack.totalEntries, pack.activeCount, pack.shadowedCount, pack.failedCount) });
             for (const auto& issue : m_data.catalog.CollectAllIssues()) {
                 if (Util::EqualsASCIIFolded(issue.packID, pack.id)) {

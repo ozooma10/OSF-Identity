@@ -88,7 +88,7 @@ namespace Runtime
                 snap.statusBanner = m_runtimeWarning;
             } else if (m_writer) {
                 if (const auto err = m_writer->LastError(); !err.empty()) {
-                    snap.statusBanner = "Could not save manager.json: " + err;
+                    snap.statusBanner = "Couldn't save manager.json: " + err;
                 }
             }
         }
@@ -99,11 +99,9 @@ namespace Runtime
 
     bool IdentityService::EnsureCandidatePreparedLocked(
         Config::CatalogNpc& a_npc,
-        const std::size_t a_candidateIndex,
-        std::string& a_feedback)
+        const std::size_t a_candidateIndex)
     {
         if (!a_npc.targetResolved || a_candidateIndex >= a_npc.candidates.size()) {
-            a_feedback = "Target NPC is not resolved in the current load order.";
             return false;
         }
         auto& candidate = a_npc.candidates[a_candidateIndex];
@@ -112,9 +110,6 @@ namespace Runtime
             return true;
         }
         if (candidate.IsFailed()) {
-            a_feedback = candidate.issues.empty()
-                ? std::format("Preset in '{}' is invalid.", candidate.packID)
-                : std::format("Cannot use '{}': {} ({})", candidate.packID, candidate.issues.front().code, candidate.issues.front().message);
             return false;
         }
 
@@ -128,9 +123,6 @@ namespace Runtime
         if (!loaded.prepared) {
             candidate.status = loaded.failureStatus;
             candidate.issues = std::move(loaded.issues);
-            a_feedback = candidate.issues.empty()
-                ? std::format("Preset in '{}' failed validation.", candidate.packID)
-                : std::format("Cannot use '{}': {} ({})", candidate.packID, candidate.issues.front().code, candidate.issues.front().message);
             return false;
         }
 
@@ -138,9 +130,8 @@ namespace Runtime
         return true;
     }
 
-    bool IdentityService::EnsureWinningCandidatesPreparedLocked(std::string& a_feedback)
+    void IdentityService::EnsureWinningCandidatesPreparedLocked()
     {
-        bool anySkipped = false;
         Config::RecomputeCatalogState(m_catalog, m_config);
         for (auto& npc : m_catalog.npcs) {
             if (!npc.targetResolved) {
@@ -148,13 +139,8 @@ namespace Runtime
             }
             while (npc.activeCandidateIndex.has_value()) {
                 const auto idx = *npc.activeCandidateIndex;
-                std::string localErr;
-                if (EnsureCandidatePreparedLocked(npc, idx, localErr)) {
+                if (EnsureCandidatePreparedLocked(npc, idx)) {
                     break;
-                }
-                anySkipped = true;
-                if (a_feedback.empty()) {
-                    a_feedback = localErr;
                 }
                 // Advance to the next eligible non-failed enabled candidate for this NPC.
                 npc.activeCandidateIndex.reset();
@@ -168,7 +154,6 @@ namespace Runtime
             }
         }
         Config::RecomputeCatalogState(m_catalog, m_config);
-        return !anySkipped;
     }
 
     Config::PreparedAssignmentMap IdentityService::BuildDesiredMapLocked() const
@@ -212,22 +197,18 @@ namespace Runtime
         }
     }
 
-    bool IdentityService::TogglePackEnabled(const std::string_view a_packID, std::string& a_feedback)
+    bool IdentityService::TogglePackEnabled(const std::string_view a_packID)
     {
         const std::scoped_lock lock{ m_mutex };
         if (!m_initialized) return false;
         const bool nowDisabled = !m_config.IsPackDisabled(a_packID);
         m_config.SetPackDisabled(a_packID, nowDisabled);
-        std::string validationNote;
-        EnsureWinningCandidatesPreparedLocked(validationNote);
+        EnsureWinningCandidatesPreparedLocked();
         PersistConfigLocked();
-        a_feedback = validationNote.empty()
-            ? std::format("Pack '{}' {} (applies on close).", a_packID, nowDisabled ? "disabled" : "enabled")
-            : validationNote;
         return true;
     }
 
-    bool IdentityService::MovePack(const std::string_view a_packID, const int a_delta, std::string& a_feedback)
+    bool IdentityService::MovePack(const std::string_view a_packID, const int a_delta)
     {
         const std::scoped_lock lock{ m_mutex };
         if (!m_initialized) return false;
@@ -239,47 +220,34 @@ namespace Runtime
         if (!m_config.MovePack(packIDs, a_packID, a_delta)) {
             return false;
         }
-        std::string validationNote;
-        EnsureWinningCandidatesPreparedLocked(validationNote);
+        EnsureWinningCandidatesPreparedLocked();
         PersistConfigLocked();
-        a_feedback = validationNote.empty()
-            ? std::format("Moved '{}' {} in priority (applies on close).", a_packID, a_delta < 0 ? "up" : "down")
-            : validationNote;
         return true;
     }
 
-    bool IdentityService::ResetPackOrder(std::string& a_feedback)
+    bool IdentityService::ResetPackOrder()
     {
         const std::scoped_lock lock{ m_mutex };
         if (!m_initialized) return false;
         m_config.ResetPackOrder();
-        std::string validationNote;
-        EnsureWinningCandidatesPreparedLocked(validationNote);
+        EnsureWinningCandidatesPreparedLocked();
         PersistConfigLocked();
-        a_feedback = validationNote.empty()
-            ? "Restored alphabetical pack priority (applies on close)."
-            : validationNote;
         return true;
     }
 
-    bool IdentityService::ResetAllOverrides(std::string& a_feedback)
+    bool IdentityService::ResetAllOverrides()
     {
         const std::scoped_lock lock{ m_mutex };
         if (!m_initialized) return false;
         m_config.ResetAll();
-        std::string validationNote;
-        EnsureWinningCandidatesPreparedLocked(validationNote);
+        EnsureWinningCandidatesPreparedLocked();
         PersistConfigLocked();
-        a_feedback = validationNote.empty()
-            ? "Cleared all pack and NPC overrides (applies on close)."
-            : validationNote;
         return true;
     }
 
     bool IdentityService::SetNpcOverride(
         const std::string_view a_canonicalKey,
-        const Config::NpcOverride& a_override,
-        std::string& a_feedback)
+        const Config::NpcOverride& a_override)
     {
         const std::scoped_lock lock{ m_mutex };
         if (!m_initialized) return false;
@@ -288,17 +256,17 @@ namespace Runtime
             return Util::EqualsASCIIFolded(a_npc.canonicalKey, a_canonicalKey);
         });
         if (npcIt == m_catalog.npcs.end()) {
-            a_feedback = "NPC entry not found.";
+            REX::WARN("[IdentityService] no NPC entry for {}", a_canonicalKey);
             return false;
         }
         if (!npcIt->targetResolved) {
-            a_feedback = "Target NPC is not loaded in this session.";
+            REX::WARN("[IdentityService] target NPC {} is not loaded", a_canonicalKey);
             return false;
         }
 
         if (a_override.mode == Config::NpcOverrideMode::kPack) {
             if (m_config.IsPackDisabled(a_override.pack)) {
-                a_feedback = std::format("Pack '{}' is currently disabled. Enable it in the Packs tab first.", a_override.pack);
+                REX::WARN("[IdentityService] pack '{}' is disabled", a_override.pack);
                 return false;
             }
             std::optional<std::size_t> candIdx;
@@ -309,31 +277,22 @@ namespace Runtime
                 }
             }
             if (!candIdx.has_value()) {
-                a_feedback = std::format("Pack '{}' has no preset for {}.", a_override.pack, npcIt->displayName);
+                REX::WARN("[IdentityService] pack '{}' has no preset for {}", a_override.pack, a_canonicalKey);
                 return false;
             }
-            if (!EnsureCandidatePreparedLocked(*npcIt, *candIdx, a_feedback)) {
+            if (!EnsureCandidatePreparedLocked(*npcIt, *candIdx)) {
                 Config::RecomputeCatalogState(m_catalog, m_config);
                 return false;
             }
             m_config.SetNpcOverride(npcIt->canonicalKey, a_override);
             Config::RecomputeCatalogState(m_catalog, m_config);
             PersistConfigLocked();
-            a_feedback = std::format("{} -> '{}' (applies on close).", npcIt->displayName, a_override.pack);
             return true;
         }
 
         m_config.SetNpcOverride(npcIt->canonicalKey, a_override);
-        std::string validationNote;
-        EnsureWinningCandidatesPreparedLocked(validationNote);
+        EnsureWinningCandidatesPreparedLocked();
         PersistConfigLocked();
-        if (a_override.mode == Config::NpcOverrideMode::kVanilla) {
-            a_feedback = std::format("{} set to Vanilla (reverts on close).", npcIt->displayName);
-        } else {
-            a_feedback = validationNote.empty()
-                ? std::format("{} set to Auto priority (applies on close).", npcIt->displayName)
-                : validationNote;
-        }
         return true;
     }
 

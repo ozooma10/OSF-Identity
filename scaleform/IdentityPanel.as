@@ -633,10 +633,12 @@ package
             renderHeading("< " + String(state.backLabel || "Back").toUpperCase(), "", 0, true);
             IdentityStyle.fit(detailTitle, String(state.detailTitle || "").toUpperCase());
 
-            // The explanation replaces the status when something is wrong.
+            // A problem replaces a person's status. A pack keeps its priority line, the only sign that a move worked.
             var problem:String = String(state.attentionBanner || "");
+            var note:String = String(state.detailSubtitle || "");
+            if (problem.length) note = inPacks ? note + "\n" + problem : problem;
             IdentityStyle.setColor(detailNote, problem.length ? IdentityStyle.WARN : IdentityStyle.MUTED);
-            IdentityStyle.fit(detailNote, problem.length ? problem : String(state.detailSubtitle || ""), IdentityStyle.VALUE_SIZE * 2.7);
+            IdentityStyle.fit(detailNote, note, IdentityStyle.VALUE_SIZE * 2.7);
             var y:Number = Math.round(detailNote.y + detailNote.textHeight) + 26;
 
             IdentityStyle.setText(choicesHeading, String(state.choicesHeading || "").toUpperCase());
@@ -754,7 +756,7 @@ package
             var hasNpc:Boolean = Boolean(state.previewHasNpc);
             var npcName:String = String(state.previewNpcName || "");
             var look:String = String(state.previewLookName || "");
-            var makeup:String = state.previewAvmPending ? "Makeup finishes when you close" : "";
+            var makeup:String = state.previewAvmPending ? "Makeup appears when you close" : "";
             // A person's own page already carries their name and look.
             var ownPage:Boolean = inDetail && !inPacks;
             card.visible = hasNpc && npcName.length > 0 && (!ownPage || makeup.length > 0);
@@ -775,9 +777,9 @@ package
                     status = "SELECT A PERSON TO PREVIEW";
                 } else {
                     switch (int(state.previewState)) {
-                        case 0: status = "LOAD A SAVE TO SEE THE PREVIEW"; break;
+                        case 0: status = "LOAD A SAVE TO PREVIEW"; break;
                         case 2: status = "LOADING PREVIEW"; break;
-                        case 4: status = "NO PREVIEW FOR THIS CHARACTER"; break;
+                        case 4: status = "NO PREVIEW AVAILABLE"; break;
                     }
                 }
             }
