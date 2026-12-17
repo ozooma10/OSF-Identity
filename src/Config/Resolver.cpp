@@ -2,7 +2,6 @@
 
 #include "PluginLookup.h"
 #include "RuntimeFormID.h"
-#include "Util/AddressTable.h"
 #include "Util/String.h"
 #include <RE/B/BSResourceNiBinaryStream.h>
 
@@ -342,11 +341,6 @@ namespace Config
                     auto path = *layer.texturePath;
                     std::ranges::replace(path, '/', '\\');
                     if (!IsRegisteredTexture(layer, category, path)) {
-                        if (Util::AddressTable::Offset(RE::ID::BSResourceNiBinaryStream::ctor.id()) != 0x2BCEAE0 ||
-                            Util::AddressTable::Offset(RE::ID::BSResourceNiBinaryStream::dtor.id()) != 0x2BCEDD0) {
-                            AddIssue(a_result, "HeadPartData.Texture", layer.name, "texture_lookup_unavailable", "unverified game resource reader");
-                            return;
-                        }
                         RE::BSResourceNiBinaryStream texture(path);
                         if (!texture.Good()) {
                             ok = false;
