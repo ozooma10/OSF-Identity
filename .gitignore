@@ -7,3 +7,4 @@ vsxmake*/
 compile_commands.json
 *.user
 tools/**/__pycache__/
+.claude/

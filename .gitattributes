@@ -16,4 +16,3 @@
 
 # Producer exports are immutable byte-for-byte compatibility fixtures.
 fixtures/osf-identity/**/*.npc binary
-packaging/example-pack/**/*.npc binary

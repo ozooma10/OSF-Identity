@@ -1,10 +1,8 @@
 [CmdletBinding()]
 param(
     [switch]$SkipVerify,
-    [switch]$SkipExamplePack,
     [switch]$SkipPackMaker,
     [switch]$SkipSource,
-    [string]$ExamplePackDir = '',
     [string]$OutDir = ''
 )
 
@@ -17,11 +15,6 @@ $outRoot = if ($OutDir) { [IO.Path]::GetFullPath($OutDir) } else { Join-Path $re
 $stageBase = Join-Path $repoRoot 'build\release-stage'
 $privateModsDir = Join-Path $repoRoot 'build\release-mods'
 $privateSymbolsDir = Join-Path $repoRoot 'build\release-symbols'
-$exampleSourceRoot = if ($ExamplePackDir) {
-    [IO.Path]::GetFullPath($ExamplePackDir)
-} else {
-    Join-Path $repoRoot 'packaging\example-pack'
-}
 
 function Assert-UnderPath([string]$Path, [string]$AllowedRoot, [string]$Label) {
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
@@ -336,97 +329,6 @@ function Stage-SpdlogSources([string]$Version, [string]$DestDir, [string]$Licens
     throw "Could not locate spdlog v$Version headers or sources in ThirdParty or xmake cache."
 }
 
-function Validate-ExamplePackRoot([string]$PacksRoot) {
-    if (-not (Test-Path -LiteralPath $PacksRoot -PathType Container)) {
-        throw "Example pack directory not found: $PacksRoot"
-    }
-
-    $strayRootFiles = @(Get-ChildItem -LiteralPath $PacksRoot -File)
-    if ($strayRootFiles.Count -gt 0) {
-        throw "Files directly under example pack root are not allowed by PackDiscovery: $($strayRootFiles[0].FullName)"
-    }
-
-    $packDirs = @(Get-ChildItem -LiteralPath $PacksRoot -Directory | Sort-Object Name)
-    if ($packDirs.Count -eq 0) {
-        throw "Example pack root contains no pack folders: $PacksRoot"
-    }
-
-    $disallowedExtensions = @('.dll', '.pdb', '.exe', '.lib', '.obj', '.ba2', '.esm', '.esp', '.esl')
-    $totalPresets = 0
-
-    foreach ($packDir in $packDirs) {
-        if ($packDir.Name.StartsWith('.')) {
-            throw "Hidden directory not allowed in example pack: $($packDir.FullName)"
-        }
-
-        foreach ($rootFile in (Get-ChildItem -LiteralPath $packDir.FullName -File)) {
-            $ext = $rootFile.Extension.ToLowerInvariant()
-            if ($disallowedExtensions -contains $ext) {
-                throw "Disallowed binary/plugin file in example pack: $($rootFile.FullName)"
-            }
-            if ($ext -eq '.npc') {
-                throw "Preset file placed at pack root (must be under <OwningPlugin>/): $($rootFile.FullName)"
-            }
-            if ($ext -eq '.json' -and $rootFile.BaseName -match '^[0-9A-Fa-f]{1,8}$') {
-                $val = [Convert]::ToUInt32($rootFile.BaseName, 16)
-                if ($val -le 0x00FFFFFF) {
-                    throw "Preset JSON placed at pack root (must be under <OwningPlugin>/): $($rootFile.FullName)"
-                }
-            }
-        }
-
-        $pluginDirs = @(Get-ChildItem -LiteralPath $packDir.FullName -Directory | Sort-Object Name)
-        if ($pluginDirs.Count -eq 0) {
-            throw "Example pack '$($packDir.Name)' contains no owning-plugin directory."
-        }
-
-        $packTargets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-        foreach ($pluginDir in $pluginDirs) {
-            if ($pluginDir.Name -notmatch '^[^\\/:|]+\.(esm|esp|esl)$') {
-                throw "Invalid owning-plugin folder name in example pack: $($pluginDir.FullName)"
-            }
-            $nestedDirs = @(Get-ChildItem -LiteralPath $pluginDir.FullName -Directory)
-            if ($nestedDirs.Count -gt 0) {
-                throw "Nested directories are not supported inside plugin folder: $($nestedDirs[0].FullName)"
-            }
-
-            $pluginFiles = @(Get-ChildItem -LiteralPath $pluginDir.FullName -File | Sort-Object Name)
-            $seenNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-            foreach ($file in $pluginFiles) {
-                if (-not $seenNames.Add($file.Name)) {
-                    throw "Case-insensitive duplicate filename in example pack: $($file.FullName)"
-                }
-                $ext = $file.Extension.ToLowerInvariant()
-                if ($disallowedExtensions -contains $ext) {
-                    throw "Disallowed binary/plugin file in example pack: $($file.FullName)"
-                }
-                if ($ext -notin @('.npc', '.json')) {
-                    continue
-                }
-                if ($file.Length -le 0 -or $file.Length -gt 33554432) {
-                    throw "Preset file size outside accepted range (1..32 MiB) in example pack: $($file.FullName)"
-                }
-                if ($file.BaseName -notmatch '^[0-9A-Fa-f]{1,8}$') {
-                    throw "Invalid local FormID filename in example pack: $($file.FullName)"
-                }
-                $localId = [Convert]::ToUInt32($file.BaseName, 16)
-                if ($localId -gt 0x00FFFFFF) {
-                    throw "Local FormID exceeds 00FFFFFF in example pack: $($file.FullName)"
-                }
-                $targetKey = "$($pluginDir.Name.ToLowerInvariant()):$localId"
-                if (-not $packTargets.Add($targetKey)) {
-                    throw "Duplicate target in example pack '$($packDir.Name)': $($pluginDir.Name):$($localId.ToString('X8'))"
-                }
-                $totalPresets++
-            }
-        }
-    }
-
-    if ($totalPresets -le 0) {
-        throw "Example pack root contains no valid .npc or .json presets: $PacksRoot"
-    }
-}
-
 function Get-GitHeadSha([string]$Directory, [string]$FallbackName) {
     if (Test-Path -LiteralPath (Join-Path $Directory '.git')) {
         $sha = (& git -C $Directory rev-parse HEAD 2>$null | Select-Object -First 1)
@@ -551,9 +453,8 @@ OSF Identity $version  |  Runtime NPC Appearance Framework
 For Starfield Steam 1.16.244.0 with matching SFSE and Address Library for
 SFSE Plugins. Install this main ZIP with MO2 or Vortex and launch via SFSE.
 
-To see changes in game, install an appearance pack separately (or install the
-optional OSF-Identity-$version-Example-Pack.zip to verify your setup). The
-main framework contains no presets.
+To see changes in game, install an appearance pack separately or build your
+own. The main framework contains no presets.
 
 Pack authors and players making their own packs can use the optional
 OSF-Identity-$version-Pack-Maker.zip (or follow AUTHOR_GUIDE.md).
@@ -561,8 +462,9 @@ One example path for Sarah Morgan is:
 
   Data/SFSE/Plugins/OSFIdentity/Packs/MyPack/Starfield.esm/00005983.npc
 
-Creation Kit / CharGenMenu .npc exports and CharGenMenu Version 2 .json
-exports are supported. The NPC's name, dialogue, and quest role stay the same.
+Creation Kit / CharGenMenu .npc exports, CharGenMenu Version 2 .json exports,
+and .ref distribution pointers to Data/SFSE/Plugins/Chargen/Presets/ are
+supported. The NPC's name, dialogue, and quest role stay the same.
 If multiple valid packs target the same NPC, the alphabetically earliest pack
 folder wins. Fully quit Starfield before adding, removing, or editing packs.
 
@@ -614,41 +516,7 @@ as OSF-Identity-$version-Source.zip.
     })
 
     # -------------------------------------------------------------------------
-    # 2. Optional Example Pack Archive
-    # -------------------------------------------------------------------------
-    $exampleZipPath = Join-Path $outRoot "OSF-Identity-$version-Example-Pack.zip"
-    if (-not $SkipExamplePack) {
-        Validate-ExamplePackRoot -PacksRoot $exampleSourceRoot
-
-        $exampleStage = Join-Path $stageBase 'example-pack'
-        Reset-Directory -Path $exampleStage -AllowedRoot $stageBase -Label 'staging directory'
-        $stagedPacksRoot = Join-Path $exampleStage 'SFSE\Plugins\OSFIdentity\Packs'
-        Copy-DirectoryFiles -SourceDir $exampleSourceRoot -DestinationDir $stagedPacksRoot
-
-        $exampleEntries = New-DeterministicZip -StageRoot $exampleStage -ZipPath $exampleZipPath -AllowedOutRoot $outRoot
-        foreach ($entry in $exampleEntries) {
-            if (-not $entry.EntryName.StartsWith('SFSE/Plugins/OSFIdentity/Packs/', [StringComparison]::Ordinal)) {
-                throw "Unexpected path in example pack archive: $($entry.EntryName)"
-            }
-            if ($entry.EntryName -match '\.(dll|pdb|exe)$') {
-                throw "Disallowed binary in example pack archive: $($entry.EntryName)"
-            }
-        }
-        $examplePresets = @($exampleEntries | Where-Object { $_.EntryName -match '\.(npc|json)$' })
-        if ($examplePresets.Count -le 0) {
-            throw 'Example pack archive contains no preset files.'
-        }
-
-        $releaseArchives.Add([PSCustomObject]@{
-            Kind = 'example-pack'
-            Path = $exampleZipPath
-            Size = (Get-Item -LiteralPath $exampleZipPath).Length
-            Sha256 = (Get-FileHash -LiteralPath $exampleZipPath -Algorithm SHA256).Hash.ToUpperInvariant()
-        })
-    }
-
-    # -------------------------------------------------------------------------
-    # 3. Optional Pack Maker Archive (Offline HTML + Thin Windows Helper/CLI)
+    # 2. Optional Pack Maker Archive (Offline HTML + Thin Windows Helper/CLI)
     # -------------------------------------------------------------------------
     $packMakerZipPath = Join-Path $outRoot "OSF-Identity-$version-Pack-Maker.zip"
     if (-not $SkipPackMaker) {
@@ -713,14 +581,14 @@ as OSF-Identity-$version-Source.zip.
     }
 
     # -------------------------------------------------------------------------
-    # 4. Release Source Archive (GPL-3.0 Corresponding Source + ThirdParty)
+    # 3. Release Source Archive (GPL-3.0 Corresponding Source + ThirdParty)
     # -------------------------------------------------------------------------
     $sourceZipPath = Join-Path $outRoot "OSF-Identity-$version-Source.zip"
     if (-not $SkipSource) {
         $sourceStage = Join-Path $stageBase 'source'
         Reset-Directory -Path $sourceStage -AllowedRoot $stageBase -Label 'staging directory'
 
-        # Core project build, source, docs, notices, and example pack.
+        # Core project build, source, docs, and notices.
         Copy-FileAllowlist -Source (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $sourceStage 'LICENSE')
         Copy-FileAllowlist -Source $xmakePath -Destination (Join-Path $sourceStage 'xmake.lua')
         Copy-FileAllowlist -Source (Join-Path $repoRoot 'docs\AUTHOR_GUIDE.md') -Destination (Join-Path $sourceStage 'docs\AUTHOR_GUIDE.md')
@@ -728,9 +596,6 @@ as OSF-Identity-$version-Source.zip.
         Copy-FileAllowlist -Source (Join-Path $repoRoot 'tools\build-release.ps1') -Destination (Join-Path $sourceStage 'tools\build-release.ps1')
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'src') -DestinationDir (Join-Path $sourceStage 'src')
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'packaging\licenses') -DestinationDir (Join-Path $sourceStage 'packaging\licenses')
-        if (Test-Path -LiteralPath (Join-Path $repoRoot 'packaging\example-pack') -PathType Container) {
-            Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'packaging\example-pack') -DestinationDir (Join-Path $sourceStage 'packaging\example-pack')
-        }
         if (Test-Path -LiteralPath (Join-Path $repoRoot 'tools\pack-maker') -PathType Container) {
             Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'tools\pack-maker') -DestinationDir (Join-Path $sourceStage 'tools\pack-maker')
         }
@@ -794,9 +659,8 @@ use a fresh PowerShell session and run:
 
   pwsh -NoProfile -File .\tools\build-release.ps1 -SkipVerify
 
-Outputs are written under dist/ (Main ZIP, Optional Example Pack ZIP, Optional
-Pack Maker ZIP, Source ZIP, and SHA256SUMS). Xmake resolves packages and may need
-network access.
+Outputs are written under dist/ (Main ZIP, Optional Pack Maker ZIP, Source ZIP,
+and SHA256SUMS). Xmake resolves packages and may need network access.
 This snapshot builds the release target only; the private game harness,
 optional developer targets, and test fixtures are omitted. Xmake may warn
 about missing files for those optional targets.
