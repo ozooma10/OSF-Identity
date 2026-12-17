@@ -38,6 +38,8 @@ jobs:
   windows-build:
     name: Build and verify (Windows)
     runs-on: windows-latest
+    env:
+      OSF_SCALEFORM_TOOLS: ${{ github.workspace }}\build\scaleform-tools
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     steps:
       - uses: actions/checkout@v4
@@ -64,6 +66,17 @@ jobs:
           key: xmake-${{ runner.os }}-${{ hashFiles('xmake.lua', 'lib/commonlibsf/xmake.lua', 'lib/commonlibsf/lib/commonlib-shared/xmake.lua') }}
           restore-keys: |
             xmake-${{ runner.os }}-
+
+      # Flex, Java 8 and playerglobal compile the in-game manager's SWFs.
+      - name: Cache Scaleform tools
+        uses: actions/cache@v4
+        with:
+          path: build/scaleform-tools
+          key: scaleform-${{ runner.os }}-${{ hashFiles('tools/setup-scaleform.ps1') }}
+
+      - name: Set up Scaleform tools
+        shell: pwsh
+        run: ./tools/setup-scaleform.ps1
 
       - name: Run full verification
         shell: pwsh
