@@ -21,7 +21,7 @@ def encode(face, gender):
                 Weight=dict(zip(("Thin", "Muscular", "Heavy"), face["weights"], strict=True)),
                 HeadPartData=[dict(Group=l["category"], Name=l["name"], Texture=l["texture"],
                                    Type=l["type"], Intensity=l["intensity"]/128, unk04=0,
-                                   Color=dict(zip("rgba", l["color"], strict=True))) for l in face["layers"]])
+                                   Color=dict(zip("abgr", l["color"], strict=True))) for l in face["layers"]])
 
 
 def read(path):

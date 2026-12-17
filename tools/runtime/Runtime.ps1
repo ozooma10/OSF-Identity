@@ -33,6 +33,54 @@ function Remove-IdentitySaveFolder($Owner) {
     Remove-Item -LiteralPath $Owner.path -Recurse -Force -ErrorAction Stop
 }
 
+function Stash-IdentityManagerConfig {
+    $configPath = Assert-ChildPath $script:GameDocuments (Join-Path $script:GameDocuments 'SFSE\OSFIdentity\manager.json')
+    $siblingBackup = $configPath + '.osf-test-backup'
+    if (Test-Path -LiteralPath $siblingBackup) {
+        throw "[blocked] Stale manager config backup exists from an interrupted run: $siblingBackup"
+    }
+    if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+        return $null
+    }
+    $item = Get-Item -LiteralPath $configPath -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "[blocked] Refusing to isolate redirected manager config: $configPath"
+    }
+    $hash = (Get-FileHash -LiteralPath $configPath).Hash
+    $runCopy = Assert-ChildPath $script:Run.path (Join-Path $script:Run.path 'user-manager-config.backup.json')
+    [IO.File]::Copy($configPath, $runCopy, $false)
+    if ((Get-FileHash -LiteralPath $runCopy).Hash -cne $hash) {
+        throw '[blocked] Manager config backup hash mismatch.'
+    }
+    [IO.File]::Move($configPath, $siblingBackup)
+    if ((Test-Path -LiteralPath $configPath) -or (Get-FileHash -LiteralPath $siblingBackup).Hash -cne $hash) {
+        throw '[blocked] Failed to isolate manager config cleanly.'
+    }
+    return @{ original=$configPath; sibling=$siblingBackup; runCopy=$runCopy; sha256=$hash }
+}
+
+function Restore-IdentityManagerConfig($Backup) {
+    if (-not $Backup) { return }
+    if (@(Get-GameProcess).Count) { throw '[blocked] A game is running. Retaining manager config backup.' }
+    $source = if (Test-Path -LiteralPath $Backup.sibling -PathType Leaf) { $Backup.sibling }
+        elseif (Test-Path -LiteralPath $Backup.runCopy -PathType Leaf) { $Backup.runCopy }
+        else { throw "[blocked] Manager config backup missing: $($Backup.sibling)" }
+    if ((Get-FileHash -LiteralPath $source).Hash -cne $Backup.sha256) {
+        throw "[blocked] Manager config backup was modified: $source"
+    }
+    if (Test-Path -LiteralPath $Backup.original -PathType Leaf) {
+        Remove-Item -LiteralPath $Backup.original -Force -ErrorAction Stop
+    }
+    if ($source -ceq $Backup.sibling) {
+        [IO.File]::Move($source, $Backup.original)
+    } else {
+        [IO.File]::Copy($source, $Backup.original, $false)
+    }
+    if ((Get-FileHash -LiteralPath $Backup.original).Hash -cne $Backup.sha256) {
+        throw '[blocked] Restored manager config hash mismatch.'
+    }
+}
+
 function Assert-IdentityLog([string]$Text) {
     if ($Text -match '(?m)^\s*\[[^\]]+\]\s*\[[^\]]+\]\s*\[(C|E|critical|error)\]') {
         throw "[failed] Error or critical message in Identity log: $($Matches[0])"

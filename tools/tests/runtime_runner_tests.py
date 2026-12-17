@@ -492,3 +492,34 @@ class RunnerTests(unittest.TestCase):
     def test_baked(self):
         self.snapshots["removed"]["clones"][0]["appearance"]["eyes"] = "Brown"
         self.assertIn("removed/clone", self.run_mock("normal", 1)["message"])
+
+    def test_manager_config_isolated_and_restored(self):
+        cfg = self.root / "documents/SFSE/OSFIdentity/manager.json"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        payload = '{"schemaVersion":1,"npcOverrides":{"Starfield.esm:00005983":{"mode":"vanilla"}}}\n'
+        cfg.write_text(payload, encoding="utf-8")
+        report = self.run_mock("normal", 0, "-SkipRevertCheck")
+        self.assertEqual(report["managerConfigIsolation"], "restored")
+        self.assertEqual(cfg.read_text(encoding="utf-8"), payload)
+        self.assertFalse(cfg.with_name("manager.json.osf-test-backup").exists())
+
+    def test_manager_config_restored_on_failure(self):
+        cfg = self.root / "documents/SFSE/OSFIdentity/manager.json"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        payload = '{"schemaVersion":1,"disabledPacks":["01-smoke-npc"]}\n'
+        cfg.write_text(payload, encoding="utf-8")
+        (self.root / "active.log").write_text(game_log() + "\n[12:00] [  333] [E] failure")
+        report = self.run_mock("normal", 1, "-SkipRevertCheck")
+        self.assertEqual(report["managerConfigIsolation"], "restored")
+        self.assertEqual(cfg.read_text(encoding="utf-8"), payload)
+
+    def test_stale_manager_config_backup_blocks_run(self):
+        cfg = self.root / "documents/SFSE/OSFIdentity/manager.json"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        payload = '{"schemaVersion":1,"disabledPacks":["01-smoke-npc"]}\n'
+        cfg.write_text(payload, encoding="utf-8")
+        stale = cfg.with_name("manager.json.osf-test-backup")
+        stale.write_text("stale", encoding="utf-8")
+        blocked = self.run_mock("normal", 2, "-SkipRevertCheck")
+        self.assertIn("Stale manager config backup", blocked["message"])
+        self.assertEqual(cfg.read_text(encoding="utf-8"), payload)

@@ -78,7 +78,7 @@ class CityFrameTests(unittest.TestCase):
         preset = city_preset.encode(face, "Male")
         self.assertEqual(preset["HeadParts"], ["Starfield.esm|1", "Starfield.esm|AB", "Starfield.esm|3"])
         self.assertEqual(preset["HeadPartData"][0]["Intensity"], 31/128)
-        self.assertEqual(preset["HeadPartData"][0]["Color"], dict(r=1, g=2, b=3, a=4))
+        self.assertEqual(preset["HeadPartData"][0]["Color"], dict(a=1, b=2, g=3, r=4))
         with self.assertRaises(ValueError):
             city_preset.encode(dict(face, headParts=[0xAB, 0x01000001]), "Male")
 

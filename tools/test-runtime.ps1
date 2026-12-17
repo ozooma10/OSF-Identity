@@ -156,8 +156,9 @@ function Stage-IdentityPacks([string]$PacksRoot) {
         }
     }
 
-    # Pack 04: Synthetic modded-dependency preset (ExampleHairMod.esm) -> must fail closed and skip cleanly.
-    $pack04 = Join-Path $PacksRoot '04-missing-dep\Starfield.esm'
+    # Pack 00 (missing-dep): Synthetic modded-dependency preset (ExampleHairMod.esm) ordered ahead of
+    # 01-smoke-npc so lazy priority selection evaluates it, rejects it fail-closed, and falls through.
+    $pack04 = Join-Path $PacksRoot '00-missing-dep\Starfield.esm'
     [IO.Directory]::CreateDirectory($pack04) | Out-Null
     Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures\osf-identity\Packs\osf.identity-chargen-smoke\Starfield.esm\00005983.json') -Destination $pack04 -Force
 }
@@ -179,6 +180,7 @@ $portraits = [bool]$PackPortraits
 if ($portraits) { . (Join-Path $PSScriptRoot 'runtime\Portraits.ps1') }
 
 $saveOwner = $null
+$managerConfigBackup = $null
 $script:SaveRoot = $null
 
 $lock = $null
@@ -315,6 +317,10 @@ try {
     $script:SaveRoot = $saveOwner.path
     $script:Run.saveCleanup = 'pending'
     $script:Run.saveDirectory = $script:SaveRoot
+    if (-not $ControlForRun) {
+        $managerConfigBackup = Stash-IdentityManagerConfig
+        $script:Run.managerConfigIsolation = if ($managerConfigBackup) { 'stashed' } else { 'absent' }
+    }
 
     $testName = 'OSF Identity Testing ' + $script:Run.id
     $script:Config.TestProfile = $testName
@@ -337,7 +343,12 @@ try {
     New-TemporaryMO2Directory mods $stagedModDir
     $autoLoadSource = Join-Path $script:ModRoot 'Auto Load'
     if (-not (Test-Path -LiteralPath $autoLoadSource)) {
-        throw "[blocked] Missing required dependency mod: $autoLoadSource"
+        $fallbackAutoLoad = Join-Path $script:ModRoot 'OSF Testing - Auto Load'
+        if (Test-Path -LiteralPath $fallbackAutoLoad) {
+            $autoLoadSource = $fallbackAutoLoad
+        } else {
+            throw "[blocked] Missing required dependency mod: $autoLoadSource"
+        }
     }
     Copy-Tree $autoLoadSource $stagedModDir
     if ($PackPortraits) { Add-PortraitDependencies }
@@ -702,6 +713,18 @@ try {
             } catch {
                 $script:Run.saveCleanup = 'retained'
                 $message += " | save cleanup: $_"
+                $outcome = 'blocked'
+                $exitCode = 2
+            }
+        }
+        if ($managerConfigBackup) {
+            try {
+                if (-not $stopped) { throw 'Session shutdown failed.' }
+                Restore-IdentityManagerConfig $managerConfigBackup
+                $script:Run.managerConfigIsolation = 'restored'
+            } catch {
+                $script:Run.managerConfigIsolation = 'retained-backup'
+                $message += " | manager config restore: $_ (backup: $($managerConfigBackup.sibling))"
                 $outcome = 'blocked'
                 $exitCode = 2
             }

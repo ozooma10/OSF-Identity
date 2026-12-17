@@ -68,6 +68,9 @@ function Start-TestGame {
     if ($Phase -eq 'fallback' -and !(Test-Path "$pluginsDir\OSF\Identity\Packs\$fallbackPack\Starfield.esm\00005983.*")) {
         throw 'Expected Sarah fallback missing'
     }
+    if ($Phase -eq 'active' -and (Test-Path -LiteralPath "$script:GameDocuments\SFSE\OSFIdentity\manager.json")) {
+        throw 'User manager.json leaked into active test session'
+    }
     $phaseFile = if ($Phase -eq 'baseline') { 'fresh' } else { $Phase }
     [IO.File]::WriteAllText("$HarnessRoot\phase", $phaseFile)
     if ($Phase -in @('active','fallback','removed')) {

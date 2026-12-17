@@ -3,13 +3,6 @@
         "2": 0.15,
         "4": -0.15
     },
-    "BodyMorphRegionValues": [
-        0.05,
-        0.1,
-        0.0,
-        0.0,
-        0.05
-    ],
     "Dependencies": [
         "Starfield.esm"
     ],
@@ -189,6 +182,7 @@
         }
     ],
     "HeadParts": [
+        "Starfield.esm|689E",
         "Starfield.esm|26EB7",
         "Starfield.esm|3E2B1",
         "Starfield.esm|37223",

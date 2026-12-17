@@ -33,7 +33,7 @@
     }
   ],
   "HairColor": "Brown",
-  "JewelryColor": "Silver",
+  "JewelryColor": "Copper",
   "MiscHeadPartsA": [],
   "MorphWeights": {
     "x": 0.1,
@@ -186,7 +186,7 @@
       {
         "Intensity": 0.125,
         "ModulationValue": {
-          "Value": "Black"
+          "Value": "Moles_dark"
         },
         "Name": "ComplexionMask2",
         "Value": {
