@@ -117,6 +117,21 @@ namespace
         EXPECT(!asyncLoaded.config.IsPackDisabled("Pack_C"));
         EXPECT(asyncLoaded.config.IsPackDisabled("Pack_A"));
 
+        // Rapid burst + destruction without explicit Flush() must still persist the latest state cleanly.
+        const auto burstPath = dir / "burst_manager.json";
+        {
+            Config::AsyncManagerConfigWriter writer{ burstPath };
+            for (int i = 0; i < 16; ++i) {
+                Config::ManagerConfig next{};
+                next.packOrder = { "Pack_" + std::to_string(i) };
+                writer.ScheduleSave(std::move(next));
+            }
+        }
+        const auto burstLoaded = Config::LoadManagerConfig(burstPath);
+        EXPECT(burstLoaded.loaded);
+        EXPECT(burstLoaded.config.packOrder.size() == 1);
+        EXPECT(burstLoaded.config.packOrder[0] == "Pack_15");
+
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
     }
@@ -212,6 +227,29 @@ namespace
         EXPECT(!plan.RemoveSlot(0x5983));
         EXPECT(!plan.StageOf(0x5983).has_value());
         EXPECT(!plan.Outcome(actor).has_value());
+
+        // Adopting a pending live reconcile during GameResetEvent resets all slots to
+        // Dormant with token=0 so the next Loaded transition schedules fresh Rebinds.
+        plan.Add(0x5983, 0x1111, 2);
+        plan.Add(0x5998, 0x2222, 0);
+        EXPECT(!plan.TransitionWorld(Plan::Transition::BeginLoad));
+        EXPECT(plan.TransitionWorld(Plan::Transition::Reset));
+        plan.ResetSlotsForWorldReset({ { 0x5983, 2 }, { 0x226761, 0 } });
+        EXPECT(plan.StageOf(0x5983) == Plan::Stage::Dormant);
+        EXPECT(plan.StageOf(0x226761) == Plan::Stage::Dormant);
+        EXPECT(!plan.StageOf(0x5998).has_value());
+        EXPECT(plan.TransitionWorld(Plan::Transition::Loaded));
+        EXPECT(plan.StageOf(0x5983) == Plan::Stage::Rebind);
+        EXPECT(plan.StageOf(0x226761) == Plan::Stage::Rebind);
+
+        std::size_t rebindCount = 0;
+        while (const auto rebindStep = plan.TakeReady(resumeAt)) {
+            EXPECT(rebindStep->stage == Plan::Stage::Rebind);
+            EXPECT(rebindStep->configuredToken == 0);
+            EXPECT(plan.Finish(*rebindStep, Plan::Result::Ready, resumeAt, 0x9999 + rebindCount));
+            ++rebindCount;
+        }
+        EXPECT(rebindCount == 2);
     }
 
     void TestFriendlyNamesAndPlainIssues()
