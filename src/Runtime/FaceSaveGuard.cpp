@@ -4,6 +4,7 @@
 #include "Util/Performance.h"
 #include "GeneratedFaceFlags.h"
 #include "IdentityService.h"
+#include "Integration/SettingsBridge.h"
 #include "NpcPreviewStage.h"
 #include "OverlayRuntime.h"
 
@@ -104,6 +105,7 @@ namespace Runtime
                 GetOverlayRuntime().OnWorldEvent(OverlayPlan::Transition::Reset);
                 GetIdentityService().OnWorldReset();
                 NpcPreviewStage::Get().OnWorldReset();
+                Integration::CancelPendingSettingsHandoff();
                 return RE::BSEventNotifyControl::kContinue;
             }
         };

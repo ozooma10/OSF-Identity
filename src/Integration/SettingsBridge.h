@@ -12,6 +12,9 @@ namespace Integration
     // Registers the MenuOpenCloseEvent sink used to hand off from OSFSettingsMenu to OSFIdentityManagerMenu.
     void InstallSettingsMenuHandoff() noexcept;
 
+    // Cancels and completes any pending OSF Settings menu handoff invocation (safe from any thread).
+    void CancelPendingSettingsHandoff() noexcept;
+
     // Publishes startup scan/runtime diagnostics to OSF Settings' Mod Issues tab if connected.
     void PublishStartupDiagnostics(
         const Config::IdentityCatalog& a_catalog,
