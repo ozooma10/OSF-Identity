@@ -17,6 +17,9 @@
     <BaseOutputPath>..\..\build\pack-maker-app\bin\</BaseOutputPath>
     <EnableDefaultItems>false</EnableDefaultItems>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DeployToMo2 Condition="'$(DeployToMo2)' == ''">true</DeployToMo2>
+    <Mo2ModName Condition="'$(Mo2ModName)' == ''">OSF Identity Pack Maker</Mo2ModName>
+    <Mo2ModDir Condition="'$(XSE_SF_MODS_PATH)' != ''">$([System.IO.Path]::Combine('$(XSE_SF_MODS_PATH)', '$(Mo2ModName)', 'Tools', 'OSF Identity Pack Maker'))</Mo2ModDir>
   </PropertyGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
@@ -26,4 +29,13 @@
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Management" />
   </ItemGroup>
+  <Target Name="DeployToMo2Mod" AfterTargets="Build" Condition="'$(DeployToMo2)' == 'true' and '$(Mo2ModDir)' != ''">
+    <MakeDir Directories="$(Mo2ModDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(Mo2ModDir)\$(TargetFileName)" SkipUnchangedFiles="true" Retries="3" RetryDelayMilliseconds="250" />
+    <Copy SourceFiles="README.txt" DestinationFiles="$(Mo2ModDir)\README.txt" SkipUnchangedFiles="true" Retries="3" RetryDelayMilliseconds="250" />
+    <Copy SourceFiles="..\..\LICENSE" DestinationFiles="$(Mo2ModDir)\LICENSE.txt" Condition="Exists('..\..\LICENSE')" SkipUnchangedFiles="true" Retries="3" RetryDelayMilliseconds="250" />
+    <Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFiles="$(Mo2ModDir)\$(TargetName).pdb" Condition="Exists('$(TargetDir)$(TargetName).pdb')" SkipUnchangedFiles="true" Retries="3" RetryDelayMilliseconds="250" />
+    <Delete Files="$(Mo2ModDir)\$(TargetName).pdb" Condition="!Exists('$(TargetDir)$(TargetName).pdb') and Exists('$(Mo2ModDir)\$(TargetName).pdb')" />
+    <Message Importance="high" Text="Deployed $(AssemblyName) to $(Mo2ModDir)" />
+  </Target>
 </Project>

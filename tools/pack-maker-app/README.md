@@ -14,11 +14,14 @@ dotnet build PackMaker.csproj -c Release
 
 The result is one file, `build\pack-maker-app\bin\Release\net48\OSF Identity Pack Maker.exe`, in the repository folder. It runs on the .NET Framework 4.8 that comes with Windows.
 
+If `XSE_SF_MODS_PATH` is set (for example `C:\Modding\Starfield\MO2\mods`), building `PackMaker.csproj` also updates the `OSF Identity Pack Maker` MO2 mod at `%XSE_SF_MODS_PATH%\OSF Identity Pack Maker\Tools\OSF Identity Pack Maker\`. Pass `-p:DeployToMo2=false` to skip deploying.
+
 ## Add it to MO2
 
-1. Open the list beside the **Run** button and choose **Edit**.
-2. Click **+**, choose **Add from file**, and pick `OSF Identity Pack Maker.exe`.
-3. Click **OK**, choose it in the list, and click **Run**.
+1. Enable the **OSF Identity Pack Maker** mod in MO2 (press **F5** the first time after building).
+2. In MO2's right pane, open the **Data** tab and expand `Tools` → `OSF Identity Pack Maker`.
+3. Right-click `OSF Identity Pack Maker.exe` and choose **Add as executable**.
+4. Click **OK**, choose it in the list, and click **Run**.
 
 ## Make a pack
 

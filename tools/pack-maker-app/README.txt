@@ -8,12 +8,12 @@ If you use Vortex, use the web version instead:
 https://ozooma10.github.io/OSF-Identity/
 
 
-Add it to MO2
+Install it in MO2
 
-1. Extract this ZIP to a folder outside the game. Don't install it as a mod.
-2. In MO2, open the list beside the Run button and choose Edit.
-3. Click +, choose Add from file, and pick "OSF Identity Pack Maker.exe".
-4. Click OK, choose it in the list, and click Run.
+1. Install this ZIP as a mod in MO2 and enable it.
+2. In MO2's right pane, open the Data tab and expand Tools -> OSF Identity Pack Maker.
+3. Right-click "OSF Identity Pack Maker.exe" and choose Add as executable.
+4. Click OK, choose it in the launch list, and click Run.
 
 
 Make a pack

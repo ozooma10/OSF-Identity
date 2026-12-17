@@ -55,10 +55,10 @@ In Pack Maker, click **Release** and choose **Some or all are from other mods**.
 
 Pack Maker is a Windows app that runs from Mod Organizer 2. It's in the optional Pack Maker ZIP.
 
-1. Extract the ZIP to a folder outside the game. Don't install it as a mod.
-2. In MO2, open the list beside the **Run** button and choose **Edit**.
-3. Click **+**, choose **Add from file**, and select `OSF Identity Pack Maker.exe`.
-4. Click **OK**, choose it in the list, and click **Run**.
+1. Install the ZIP as a mod in MO2 and enable it.
+2. In MO2's right pane, open the **Data** tab and expand `Tools` → `OSF Identity Pack Maker`.
+3. Right-click `OSF Identity Pack Maker.exe` and choose **Add as executable**.
+4. Click **OK**, choose it in the launch dropdown, and click **Run**.
 
 In Pack Maker:
 

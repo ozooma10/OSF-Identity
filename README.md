@@ -43,11 +43,11 @@ Pack Maker turns CharGenMenu (`.json`) and Creation Kit (`.npc`) presets into a 
 
 If you use Vortex, use the [web version](https://ozooma10.github.io/OSF-Identity/) and install the ZIP it makes.
 
-### 1. Add Pack Maker to MO2
+### 1. Install Pack Maker in MO2
 
-1. Extract the Pack Maker ZIP to a folder outside the game. Don't install it as a mod.
-2. Open the launch dropdown where you pick SFSE and choose **Edit**.
-3. Click **+**, choose **Add from file**, and select `OSF Identity Pack Maker.exe`.
+1. Install the Pack Maker ZIP as a mod in MO2 and enable it.
+2. In MO2's right pane, open the **Data** tab and expand `Tools` → `OSF Identity Pack Maker`.
+3. Right-click `OSF Identity Pack Maker.exe` and choose **Add as executable**.
 4. Click **OK**. Pack Maker is now in the same dropdown as SFSE.
 
 ### 2. Make the pack

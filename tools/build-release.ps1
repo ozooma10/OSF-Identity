@@ -536,31 +536,55 @@ as OSF-Identity-$version-Source.zip.
     })
 
     # -------------------------------------------------------------------------
-    # 2. Optional Pack Maker Archive (Windows app that runs from MO2)
+    # 2. Optional Pack Maker Archive (MO2-installable mod under Tools/)
     # -------------------------------------------------------------------------
     $packMakerZipPath = Join-Path $outRoot "OSF-Identity-$version-Pack-Maker.zip"
     if (-not $SkipPackMaker) {
         $packMakerSourceRoot = Join-Path $repoRoot 'tools\pack-maker-app'
         $packMakerExe = Join-Path $repoRoot 'build\pack-maker-app\bin\Release\net48\OSF Identity Pack Maker.exe'
         $packMakerStage = Join-Path $stageBase 'pack-maker'
+        $packMakerStageTools = Join-Path $packMakerStage 'Tools\OSF Identity Pack Maker'
         Reset-Directory -Path $packMakerStage -AllowedRoot $stageBase -Label 'staging directory'
 
         & dotnet build (Join-Path $packMakerSourceRoot 'PackMaker.csproj') -c Release "-p:Version=$version"
         if ($LASTEXITCODE -ne 0) { throw "Pack Maker build failed with exit code $LASTEXITCODE" }
+        if (-not (Test-Path -LiteralPath $packMakerExe -PathType Leaf)) {
+            throw "Release Pack Maker executable not found: $packMakerExe"
+        }
+        $builtPackMakerHash = (Get-FileHash -LiteralPath $packMakerExe -Algorithm SHA256).Hash.ToUpperInvariant()
 
-        Copy-FileAllowlist -Source $packMakerExe -Destination (Join-Path $packMakerStage 'OSF Identity Pack Maker.exe')
-        Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'README.txt') -Destination (Join-Path $packMakerStage 'README.txt')
-        Copy-FileAllowlist -Source (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $packMakerStage 'LICENSE.txt')
+        # Verify private MSBuild MO2 mod deployment matches the built executable and contains no PDB.
+        $privatePackMakerDir = Join-Path $privateModsDir 'OSF Identity Pack Maker\Tools\OSF Identity Pack Maker'
+        $deployedPackMakerExe = Join-Path $privatePackMakerDir 'OSF Identity Pack Maker.exe'
+        if (-not (Test-Path -LiteralPath $deployedPackMakerExe -PathType Leaf)) {
+            throw "Private MO2 deploy missing Pack Maker executable: $deployedPackMakerExe"
+        }
+        $deployedPackMakerHash = (Get-FileHash -LiteralPath $deployedPackMakerExe -Algorithm SHA256).Hash.ToUpperInvariant()
+        if ($deployedPackMakerHash -cne $builtPackMakerHash) {
+            throw "Private MO2 deploy Pack Maker hash mismatch: built=$builtPackMakerHash deployed=$deployedPackMakerHash"
+        }
+        $unexpectedPackMakerPdb = Get-ChildItem -LiteralPath $privatePackMakerDir -File -Filter '*.pdb' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($unexpectedPackMakerPdb) {
+            throw "Release Pack Maker deploy unexpectedly contains debug symbols: $($unexpectedPackMakerPdb.FullName)"
+        }
+
+        Copy-FileAllowlist -Source $packMakerExe -Destination (Join-Path $packMakerStageTools 'OSF Identity Pack Maker.exe')
+        Copy-FileAllowlist -Source (Join-Path $packMakerSourceRoot 'README.txt') -Destination (Join-Path $packMakerStageTools 'README.txt')
+        Copy-FileAllowlist -Source (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $packMakerStageTools 'LICENSE.txt')
 
         $packMakerEntries = New-DeterministicZip -StageRoot $packMakerStage -ZipPath $packMakerZipPath -AllowedOutRoot $outRoot
         $expectedPackMakerEntries = @(
-            'LICENSE.txt',
-            'OSF Identity Pack Maker.exe',
-            'README.txt'
+            'Tools/OSF Identity Pack Maker/LICENSE.txt',
+            'Tools/OSF Identity Pack Maker/OSF Identity Pack Maker.exe',
+            'Tools/OSF Identity Pack Maker/README.txt'
         ) | Sort-Object { $_.ToLowerInvariant() }, { $_ }
         $actualPackMakerNames = @($packMakerEntries | ForEach-Object { $_.EntryName })
         if (($actualPackMakerNames -join "`n") -cne ($expectedPackMakerEntries -join "`n")) {
             throw "Pack Maker archive entry allowlist mismatch.`nExpected:`n$($expectedPackMakerEntries -join "`n")`nActual:`n$($actualPackMakerNames -join "`n")"
+        }
+        $packMakerExeEntry = @($packMakerEntries | Where-Object { $_.EntryName -ceq 'Tools/OSF Identity Pack Maker/OSF Identity Pack Maker.exe' })
+        if ($packMakerExeEntry.Count -ne 1 -or $packMakerExeEntry[0].Sha256 -cne $builtPackMakerHash) {
+            throw 'Pack Maker archive executable verification failed.'
         }
 
         $releaseArchives.Add([PSCustomObject]@{
