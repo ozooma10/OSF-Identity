@@ -1,11 +1,14 @@
 """Compile and run an offline Ruffle visual + interaction preview for OSFIdentityManagerMenu."""
 from pathlib import Path
 import base64
+import importlib.util
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "scaleform"
@@ -27,11 +30,13 @@ package
         private var step:int = 0;
         private var currentTab:int = 0;       // 0=People, 1=Packs
         private var currentMode:int = 0;      // 0=List, 1=Detail
-        private var selectedItem:int = 1;     // Sarah Morgan selected initially
-        private var detailPerson:String = "sarah";
+        private var selectedItem:int = 0;
+        private var offset:int = 0;
+        private var filter:String = "";
         private var showTech:Boolean = false;
         private var choiceSelected:int = 0;
-        private var sarahLook:String = "frontier";
+        private var look:int = 0;
+        private var gamepad:Boolean = false;
         private var pending:int = 0;
         private var dirty:Boolean = true;
         private var captureMode:Boolean = false;
@@ -70,234 +75,243 @@ package
 
         private function handleClose(err:String = null):void
         {
-            if (err) {
-                trace("[verify] FAIL menu closed with error: " + err);
-            }
+            if (err) trace("[verify] FAIL menu closed with error: " + err);
+        }
+
+        // ---- Offline stand-in for ManagerViewModel ----
+
+        private static const PEOPLE:Array = [
+            ["#Needs attention"],
+            ["Sam Coe", "Weathered Sam can't load", "", 2],
+            ["#Nearby"],
+            ["Sarah Morgan", "Frontier Sarah", "2 packs", 4],
+            ["Andreja", "Lovely Companions", "", 4],
+            ["Barrett", "Original look", "", 0],
+            ["#Elsewhere"],
+            ["Amelia Earhart", "Lovely Companions", "", 4],
+            ["Andromeda Kepler", "Lovely Companions", "3 packs", 4],
+            ["Autumn MacMillan", "Enhanced Settled Systems Citizens Overhaul", "2 packs", 4],
+            ["Betty Howser", "Original look (pack off)", "", 0],
+            ["Constellation Field Researcher Ortega", "Lovely Companions", "", 4],
+            ["Hadrian", "Lovely Companions", "", 4],
+            ["Jessamine Griffin", "Lovely Companions", "", 4],
+            ["Lin", "Frontier Crew", "", 4],
+            ["Mathis Castillo", "Frontier Crew", "", 4],
+            ["Matteo Khatri", "Original look", "", 0],
+            ["Noel", "Lovely Companions", "", 4],
+            ["Simeon Bankole", "Frontier Crew", "", 4],
+            ["Vladimir Sall", "Frontier Crew", "", 4],
+            ["Walter Stroud", "Frontier Crew", "", 4]
+        ];
+        private static const PACKS:Array = [
+            ["Frontier Sarah", "2 people", "#1", 4],
+            ["Lovely Companions", "6 active \u00B7 1 overridden", "#2", 4],
+            ["Weathered Sam", "0 people \u00B7 1 can't load", "#3", 2],
+            ["Classic Constellation", "Turned off", "Off", 0]
+        ];
+        private static const ROWS:int = 17;
+
+        private function get source():Array
+        {
+            if (currentTab == 1) return PACKS;
+            return filter.length ? [PEOPLE[2], PEOPLE[4], PEOPLE[6], PEOPLE[7], PEOPLE[8], PEOPLE[11], PEOPLE[12]] : PEOPLE;
+        }
+
+        private function get itemCount():int
+        {
+            var count:int = 0;
+            for each (var row:Array in source) if (row[0].charAt(0) != "#") ++count;
+            return count;
+        }
+
+        private function rowFor(item:int):Array
+        {
+            for each (var row:Array in source) if (row[0].charAt(0) != "#" && item-- == 0) return row;
+            return source[0];
         }
 
         private function handleCommand(cmd:String, arg:String = ""):Boolean
         {
-            if (cmd == "tab") {
-                currentTab = int(arg);
-                currentMode = 0;
-                selectedItem = 0;
-                showTech = false;
-                dirty = true;
-                return true;
-            }
-            if (cmd == "openRow") {
-                selectedItem = int(arg);
-                currentMode = 1;
-                showTech = false;
-                choiceSelected = 0;
-                if (currentTab == 0) {
-                    detailPerson = (selectedItem == 0) ? "sam" : "sarah";
-                }
-                dirty = true;
-                return true;
-            }
-            if (cmd == "hoverRow") {
-                selectedItem = int(arg);
-                dirty = true;
-                return true;
-            }
-            if (cmd == "move") {
-                var d:int = int(arg);
-                if (currentMode == 1) {
-                    var maxIdx:int = detailPerson == "sarah" ? 3 : 2;
-                    choiceSelected = Math.max(0, Math.min(maxIdx, choiceSelected + d));
-                    dirty = true;
-                    return true;
-                }
-            }
-            if (cmd == "activate") {
-                if (currentMode == 1) {
-                    return handleCommand("clickChoice", String(choiceSelected));
-                }
-            }
-            if (cmd == "back") {
-                if (currentMode == 1) {
-                    currentMode = 0;
+            var value:int = int(arg);
+            dirty = true;
+            switch (cmd) {
+                case "toggleTab":
+                    value = 1 - currentTab;
+                    // fall through
+                case "tab":
+                    currentTab = value;
+                    currentMode = selectedItem = offset = 0;
                     showTech = false;
-                    dirty = true;
                     return true;
-                }
-                return false;
-            }
-            if (cmd == "toggleTechnical") {
-                showTech = !showTech;
-                dirty = true;
-                return true;
-            }
-            if (cmd == "clickChoice") {
-                var idx:int = int(arg);
-                choiceSelected = idx;
-                if (currentTab == 0 && detailPerson == "sarah") {
-                    if (idx == 0) sarahLook = "frontier";
-                    else if (idx == 1) sarahLook = "lovely";
-                    else if (idx == 2) sarahLook = "vanilla";
-                    else if (idx == 3) { showTech = !showTech; dirty = true; return true; }
-                    pending = (sarahLook == "frontier") ? 0 : 1;
-                    dirty = true;
+                case "hoverRow": selectedItem = value; return true;
+                case "hoverChoice": choiceSelected = value; return true;
+                case "openRow": selectedItem = value; return handleCommand("activate");
+                case "scroll":
+                    offset = Math.max(0, Math.min(source.length - ROWS, offset + value));
                     return true;
-                } else if (currentTab == 0 && detailPerson == "sam") {
-                    if (idx == 2) { showTech = !showTech; dirty = true; return true; }
-                }
+                case "move":
+                    if (currentMode == 1) {
+                        choiceSelected = Math.max(0, Math.min(choices().length - 1, choiceSelected + value));
+                    } else {
+                        selectedItem = Math.max(0, Math.min(itemCount - 1, selectedItem + value));
+                        var flat:int = source.indexOf(rowFor(selectedItem));
+                        offset = Math.max(0, Math.min(flat - 1, Math.max(offset, flat - ROWS + 1)));
+                    }
+                    return true;
+                case "back":
+                    if (currentMode == 1) { currentMode = 0; showTech = false; return true; }
+                    if (filter.length) { filter = ""; selectedItem = offset = 0; return true; }
+                    return false;
+                case "clearPackFilter": filter = ""; selectedItem = offset = 0; return true;
+                case "toggleTechnical": showTech = !showTech; return true;
+                case "activate":
+                    if (currentMode == 1) return handleCommand("clickChoice", String(choiceSelected));
+                    currentMode = 1;
+                    choiceSelected = 0;
+                    return true;
+                case "clickChoice":
+                    choiceSelected = value;
+                    var choice:Object = choices()[value];
+                    if (choice.isTechnical) { showTech = !showTech; return true; }
+                    if (currentTab == 1 && value == 3) {
+                        filter = rowFor(selectedItem)[0];
+                        currentTab = currentMode = selectedItem = offset = 0;
+                        return true;
+                    }
+                    if (currentTab == 0 && choice.enabled) { look = value; pending = 1; return true; }
+                    return false;
             }
             return false;
         }
 
+        private function choice(label:String, sub:String, tag:String = "", kind:int = 4, active:Boolean = false, enabled:Boolean = true, technical:Boolean = false):Object
+        {
+            return { label: label, sublabel: sub, rightTag: tag, kind: kind, active: active, enabled: enabled, isTechnical: technical };
+        }
+
+        private function choices():Array
+        {
+            var list:Array;
+            if (currentTab == 1) {
+                list = [
+                    choice("Use this pack", "Turn off to use lower packs or original looks instead.", "On", 1, true),
+                    choice("Move up", "When two packs change the same person, the higher one wins."),
+                    choice("Move down", "When two packs change the same person, the higher one wins."),
+                    choice("Show people", "Everyone this pack has a look for.", "7", 5)
+                ];
+            } else if (rowFor(selectedItem)[0] == "Sam Coe") {
+                list = [
+                    choice("Weathered Sam", "Needs a face slider mod that isn't installed.", "Can't load", 2, false, false),
+                    choice("Original look", "The character as the game made them.")
+                ];
+            } else {
+                list = [
+                    choice("Frontier Sarah", "", "", 1, look == 0),
+                    choice("Lovely Companions", "Preset: Sarah Studio V2", "", 4, look == 1),
+                    choice("Classic Constellation", "Turn this pack on in Packs to use it.", "Pack off", 4, false, false),
+                    choice("Original look", "The character as the game made them.", "", 4, look == 3)
+                ];
+            }
+            list.push(choice("Technical details", "Form ID, preset file and error codes.", showTech ? "Hide" : "Show", 5, showTech, true, true));
+            for (var i:int = 0; i < list.length; ++i) {
+                list[i].index = i;
+                list[i].selected = i == choiceSelected;
+            }
+            return list;
+        }
+
         private function pollState(force:Boolean = false):Object
         {
-            if (!dirty && !force) {
-                return { changed: false, gamepad: false };
-            }
+            if (!dirty && !force) return { changed: false, gamepad: gamepad };
             dirty = false;
 
-            var sarahSubtitle:String = sarahLook == "frontier" ? "Frontier Sarah"
-                : (sarahLook == "lovely" ? "Lovely Sarah" : "Original look");
-
-            var base:Object = {
-                changed: true,
-                gamepad: false,
-                tab: currentTab,
-                mode: currentMode,
-                packFilter: "",
-                packFilterFriendly: "",
-                pendingChanges: pending,
-                peopleCount: 10,
-                packCount: 4,
-                attentionCount: 1,
-                flatTotal: currentTab == 0 ? 15 : 4,
-                flatOffset: 0,
-                selectableCount: currentTab == 0 ? 10 : 4,
-                selectedItem: selectedItem,
-                emptyTitle: "",
-                emptySubtitle: "",
-                backLabel: currentTab == 0 ? "People" : "Packs",
-                detailTitle: "",
-                detailSubtitle: "",
-                detailSubtitleKind: 4,
-                attentionBanner: "",
-                feedbackBanner: "",
-                feedbackError: false,
-                choicesHeading: "",
-                choiceTotal: 0,
-                choices: [],
-                showTechnical: showTech,
-                hasTechnical: true,
-                technicalRows: [],
-                previewState: 3,
-                previewHasNpc: true,
-                previewNpcName: (currentMode == 1 && detailPerson == "sam") || (currentMode == 0 && currentTab == 0 && selectedItem == 0) ? "Sam Coe" : "Sarah Morgan",
-                previewLookName: (currentMode == 1 && detailPerson == "sam") || (currentMode == 0 && currentTab == 0 && selectedItem == 0) ? "Needs attention" : sarahSubtitle,
-                previewAvmPending: false,
-                rows: []
-            };
-
-            if (currentMode == 0) {
-                if (currentTab == 0) {
-                    base.rows = [
-                        { isHeader: true, title: "Needs attention" },
-                        { isHeader: false, itemIndex: 0, title: "Sam Coe", subtitle: "Weathered Sam can't load", rightTag: "", subtitleKind: 2, rightTagKind: 5, selected: selectedItem == 0, active: false, needsAttention: true },
-                        { isHeader: true, title: "Nearby" },
-                        { isHeader: false, itemIndex: 1, title: "Sarah Morgan", subtitle: sarahSubtitle, rightTag: "2 packs", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 1, active: sarahLook != "vanilla", needsAttention: false },
-                        { isHeader: false, itemIndex: 2, title: "Andreja", subtitle: "Lovely Andreja", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 2, active: true, needsAttention: false },
-                        { isHeader: false, itemIndex: 3, title: "Barrett", subtitle: "Frontier Barrett", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 3, active: true, needsAttention: false },
-                        { isHeader: true, title: "Elsewhere" },
-                        { isHeader: false, itemIndex: 4, title: "Amelia Earhart", subtitle: "Lovely Amelia", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 4, active: true, needsAttention: false },
-                        { isHeader: false, itemIndex: 5, title: "Andromeda Kepler", subtitle: "Lovely Andromeda", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 5, active: true, needsAttention: false },
-                        { isHeader: false, itemIndex: 6, title: "Autumn MacMillan", subtitle: "Lovely Autumn", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 6, active: true, needsAttention: false },
-                        { isHeader: false, itemIndex: 7, title: "Betty Howser", subtitle: "Lovely Betty", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 7, active: true, needsAttention: false },
-                        { isHeader: false, itemIndex: 8, title: "Hadrian", subtitle: "Lovely Hadrian", rightTag: "", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 8, active: true, needsAttention: false }
-                    ];
-                } else {
-                    base.rows = [
-                        { isHeader: false, itemIndex: 0, title: "Frontier Sarah", subtitle: "2 people", rightTag: "#1", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 0, active: true, needsAttention: false },
-                        { isHeader: false, itemIndex: 1, title: "Lovely Companions", subtitle: "6 active  \u00B7  1 overridden", rightTag: "#2", subtitleKind: 4, rightTagKind: 5, selected: selectedItem == 1, active: true, needsAttention: false },
-                        { isHeader: false, itemIndex: 2, title: "Weathered Sam", subtitle: "0 people  \u00B7  1 needs attention", rightTag: "#3", subtitleKind: 2, rightTagKind: 2, selected: selectedItem == 2, active: true, needsAttention: true },
-                        { isHeader: false, itemIndex: 3, title: "Classic Constellation", subtitle: "Turned off", rightTag: "Off", subtitleKind: 4, rightTagKind: 4, selected: selectedItem == 3, active: false, needsAttention: false }
-                    ];
+            var selected:Array = rowFor(selectedItem);
+            var sam:Boolean = currentTab == 0 && selected[0] == "Sam Coe";
+            var problem:String = sam ? "Needs a face slider mod that isn't installed."
+                : (selected[0] == "Weathered Sam" ? "1 look in this pack couldn't load." : "");
+            var rows:Array = [];
+            var item:int = 0;
+            for (var i:int = 0; i < source.length; ++i) {
+                var row:Array = source[i];
+                var header:Boolean = row[0].charAt(0) == "#";
+                if (i >= offset && i < offset + ROWS) {
+                    rows.push(header ? { isHeader: true, title: row[0].substr(1) } : {
+                        isHeader: false, itemIndex: item, title: row[0], subtitle: row[1], rightTag: row[2],
+                        subtitleKind: row[3] == 2 ? 2 : 4, rightTagKind: 5, selected: item == selectedItem,
+                        active: currentTab == 1 ? row[3] != 0 : row[3] == 4, needsAttention: row[3] == 2
+                    });
                 }
-            } else if (detailPerson == "sarah") {
-                base.detailTitle = "Sarah Morgan";
-                base.detailSubtitle = "Nearby";
-                base.detailSubtitleKind = 1;
-                base.choicesHeading = "CHOOSE A LOOK";
-                base.choiceTotal = 4;
-                base.choices = [
-                    { index: 0, label: "Frontier Sarah", sublabel: "", rightTag: sarahLook == "frontier" ? "Active" : "", kind: sarahLook == "frontier" ? 1 : 4, active: sarahLook == "frontier", enabled: true, selected: choiceSelected == 0, isTechnical: false },
-                    { index: 1, label: "Lovely Companions", sublabel: "Preset: Sarah Studio V2", rightTag: sarahLook == "lovely" ? "Active" : "", kind: sarahLook == "lovely" ? 1 : 4, active: sarahLook == "lovely", enabled: true, selected: choiceSelected == 1, isTechnical: false },
-                    { index: 2, label: "Original look", sublabel: "Use the character's unmodified appearance", rightTag: sarahLook == "vanilla" ? "Active" : "", kind: sarahLook == "vanilla" ? 1 : 4, active: sarahLook == "vanilla", enabled: true, selected: choiceSelected == 2, isTechnical: false },
-                    { index: 3, label: showTech ? "Hide technical details" : "Technical details", sublabel: showTech ? "Collapse IDs and diagnostics" : "Form ID, preset path, and diagnostics", rightTag: showTech ? "HIDE" : "SHOW", kind: 5, active: showTech, enabled: true, selected: choiceSelected == 3, isTechnical: true }
-                ];
-                if (showTech) {
-                    base.technicalRows = [
-                        { label: "Form ID", value: "Starfield.esm:00005983 (0x00005983)" },
-                        { label: "Editor ID", value: "MQ101SarahMorgan" },
-                        { label: "Traits", value: "Human / Female / Unique" },
-                        { label: "Pack folder", value: "01_Frontier_Sarah" },
-                        { label: "Preset file", value: "01_Frontier_Sarah/Starfield.esm/00005983.json" },
-                        { label: "Layers / Parts", value: ".json  \u00B7  5 AVM  \u00B7  6 headparts" },
-                        { label: "Runtime state", value: "Ready" }
-                    ];
-                }
-            } else {
-                base.detailTitle = "Sam Coe";
-                base.detailSubtitle = "Needs attention";
-                base.detailSubtitleKind = 2;
-                base.attentionBanner = "Needs a face slider mod that isn't installed.";
-                base.choicesHeading = "CHOOSE A LOOK";
-                base.choiceTotal = 3;
-                base.choices = [
-                    { index: 0, label: "Weathered Sam", sublabel: "Needs a face slider mod that isn't installed.", rightTag: "Can't load", kind: 2, active: false, enabled: false, selected: choiceSelected == 0, isTechnical: false },
-                    { index: 1, label: "Original look", sublabel: "Use the character's unmodified appearance", rightTag: "", kind: 4, active: false, enabled: true, selected: choiceSelected == 1, isTechnical: false },
-                    { index: 2, label: showTech ? "Hide technical details" : "Technical details", sublabel: showTech ? "Collapse IDs and diagnostics" : "Form ID, preset path, and diagnostics", rightTag: showTech ? "HIDE" : "SHOW", kind: 5, active: showTech, enabled: true, selected: choiceSelected == 2, isTechnical: true }
-                ];
-                if (showTech) {
-                    base.technicalRows = [
-                        { label: "Form ID", value: "Starfield.esm:0029D488 (0x0029D488)" },
-                        { label: "Editor ID", value: "MQ101SamCoe" },
-                        { label: "Traits", value: "Human / Male / Unique" },
-                        { label: "Error code", value: "bone_slider_not_found" },
-                        { label: "Missing IDs", value: "92, 93, 94, 95, 97, 102 (+6 more)" },
-                        { label: "Detail", value: "ID is absent from the race/sex chargen descriptor map" }
-                    ];
-                }
+                if (!header) ++item;
             }
-            return base;
+            var detail:Boolean = currentMode == 1;
+            var options:Array = detail ? choices() : [];
+            return {
+                changed: true, gamepad: gamepad, tab: currentTab, mode: currentMode,
+                packFilterFriendly: filter, pendingChanges: pending,
+                flatTotal: source.length, flatOffset: offset, selectableCount: itemCount, rows: rows,
+                emptyTitle: "", emptySubtitle: "",
+                backLabel: currentTab == 0 ? "People" : "Packs",
+                detailTitle: selected[0],
+                detailSubtitle: currentTab == 1 ? "Priority #2 of 4  \u00B7  6 active" : "Nearby",
+                attentionBanner: problem, feedbackBanner: "", feedbackError: false,
+                choicesHeading: currentTab == 1 ? "Options" : "Look", choiceTotal: options.length, choices: options,
+                showTechnical: showTech, technicalRows: !showTech ? [] : [
+                    { label: "Form ID", value: "Starfield.esm:0029D488 (0x0029D488)" },
+                    { label: "Editor ID", value: "Companion_SamCoe" },
+                    { label: "Traits", value: "Human / Male / Unique" },
+                    { label: "Preset file", value: "03_Weathered_Sam/Starfield.esm/0029D488.ref -> Weathered_Sam_Final_V3.json" },
+                    { label: "Error code", value: "bone_slider_not_found" },
+                    { label: "Missing IDs", value: "92, 93, 94, 95, 97, 102 (+6 more)" },
+                    { label: "Detail", value: "ID is absent from the race/sex chargen descriptor map" }
+                ],
+                previewState: 3, previewHasNpc: true,
+                previewNpcName: currentTab == 1 ? "Sarah Morgan" : selected[0],
+                previewLookName: currentTab == 1 ? "Frontier Sarah" : (sam ? "Needs attention" : selected[1]),
+                previewAvmPending: false
+            };
+        }
+
+        // Each page waits a few frames so the menu has polled and drawn it.
+        private function get pages():Array
+        {
+            return [
+                ["people-list", function():void { handleCommand("hoverRow", "1"); }],
+                ["people-attention", function():void { handleCommand("hoverRow", "0"); }],
+                ["people-scrolled", function():void { handleCommand("move", "99"); }],
+                ["person-detail", function():void { handleCommand("openRow", "1"); handleCommand("clickChoice", "1"); }],
+                ["person-detail-tech", function():void {
+                    handleCommand("back");
+                    handleCommand("openRow", "0");
+                    handleCommand("move", "2");
+                    handleCommand("activate");
+                }],
+                ["packs-list", function():void { handleCommand("tab", "1"); }],
+                ["pack-detail", function():void { handleCommand("openRow", "1"); }],
+                ["people-filtered", function():void { handleCommand("clickChoice", "3"); }],
+                ["gamepad", function():void { gamepad = true; handleCommand("openRow", "1"); }]
+            ];
         }
 
         private function onFrame(e:Event):void
         {
+            var page:int = int(step / 4);
+            var phase:int = step % 4;
             ++step;
-            if (step == 4) {
-                if (captureMode) capturePng("people-list");
-                trace("[verify] OK people-list");
-                handleCommand("openRow", "1"); // Sarah detail
-            } else if (step == 8) {
-                if (captureMode) capturePng("person-detail");
-                trace("[verify] OK person-detail");
-                handleCommand("back", "");
-                handleCommand("openRow", "0"); // Sam detail
-                handleCommand("move", "2");    // Navigate down onto Technical details via D-pad/arrows
-                handleCommand("activate", ""); // Activate Technical details via A/Enter
-            } else if (step == 12) {
-                if (captureMode) capturePng("person-detail-tech");
-                trace("[verify] OK person-detail-tech");
-                handleCommand("tab", "1"); // Packs tab
-            } else if (step == 16) {
-                if (captureMode) capturePng("packs-list");
-                trace("[verify] OK packs-list");
+            if (page >= pages.length) {
                 trace("[verify] PASS");
                 removeEventListener(Event.ENTER_FRAME, onFrame);
+            } else if (phase == 0) {
+                pages[page][1]();
+            } else if (phase == 3) {
+                if (captureMode) capturePng(pages[page][0]);
+                trace("[verify] OK " + pages[page][0]);
             }
         }
 
         private function capturePng(name:String):void
         {
-            var w:int = 1280;
-            var h:int = 720;
+            var w:int = 1920;
+            var h:int = 1080;
             var bmp:BitmapData = new BitmapData(w, h, false, 0x2F3941);
             var m:Matrix = new Matrix();
             m.scale(w / 1920.0, h / 1080.0);
@@ -396,6 +410,58 @@ package
 """
 
 
+def load_builder():
+    spec = importlib.util.spec_from_file_location("build_manager_menu", Path(__file__).with_name("build-manager-menu.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def read_game_fonts():
+    """Read fonts_en.swf from the installed game. The fonts stay in build/ and are never packaged."""
+    game = Path(os.environ.get("XSE_SF_GAME_PATH") or "C:/Program Files (x86)/Steam/steamapps/common/Starfield")
+    archive = game / "Data/Starfield - Interface.ba2"
+    if not archive.is_file():
+        sys.exit(f"Missing {archive}. Set XSE_SF_GAME_PATH to the Starfield folder.")
+    with archive.open("rb") as stream:
+        magic, version, kind, count, names = struct.unpack("<4sI4sIQ", stream.read(24))
+        if magic != b"BTDX" or kind != b"GNRL" or version not in (1, 2):
+            sys.exit(f"Unexpected archive format in {archive}")
+        stream.seek(32 if version == 2 else 24)
+        records = [struct.unpack("<I4sIIQIII", stream.read(36)) for _ in range(count)]
+        stream.seek(names)
+        for record in records:
+            name = stream.read(struct.unpack("<H", stream.read(2))[0]).replace(b"\\", b"/").lower()
+            if name == b"interface/fonts_en.swf":
+                break
+        else:
+            sys.exit("fonts_en.swf is not in the interface archive")
+        offset, packed, unpacked = record[4:7]
+        stream.seek(offset)
+        movie = zlib.decompress(stream.read(packed)) if packed else stream.read(unpacked)
+
+    body = zlib.decompress(movie[8:]) if movie[:3] == b"CWS" else movie[8:]
+    offset = (5 + 4 * (body[0] >> 3) + 7) // 8 + 4
+    glyphs, fonts = {}, {}
+    while offset < len(body):
+        code, size = divmod(struct.unpack_from("<H", body, offset)[0], 64)
+        offset += 2
+        if size == 63:
+            size = struct.unpack_from("<I", body, offset)[0]
+            offset += 4
+        data = body[offset:offset + size]
+        offset += size
+        if code == 75:  # DefineFont3
+            glyphs[struct.unpack_from("<H", data)[0]] = data
+        elif code == 76:  # SymbolClass
+            cursor = 2
+            for _ in range(struct.unpack_from("<H", data)[0]):
+                end = data.index(b"\0", cursor + 2)
+                fonts[data[cursor + 2:end]] = struct.unpack_from("<H", data, cursor)[0]
+                cursor = end + 1
+    return {name: glyphs[font_id] for name, font_id in fonts.items() if font_id in glyphs}
+
+
 def main():
     capture = "--capture" in sys.argv
     large = "--large" in sys.argv
@@ -426,7 +492,8 @@ def main():
             f"-source-path+={SOURCE}",
             f"-source-path+={out_dir}",
             "-use-network=false",
-            "-debug=true",
+            "-debug=false",
+            "-omit-trace-statements=false",
             f"-define=CONFIG::largeText,{'true' if large else 'false'}",
             "-define=CONFIG::previewMode,true",
             f"-output={host_swf}",
@@ -435,6 +502,9 @@ def main():
         env={**os.environ, "JAVA_HOME": str(jdk)},
         check=True,
     )
+
+    # The same text symbols as the shipped movie, with the fonts embedded because Ruffle has no font library.
+    host_swf.write_bytes(load_builder().link_movie(host_swf.read_bytes(), "", read_game_fonts()))
 
     log_path = out_dir / f"ruffle-{tag_name}.log"
     err_path = out_dir / f"ruffle-{tag_name}-err.log"
