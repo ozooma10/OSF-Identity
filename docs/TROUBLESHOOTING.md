@@ -110,8 +110,8 @@ Other relevant messages:
 - `changed or unloaded, refresh skipped` means the actor left before refresh or the reference changed. A returning leveled actor can retry on its next 3D event.
 - `clone application retry` indicates a transient failure. After three attempts, or an incompatible race, the runtime rejects that actor binding for this world.
 - A composition or publication timeout after 30 seconds disables that configured base for this session. Other assignments remain eligible. New texture submissions wait for the engine publication barrier to clear. Affected NPCs can show partial changes until restart.
-- `byte gate failed` / `face-texture compositor contract failed closed; refusing to load the plugin` - the installed Starfield executable does not match the supported compositor contract (1.16.244). Use a matching OSF Identity build.
-- `save protection unavailable` - Identity skipped all assignments. Check the preceding `[FaceSaveGuard]` entry and confirm that the game is Steam 1.16.244.0 with its matching Address Library.
+- If SFSE reports OSF Identity as `disabled, incompatible with current version of the game`, the DLL targets a different Starfield version. Use a matching OSF Identity build.
+- `save protection unavailable` - Identity could not hook the save call, so it skipped all assignments. Another plugin may have replaced that call.
 
 ## Native queue drop
 

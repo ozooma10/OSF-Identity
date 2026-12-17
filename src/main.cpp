@@ -55,7 +55,7 @@ namespace
                 runtimeWarning = "Identity couldn't start, so NPCs keep their original looks. See OSF Identity.log.";
                 REX::WARN("[PackScanner] failed to get ReferenceSet3d event source");
             } else if (!Runtime::InstallFaceSaveGuard()) {
-                runtimeWarning = "Identity doesn't support this Starfield or Address Library version, so NPCs keep their original looks.";
+                runtimeWarning = "Identity couldn't start, so NPCs keep their original looks. See OSF Identity.log.";
                 REX::ERROR("[PackScanner] save protection unavailable; leaving NPCs untouched");
             } else {
                 auto& runtime = Runtime::GetOverlayRuntime();

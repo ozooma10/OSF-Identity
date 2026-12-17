@@ -10,7 +10,7 @@ SFSE plugin load
 
 SFSE kPostPostDataLoad
   -> discover, parse, resolve, and select pack assignments
-  -> verify and install save protection before changing any NPC
+  -> install save protection before changing any NPC
   -> apply each selected preset directly onto its configured TESNPC
        - no AVM post-blend layers: enable runtime generated-face flag (0x8000) immediately -> ready
        - has AVM post-blend layers: leave 0x8000 clear until textures composite -> dormant
@@ -86,9 +86,9 @@ Identity supplies the template's own handles to the native task constructor (`40
 
 `FaceSaveGuard` records the value of `actorBaseFlags & 0x8000` before Identity changes a base. It tracks only differences, including the temporary clear while a preset waits for AVM textures. Repeated refreshes preserve the first value. Each write masks only that bit on a freshly resolved base with the expected identity and bit value. A mismatch retires the entry. The reset sink drops generated IDs using plugin-owned data only.
 
-On Steam 1.16.244.0, the save manager calls `98623` at `98622+0xCD` after accepting a save and before closing the file. This includes requests that can skip the save-begin event. Startup verifies the Address Library mappings, call argument setup and reset event source before applying any packs. The hook calls the current target so compatible earlier hooks remain in the chain.
+On Steam 1.16.244.0, the save manager calls `98623` at `98622+0xCD` after accepting a save and before closing the file. This includes requests that can skip the save-begin event. Startup installs the hook before applying any packs. The hook calls the current target so compatible earlier hooks remain in the chain.
 
-At the outermost save, the guard pauses queued appearance work and exposes the original bits. It releases the tracking mutex before calling the engine. Scope exit restores the live overrides on success or failure, including after a nested save. The guard writes no persistent metadata and makes no attempt to infer ownership of bits already stored in older saves.
+At the outermost save, the guard pauses queued appearance work and exposes the original bits. It releases the tracking mutex before calling the engine. The guard restores the live overrides when the call returns, whether or not the save succeeded, including after a nested save. The guard writes no persistent metadata and makes no attempt to infer ownership of bits already stored in older saves.
 
 The default scenario uses a named console save. The `-AllSaveTypes` scenario also issues `qsave` and calls `Game.RequestAutoSave()`. It compares the six live appearances after each write, then loads each file in three fresh processes for fallback, pack removal and framework removal. The release lifecycle option `-ExitSave` also archives the `savequit` file for the three reloads. The runner requests autosaves directly and does not test individual gameplay triggers.
 
