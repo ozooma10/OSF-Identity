@@ -3,6 +3,8 @@
 #include "Util/Log.h"
 #include "Util/Performance.h"
 #include "GeneratedFaceFlags.h"
+#include "IdentityService.h"
+#include "NpcPreviewStage.h"
 #include "OverlayRuntime.h"
 
 #include <REL/FHookStore.h>
@@ -100,6 +102,8 @@ namespace Runtime
                 // FF IDs can be reused across worlds, even at the same address.
                 // Reset can arrive off-thread. Touch only plugin-owned state.
                 GetOverlayRuntime().OnWorldEvent(OverlayPlan::Transition::Reset);
+                GetIdentityService().OnWorldReset();
+                NpcPreviewStage::Get().OnWorldReset();
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
@@ -117,10 +121,16 @@ namespace Runtime
                 if (event.opType == Op::kQuickload || event.opType == Op::kLoad ||
                     event.opType == Op::kLoadMostRecent || event.opType == Op::kLoadNamedFile) {
                     auto& runtime = GetOverlayRuntime();
-                    if (event.status == Status::kBegin) runtime.OnWorldEvent(T::BeginLoad);
-                    else if (event.status == Status::kLoadSucceeded) runtime.OnWorldEvent(T::Loaded);
-                    else if (event.status == Status::kFailed || event.status == Status::kLoadDispatchRefused)
+                    if (event.status == Status::kBegin) {
+                        NpcPreviewStage::Get().OnWorldLoadState(true);
+                        runtime.OnWorldEvent(T::BeginLoad);
+                    } else if (event.status == Status::kLoadSucceeded) {
+                        runtime.OnWorldEvent(T::Loaded);
+                        NpcPreviewStage::Get().OnWorldLoadState(false);
+                    } else if (event.status == Status::kFailed || event.status == Status::kLoadDispatchRefused) {
                         runtime.OnWorldEvent(T::Refused);
+                        NpcPreviewStage::Get().OnWorldLoadState(false);
+                    }
                 }
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -129,6 +139,7 @@ namespace Runtime
                 RE::BSTEventSource<RE::TESLoadGameEvent>*) noexcept override
             {
                 GetOverlayRuntime().OnWorldEvent(OverlayPlan::Transition::Loaded);
+                NpcPreviewStage::Get().OnWorldLoadState(false);
                 return RE::BSEventNotifyControl::kContinue;
             }
         };

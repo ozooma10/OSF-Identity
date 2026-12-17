@@ -24,6 +24,8 @@
 #include "RE/T/TESObjectREFR.h"
 #include "REL/ASM.h"
 #include "REL/Relocation.h"
+#include "REL/Trampoline.h"
+#include "REL/Utility.h"
 #include "REX/TScopeExit.h"
 
 #include <Windows.h>
@@ -31,11 +33,13 @@
 #undef far
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <numbers>
 #include <string>
 #include <string_view>
@@ -81,38 +85,158 @@ namespace Runtime
             return *reinterpret_cast<T*>(a_base + static_cast<std::uintptr_t>(a_offset));
         }
 
-        // Chain-safe entry detour: if another mod (e.g. OSF Bestiary) already placed a 5-byte E9 JMP
-        // at the function entry, chain directly to its target instead of copying a broken rel32.
-        template <std::size_t StolenBytes, class FnPtr>
-        bool InstallChainedDetour(const REL::ID a_targetID, FnPtr a_thunk, FnPtr& a_origOut)
+        struct PreparedDetour
         {
-            static_assert(StolenBytes >= 5);
+            std::uintptr_t targetAddr{ 0 };
+            std::uintptr_t thunkAddr{ 0 };
+            std::uintptr_t origTarget{ 0 };
+            std::uintptr_t branchTarget{ 0 };
+            std::size_t stolenBytes{ 0 };
+            bool chained{ false };
+            std::array<std::uint8_t, sizeof(REL::ASM::JMP5)> savedBytes{};
+            void** origSlot{ nullptr };
+        };
+
+        [[nodiscard]] bool IsUnsafeRawPrologueEntry(const std::uint8_t* a_bytes) noexcept
+        {
+            const std::uint8_t b0 = a_bytes[0];
+            if (b0 == 0xEB || b0 == 0xE8 || b0 == 0xCC || b0 == 0xC3 || b0 == 0xC2 || b0 == 0xFF) {
+                return true;
+            }
+            if ((b0 >= 0x70 && b0 <= 0x7F) || (b0 >= 0xE0 && b0 <= 0xE3)) {
+                return true;
+            }
+            if (b0 == 0x0F && a_bytes[1] >= 0x80 && a_bytes[1] <= 0x8F) {
+                return true;
+            }
+            return false;
+        }
+
+        // Phase 1: inspect the entry site without mutating code or allocating trampoline memory.
+        // Chains cleanly over existing JMP5 (0xE9) and JMP6/JMP14 (0xFF 0x25) detours from
+        // earlier mods (e.g. OSF Bestiary) and rejects unexpected branch/trap prologues.
+        template <std::size_t StolenBytes, class FnPtr>
+        bool PrepareDetour(const REL::ID a_targetID, FnPtr a_thunk, FnPtr& a_origOut, PreparedDetour& a_out)
+        {
+            static_assert(StolenBytes >= sizeof(REL::ASM::JMP5));
             const auto targetAddr = a_targetID.address();
             if (!targetAddr) {
                 return false;
             }
 
+            a_out = PreparedDetour{};
+            a_out.targetAddr = targetAddr;
+            a_out.thunkAddr = reinterpret_cast<std::uintptr_t>(a_thunk);
+            a_out.stolenBytes = StolenBytes;
+            a_out.origSlot = reinterpret_cast<void**>(&a_origOut);
+
             const auto* bytes = reinterpret_cast<const std::uint8_t*>(targetAddr);
+            std::memcpy(a_out.savedBytes.data(), bytes, a_out.savedBytes.size());
+
             if (bytes[0] == 0xE9) {
                 std::int32_t rel32 = 0;
                 std::memcpy(&rel32, bytes + 1, sizeof(rel32));
                 const auto chainedTarget = static_cast<std::uintptr_t>(
-                    static_cast<std::intptr_t>(targetAddr + 5) + rel32);
-                a_origOut = reinterpret_cast<FnPtr>(chainedTarget);
-            } else {
-                auto& trampoline = REL::GetTrampoline();
-                auto* gateway = static_cast<std::byte*>(trampoline.allocate(StolenBytes + sizeof(REL::ASM::JMP14)));
-                if (!gateway) {
+                    static_cast<std::intptr_t>(targetAddr + sizeof(REL::ASM::JMP5)) + rel32);
+                if (!chainedTarget) {
                     return false;
                 }
-                std::memcpy(gateway, bytes, StolenBytes);
-                const REL::ASM::JMP14 jumpBack{ targetAddr + StolenBytes };
-                std::memcpy(gateway + StolenBytes, &jumpBack, sizeof(jumpBack));
-                a_origOut = reinterpret_cast<FnPtr>(gateway);
+                a_out.origTarget = chainedTarget;
+                a_out.chained = true;
+                return true;
+            }
+
+            if (bytes[0] == 0xFF && bytes[1] == 0x25) {
+                std::int32_t disp32 = 0;
+                std::memcpy(&disp32, bytes + 2, sizeof(disp32));
+                const auto slotAddr = static_cast<std::uintptr_t>(
+                    static_cast<std::intptr_t>(targetAddr + sizeof(REL::ASM::JMP6)) + disp32);
+                if (!slotAddr) {
+                    return false;
+                }
+                std::uintptr_t indirectTarget = 0;
+                std::memcpy(&indirectTarget, reinterpret_cast<const void*>(slotAddr), sizeof(indirectTarget));
+                if (!indirectTarget) {
+                    return false;
+                }
+                a_out.origTarget = indirectTarget;
+                a_out.chained = true;
+                return true;
+            }
+
+            if (IsUnsafeRawPrologueEntry(bytes)) {
+                REX::WARN("[NpcPreviewStage] unsupported entry opcode 0x{:02X} 0x{:02X} at 0x{:X}",
+                    bytes[0], bytes[1], targetAddr);
+                return false;
+            }
+
+            a_out.chained = false;
+            return true;
+        }
+
+        // Phase 2: preflight trampoline capacity, build gateways/branches, then patch all
+        // targets atomically with full rollback if any WriteSafe call fails.
+        template <std::size_t N>
+        bool CommitDetourBatch(std::array<PreparedDetour, N>& a_detours)
+        {
+            auto& trampoline = REL::GetTrampoline();
+            std::size_t requiredBytes = 0;
+            for (const auto& d : a_detours) {
+                requiredBytes += sizeof(REL::ASM::JMP14); // allocate_branch5
+                if (!d.chained) {
+                    requiredBytes += d.stolenBytes + sizeof(REL::ASM::JMP14); // gateway
+                }
+            }
+            if (trampoline.free_size() < requiredBytes) {
+                REX::WARN("[NpcPreviewStage] insufficient trampoline space (need {}B, free {}B)",
+                    requiredBytes, trampoline.free_size());
+                return false;
+            }
+
+            for (auto& d : a_detours) {
+                if (!d.chained) {
+                    auto* gateway = static_cast<std::byte*>(trampoline.allocate(d.stolenBytes + sizeof(REL::ASM::JMP14)));
+                    if (!gateway) {
+                        return false;
+                    }
+                    std::memcpy(gateway, reinterpret_cast<const void*>(d.targetAddr), d.stolenBytes);
+                    const REL::ASM::JMP14 jumpBack{ d.targetAddr + d.stolenBytes };
+                    std::memcpy(gateway + d.stolenBytes, &jumpBack, sizeof(jumpBack));
+                    ::FlushInstructionCache(::GetCurrentProcess(), gateway, d.stolenBytes + sizeof(REL::ASM::JMP14));
+                    d.origTarget = reinterpret_cast<std::uintptr_t>(gateway);
+                }
+
+                d.branchTarget = trampoline.allocate_branch5(d.thunkAddr);
+                const auto disp = static_cast<std::intptr_t>(d.branchTarget) -
+                    static_cast<std::intptr_t>(d.targetAddr + sizeof(REL::ASM::JMP5));
+                if (disp < std::numeric_limits<std::int32_t>::min() ||
+                    disp > std::numeric_limits<std::int32_t>::max()) {
+                    REX::WARN("[NpcPreviewStage] trampoline branch out of rel32 range for 0x{:X}", d.targetAddr);
+                    for (auto& entry : a_detours) {
+                        *entry.origSlot = nullptr;
+                    }
+                    return false;
+                }
+                *d.origSlot = reinterpret_cast<void*>(d.origTarget);
             }
 
             std::atomic_thread_fence(std::memory_order_release);
-            REL::Relocation<std::uintptr_t>{ targetAddr }.write_jmp<5>(a_thunk);
+            for (std::size_t i = 0; i < N; ++i) {
+                const REL::ASM::JMP5 jmp{ a_detours[i].targetAddr, a_detours[i].branchTarget };
+                if (!REL::WriteSafeData(a_detours[i].targetAddr, jmp)) {
+                    REX::WARN("[NpcPreviewStage] failed to write detour at 0x{:X}; rolling back", a_detours[i].targetAddr);
+                    for (std::size_t j = i; j > 0; --j) {
+                        const auto& prev = a_detours[j - 1];
+                        (void)REL::WriteSafe(prev.targetAddr, prev.savedBytes.data(), prev.savedBytes.size());
+                        ::FlushInstructionCache(::GetCurrentProcess(), reinterpret_cast<void*>(prev.targetAddr), prev.savedBytes.size());
+                    }
+                    for (auto& entry : a_detours) {
+                        *entry.origSlot = nullptr;
+                    }
+                    return false;
+                }
+                ::FlushInstructionCache(::GetCurrentProcess(), reinterpret_cast<void*>(a_detours[i].targetAddr), sizeof(REL::ASM::JMP5));
+            }
             return true;
         }
 
@@ -436,8 +560,10 @@ namespace Runtime
 
     NpcPreviewStage& NpcPreviewStage::Get() noexcept
     {
-        static NpcPreviewStage instance;
-        return instance;
+        // Process-lifetime singleton; avoid releasing BSFixedString m_sceneName
+        // during DLL_PROCESS_DETACH after BSStringPool teardown.
+        static auto* instance = new NpcPreviewStage();
+        return *instance;
     }
 
     bool NpcPreviewStage::Initialize()
@@ -449,6 +575,7 @@ namespace Runtime
         const auto module = REX::FModule::GetExecutingModule();
         if (module.GetFileVersion() != REL::Version{ 1, 16, 244, 0 } ||
             !Util::AddressTable::Offset(kMenuPaperDollCtor.id()) ||
+            !Util::AddressTable::Offset(kMenuPaperDollUpdateClearColor.id()) ||
             !Util::AddressTable::Offset(kMenuPaperDollUpdate.id()) ||
             !Util::AddressTable::Offset(kCreateMenuActor.id()) ||
             !Util::AddressTable::Offset(kCopyPlayerInventory.id()) ||
@@ -457,6 +584,7 @@ namespace Runtime
             !Util::AddressTable::Offset(kActorFinalizeMenu3D.id()) ||
             !Util::AddressTable::Offset(kActorInitInventory.id()) ||
             !Util::AddressTable::Offset(kDrainQueuedEquips.id()) ||
+            !Util::AddressTable::Offset(kApplyObjectTemplate.id()) ||
             !Util::AddressTable::Offset(RE::ID::Actor::EquipItem.id()) ||
             !Util::AddressTable::Offset(RE::ID::ActorEquipManager::Singleton.id()) ||
             !Util::AddressTable::Offset(RE::ID::ActorEquipManager::UnequipObject.id()) ||
@@ -470,13 +598,14 @@ namespace Runtime
             return false;
         }
 
-        const bool hooksOk =
-            InstallChainedDetour<5>(kCreateMenuActor, &NpcPreviewStage::CreateMenuActorThunk, g_origCreateMenuActor) &&
-            InstallChainedDetour<5>(kCopyPlayerInventory, &NpcPreviewStage::CopyInventoryThunk, g_origCopyInventory) &&
-            InstallChainedDetour<5>(kActorInitFromNpc, &NpcPreviewStage::InitFromNpcThunk, g_origInitFromNpc) &&
-            InstallChainedDetour<7>(kShouldAttachRefInCell, &NpcPreviewStage::ShouldAttachRefInCellThunk, g_origShouldAttachRefInCell);
+        std::array<PreparedDetour, 4> detours{};
+        const bool preparedOk =
+            PrepareDetour<5>(kCreateMenuActor, &NpcPreviewStage::CreateMenuActorThunk, g_origCreateMenuActor, detours[0]) &&
+            PrepareDetour<5>(kCopyPlayerInventory, &NpcPreviewStage::CopyInventoryThunk, g_origCopyInventory, detours[1]) &&
+            PrepareDetour<5>(kActorInitFromNpc, &NpcPreviewStage::InitFromNpcThunk, g_origInitFromNpc, detours[2]) &&
+            PrepareDetour<7>(kShouldAttachRefInCell, &NpcPreviewStage::ShouldAttachRefInCellThunk, g_origShouldAttachRefInCell, detours[3]);
 
-        if (!hooksOk) {
+        if (!preparedOk || !CommitDetourBatch(detours)) {
             REX::WARN("[NpcPreviewStage] failed to install MenuPaperDoll preview detours; using 2D fallback");
             m_stageState.store(PreviewStageState::kUnavailable, std::memory_order_release);
             return false;
@@ -488,18 +617,32 @@ namespace Runtime
         return true;
     }
 
+    void NpcPreviewStage::OnWorldReset() noexcept
+    {
+        m_worldGeneration.fetch_add(1, std::memory_order_acq_rel);
+    }
+
+    void NpcPreviewStage::OnWorldLoadState(const bool a_loading) noexcept
+    {
+        m_worldLoading.store(a_loading, std::memory_order_release);
+    }
+
     void NpcPreviewStage::CreateMenuActorThunk(const std::uintptr_t a_doll)
     {
         const auto creating = g_hook.creatingDoll.load(std::memory_order_relaxed);
         if (creating == 0 || a_doll != creating) [[likely]] {
-            g_origCreateMenuActor(a_doll);
+            if (g_origCreateMenuActor) {
+                g_origCreateMenuActor(a_doll);
+            }
             return;
         }
 
         auto* player = RE::PlayerCharacter::GetSingleton();
         const auto targetNpc = g_hook.targetNpcPtr;
         if (!player || !targetNpc) {
-            g_origCreateMenuActor(a_doll);
+            if (g_origCreateMenuActor) {
+                g_origCreateMenuActor(a_doll);
+            }
             return;
         }
 
@@ -517,18 +660,24 @@ namespace Runtime
             baseSlot = savedBase;
         } };
 
-        g_origCreateMenuActor(a_doll);
+        if (g_origCreateMenuActor) {
+            g_origCreateMenuActor(a_doll);
+        }
     }
 
     void NpcPreviewStage::InitFromNpcThunk(const std::uintptr_t a_actor, const std::uintptr_t a_npc, const std::uint8_t a_arg3)
     {
         const auto createTid = g_hook.createThreadId.load(std::memory_order_relaxed);
         if (createTid == 0 || createTid != ::GetCurrentThreadId()) [[likely]] {
-            g_origInitFromNpc(a_actor, a_npc, a_arg3);
+            if (g_origInitFromNpc) {
+                g_origInitFromNpc(a_actor, a_npc, a_arg3);
+            }
             return;
         }
         if (g_hook.inInitFromNpc || !a_npc || a_npc != g_hook.targetNpcPtr || !a_actor) {
-            g_origInitFromNpc(a_actor, a_npc, a_arg3);
+            if (g_origInitFromNpc) {
+                g_origInitFromNpc(a_actor, a_npc, a_arg3);
+            }
             return;
         }
 
@@ -536,12 +685,14 @@ namespace Runtime
         const REX::TScopeExit clearReentry{ []() noexcept { g_hook.inInitFromNpc = false; } };
 
         g_hook.liveMenuActor.store(a_actor, std::memory_order_release);
-        g_origInitFromNpc(a_actor, a_npc, a_arg3);
+        if (g_origInitFromNpc) {
+            g_origInitFromNpc(a_actor, a_npc, a_arg3);
+        }
 
         const auto tplCount = MemberAt<std::uint32_t>(a_npc, kNpcTemplateCountOffset);
         if (tplCount > 0 && tplCount <= 64) {
             static REL::Relocation<bool (*)(std::uintptr_t, const void*, bool)> applyObjectTemplate{ kApplyObjectTemplate };
-            if (applyObjectTemplate(a_actor, nullptr, true)) {
+            if (applyObjectTemplate(a_actor, nullptr, true) && g_origInitFromNpc) {
                 g_origInitFromNpc(a_actor, a_npc, a_arg3);
             }
         }
@@ -553,7 +704,7 @@ namespace Runtime
         if (liveActor != 0 && a_refr == liveActor) [[unlikely]] {
             return true;
         }
-        return g_origShouldAttachRefInCell(a_cell, a_refr);
+        return g_origShouldAttachRefInCell ? g_origShouldAttachRefInCell(a_cell, a_refr) : false;
     }
 
     void NpcPreviewStage::CopyInventoryThunk(const std::uintptr_t a_doll)
@@ -561,7 +712,9 @@ namespace Runtime
         const auto createTid = g_hook.createThreadId.load(std::memory_order_relaxed);
         if (createTid == 0 || createTid != ::GetCurrentThreadId() ||
             a_doll != g_hook.creatingDoll.load(std::memory_order_relaxed)) [[likely]] {
-            g_origCopyInventory(a_doll);
+            if (g_origCopyInventory) {
+                g_origCopyInventory(a_doll);
+            }
             return;
         }
 
@@ -750,12 +903,13 @@ namespace Runtime
         }
     }
 
-    void NpcPreviewStage::DestroyDoll(RE::IMenu* a_menu)
+    void NpcPreviewStage::DestroyDoll(RE::IMenu* a_menu, const bool a_clearAttachedScenes)
     {
-        if (m_sceneAttached) {
-            RE::IMenu* targetMenu = (a_menu && a_menu == m_attachedMenu) ? a_menu : (!a_menu ? m_attachedMenu : nullptr);
-            if (targetMenu) {
-                ClearMenuScenes(targetMenu);
+        if (m_sceneAttached && a_clearAttachedScenes) {
+            // Only clear scenes on a caller-supplied live menu pointer matching m_attachedMenu;
+            // never dereference a stale m_attachedMenu pointer if a prior menu exited unexpectedly.
+            if (a_menu && a_menu == m_attachedMenu) {
+                ClearMenuScenes(a_menu);
             }
         }
         m_sceneAttached = false;
@@ -777,6 +931,7 @@ namespace Runtime
 
         g_hook.targetNpcPtr = 0;
         m_spawnedFormID = 0;
+        m_spawnedWorldGen = 0;
         m_lastDollState = 0xFF;
         m_state1Frames = 0;
         m_state2Frames = 0;
@@ -804,7 +959,8 @@ namespace Runtime
     void NpcPreviewStage::SpawnDoll(RE::IMenu* a_menu, const std::uint32_t a_npcFormID)
     {
         auto* player = RE::PlayerCharacter::GetSingleton();
-        if (!m_ready || !a_menu || a_npcFormID == 0 || !player || !player->parentCell) {
+        if (!m_ready || !a_menu || a_npcFormID == 0 || m_worldLoading.load(std::memory_order_acquire) ||
+            !player || !player->parentCell) {
             m_stageState.store(PreviewStageState::kUnavailable, std::memory_order_release);
             return;
         }
@@ -842,9 +998,9 @@ namespace Runtime
         static_assert(sizeof(RE::BSFixedString) == sizeof(void*));
         std::memcpy(&desc.name, &m_sceneName, sizeof(void*));
 
-        g_hook.targetNpcPtr = reinterpret_cast<std::uintptr_t>(npc);
         m_spawnedFormID = a_npcFormID;
         m_spawnedRevision = m_desiredRevision.load(std::memory_order_acquire);
+        m_spawnedWorldGen = m_worldGeneration.load(std::memory_order_acquire);
         m_failedFormID = 0;
         m_lastDollState = 0xFF;
         m_sceneAttached = false;
@@ -866,10 +1022,12 @@ namespace Runtime
         m_stageState.store(PreviewStageState::kLoading, std::memory_order_release);
 
         static REL::Relocation<void* (*)(void*, std::uintptr_t, void*, SceneDesc*, std::uint8_t)> dollCtor{ kMenuPaperDollCtor };
+        g_hook.targetNpcPtr = reinterpret_cast<std::uintptr_t>(npc);
         g_hook.creatingDoll.store(reinterpret_cast<std::uintptr_t>(mem), std::memory_order_release);
         {
             const REX::TScopeExit clearCreating{ []() noexcept {
                 g_hook.creatingDoll.store(0, std::memory_order_release);
+                g_hook.targetNpcPtr = 0;
             } };
             dollCtor(mem, doCellRecord, nullptr, &desc, 0);
         }
@@ -1025,7 +1183,17 @@ namespace Runtime
             return;
         }
         if (m_attachedMenu && m_attachedMenu != a_menu) {
-            DestroyDoll(nullptr);
+            DestroyDoll(nullptr, false);
+        }
+        if (m_worldLoading.load(std::memory_order_acquire)) {
+            if (m_doll != 0) {
+                DestroyDoll(a_menu);
+            }
+            m_stageState.store(PreviewStageState::kUnavailable, std::memory_order_release);
+            return;
+        }
+        if (m_doll != 0 && m_spawnedWorldGen != m_worldGeneration.load(std::memory_order_acquire)) {
+            DestroyDoll(a_menu);
         }
 
         auto* player = RE::PlayerCharacter::GetSingleton();
@@ -1114,12 +1282,22 @@ namespace Runtime
 
         static REL::Relocation<void (*)(std::uintptr_t)> dollUpdate{ kMenuPaperDollUpdate };
         if (preState == 0) {
+            auto* targetNpc = RE::TESForm::LookupByID<RE::TESNPC>(m_spawnedFormID);
+            if (!targetNpc) {
+                m_failedFormID = m_spawnedFormID;
+                m_failedRevision = m_spawnedRevision;
+                DestroyDoll(a_menu);
+                m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
+                return;
+            }
+            g_hook.targetNpcPtr = reinterpret_cast<std::uintptr_t>(targetNpc);
             g_hook.creatingDoll.store(m_doll, std::memory_order_release);
         }
         {
             const REX::TScopeExit clearCreating{ [&]() noexcept {
                 if (preState == 0) {
                     g_hook.creatingDoll.store(0, std::memory_order_release);
+                    g_hook.targetNpcPtr = 0;
                 }
             } };
             dollUpdate(m_doll);
@@ -1174,7 +1352,7 @@ namespace Runtime
                     rootChildren);
             }
             if (!m_hairRecoveryAttempted && m_state3Frames == kHairCheckFrame && menuActor && data3D) {
-                auto* npc = reinterpret_cast<RE::TESNPC*>(g_hook.targetNpcPtr);
+                auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(m_spawnedFormID);
                 if (NpcExpectsHair(npc)) {
                     std::string fgChildren;
                     if (!FaceGenNodeHasHairGeometry(data3D, fgChildren)) {

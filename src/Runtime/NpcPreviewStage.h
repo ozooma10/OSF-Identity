@@ -47,12 +47,16 @@ namespace Runtime
         // Immediately detaches the BSMenu3D::Scene from a_menu and destroys the live doll.
         void DetachAndClear(RE::IMenu* a_menu);
 
+        // World lifecycle notifications from FaceSaveGuard (may arrive off the UI thread).
+        void OnWorldReset() noexcept;
+        void OnWorldLoadState(bool a_loading) noexcept;
+
         [[nodiscard]] PreviewStageState State() const noexcept { return m_stageState.load(std::memory_order_acquire); }
         [[nodiscard]] std::uint32_t ActiveFormID() const noexcept { return m_desiredFormID.load(std::memory_order_acquire); }
 
     private:
         void SpawnDoll(RE::IMenu* a_menu, std::uint32_t a_npcFormID);
-        void DestroyDoll(RE::IMenu* a_menu);
+        void DestroyDoll(RE::IMenu* a_menu, bool a_clearAttachedScenes = true);
         void UpdateCameraFraming(std::uintptr_t a_sceneAddr, std::uintptr_t a_data3DAddr);
 
         static void CreateMenuActorThunk(std::uintptr_t a_doll);
@@ -68,6 +72,8 @@ namespace Runtime
         std::atomic<float> m_yawOffset{ 0.0f };
         std::atomic<float> m_pitchOffset{ 0.0f };
         std::atomic<float> m_zoomOffset{ 0.0f };
+        std::atomic<std::uint64_t> m_worldGeneration{ 0 };
+        std::atomic<bool> m_worldLoading{ false };
         std::atomic<PreviewStageState> m_stageState{ PreviewStageState::kUnavailable };
 
         // UI-thread-only live doll state
@@ -75,6 +81,7 @@ namespace Runtime
         std::uintptr_t m_doll{ 0 };
         std::uint32_t m_spawnedFormID{ 0 };
         std::uint64_t m_spawnedRevision{ 0 };
+        std::uint64_t m_spawnedWorldGen{ 0 };
         std::uint32_t m_failedFormID{ 0 };
         std::uint64_t m_failedRevision{ 0 };
         std::uint8_t m_lastDollState{ 0xFF };

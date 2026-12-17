@@ -17,7 +17,6 @@ namespace
         IDENTITY_SCOPE("startup.total", 0);
 
         UI::RegisterIdentityManagerMenu();
-        (void)Runtime::NpcPreviewStage::Get().Initialize();
         Integration::InstallSettingsMenuHandoff();
 
         const auto configPath = Config::DefaultManagerConfigPath();
@@ -108,6 +107,16 @@ namespace
             return;
         }
         if (a_message->type == SFSE::MessagingInterface::kPostLoad) {
+            // Install MenuPaperDoll preview detours single-threaded at kPostLoad,
+            // after all plugins' SFSE_PLUGIN_LOAD (so we chain cleanly over earlier
+            // detours like OSF Bestiary) and before data/cell worker threads start.
+            try {
+                (void)Runtime::NpcPreviewStage::Get().Initialize();
+            } catch (const std::exception& e) {
+                REX::ERROR("[NpcPreviewStage] exception during kPostLoad initialization: {}", e.what());
+            } catch (...) {
+                REX::ERROR("[NpcPreviewStage] unknown exception during kPostLoad initialization");
+            }
             Integration::InitSettingsBridge();
         } else if (a_message->type == SFSE::MessagingInterface::kPostPostDataLoad) {
             OnDataLoaded();
@@ -125,7 +134,7 @@ SFSE_PLUGIN_LOAD(const SFSE::LoadInterface* a_sfse)
     SFSE::Init(a_sfse, SFSE::InitInfo{
         .logLevel = kLogLevel,
         .trampoline = true,
-        .trampolineSize = 256
+        .trampolineSize = 512
     });
 #ifdef OSF_IDENTITY_PROFILE
     if (!IdentityPerf::Start()) return false;
