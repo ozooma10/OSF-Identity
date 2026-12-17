@@ -1,6 +1,7 @@
 # OSF Identity
 
 - The mod is unreleased. Prefer the cleanest current schema and runtime contract; do not add backward-compatibility aliases or migrations unless release status changes.
+- Commit completed changes as you go in small, logical, self-contained commits, staging only relevant files and reviewing each staged diff before committing. Push only when explicitly requested.
 
 ## Build and verification
 
