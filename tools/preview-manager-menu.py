@@ -247,6 +247,7 @@ package
             var options:Array = detail ? choices() : [];
             return {
                 changed: true, gamepad: gamepad, tab: currentTab, mode: currentMode,
+                previousTabKey: "Q", nextTabKey: "T", detailsKey: "B",
                 packFilterFriendly: filter, pendingChanges: pending,
                 flatTotal: source.length, flatOffset: offset, selectableCount: itemCount, rows: rows,
                 emptyTitle: "", emptySubtitle: "",

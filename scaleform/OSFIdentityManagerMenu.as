@@ -108,13 +108,20 @@ package
                     // keep keyboard Cancel only in offline preview builds to avoid cross-frame duplicates.
                     if (!CONFIG::previewMode) return;
                     name = "Cancel"; break;
-                case 81: // Q
                 case 219: // [
                     name = "LShoulder"; break;
-                case 69: // E
                 case 221: // ]
                     name = "RShoulder"; break;
-                case 84: // T toggles Technical details in detail view
+                // In live Starfield the player's VirtualController bindings deliver these via
+                // ProcessUserEvent. Offline preview builds stand in with the default keys.
+                case 81: // Q
+                    if (!CONFIG::previewMode) return;
+                    name = "LShoulder"; break;
+                case 84: // T
+                    if (!CONFIG::previewMode) return;
+                    name = "RShoulder"; break;
+                case 66: // B
+                    if (!CONFIG::previewMode) return;
                     name = "YButton"; break;
                 default:
                     return;

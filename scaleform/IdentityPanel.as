@@ -443,6 +443,12 @@ package
             return { clip: clip, text: text, glyph: glyph };
         }
 
+        // The player's current binding, read by native code. Empty when unbound.
+        private function boundKey(member:String):String
+        {
+            return state && state[member] ? String(state[member]).toUpperCase() : "";
+        }
+
         // Keyboard keys get the native outlined cap. Controller buttons are characters in
         // the game's button font, using the letters from its NameToTextMap.
         private function paintKey(key:Object, keyName:String, glyphChar:String):Number
@@ -457,6 +463,7 @@ package
                 return Math.ceil(key.glyph.textWidth) + 4;
             }
             IdentityStyle.setText(key.text, keyName);
+            if (!keyName.length) return 0;
             var w:Number = Math.max(34, Math.ceil(key.text.textWidth) + 22);
             key.text.width = w;
             IdentityStyle.centerLabel(key.text, 32);
@@ -471,7 +478,7 @@ package
             var active:int = state ? int(state.tab) : 0;
             var x:Number = LEFT;
             tabKeys[0].clip.x = x;
-            var keyW:Number = paintKey(tabKeys[0].key, "Q", "G");
+            var keyW:Number = paintKey(tabKeys[0].key, boundKey("previousTabKey"), "G");
             hitRect(tabKeys[0].clip, keyW, 32);
             x += keyW + 22;
             var g:Graphics = tabRule.graphics;
@@ -484,7 +491,7 @@ package
                 x += tabs[i].label.width + 28;
             }
             tabKeys[1].clip.x = x - 6;
-            hitRect(tabKeys[1].clip, paintKey(tabKeys[1].key, "E", "L"), 32);
+            hitRect(tabKeys[1].clip, paintKey(tabKeys[1].key, boundKey("nextTabKey"), "L"), 32);
         }
 
         private function placePrompt(slot:int, right:Number, text:String, keyName:String, glyphChar:String):Number
@@ -508,7 +515,7 @@ package
             var right:Number = RIGHT_EDGE;
             right = placePrompt(0, right, inDetail ? "BACK" : (filterName.length ? "SHOW ALL" : "CLOSE"), "ESC", "B");
             right = placePrompt(1, right, hasItems ? (inDetail ? "SELECT" : "OPEN") : "", "ENTER", "A");
-            right = placePrompt(2, right, inDetail ? "DETAILS" : "", "T", "D");
+            right = placePrompt(2, right, inDetail ? "DETAILS" : "", boundKey("detailsKey"), "D");
             right = placePrompt(3, right, gamepad ? "" : "ZOOM", "SCROLL", "");
             placePrompt(4, right, "ROTATE", "DRAG", "K");
 

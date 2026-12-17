@@ -6,6 +6,8 @@
 #include "Runtime/OverlayRuntime.h"
 #include "Util/Log.h"
 
+#include "RE/B/BSInputDeviceManager.h"
+#include "RE/C/ControlMap.h"
 #include "RE/G/GameMenuBase.h"
 #include "RE/I/IMenu.h"
 #include "RE/U/UI.h"
@@ -16,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <mutex>
+#include <string>
 #include <type_traits>
 
 namespace UI
@@ -67,11 +70,40 @@ namespace UI
             };
         }
 
-        bool IsKeyboardTabSwitchButton(const RE::ButtonEvent* a_event) noexcept
+        // Names of the keyboard keys bound to the menu's native shortcut events, for its prompts.
+        struct ShortcutKeyNames
         {
-            return a_event &&
-                a_event->deviceType == RE::InputEvent::DeviceType::kKeyboard &&
-                IsKeyboardTabSwitchKeyCode(a_event->idCode);
+            std::string previousTab;
+            std::string nextTab;
+            std::string details;
+        };
+
+        // Game thread only. Empty when the player has unbound the event.
+        std::string BoundKeyName(const char* a_event)
+        {
+            using Map = RE::ControlMap;
+            const auto* map = Map::GetSingleton();
+            const auto* devices = RE::BSInputDeviceManager::GetSingleton();
+            const auto* keyboard = devices ? devices->GetKeyboard() : nullptr;
+            if (!map || !keyboard) {
+                return {};
+            }
+            std::string alternate;
+            for (const auto& mapping : map->GetMappings(
+                     Map::InputContextID::kVirtualController, RE::InputEvent::DeviceType::kKeyboard)) {
+                if (mapping.bindingSlot == Map::BindingSlot::kUnbound || !(mapping.eventID == a_event)) {
+                    continue;
+                }
+                RE::BSFixedStringCS name;
+                if (!keyboard->GetKeyNameFromCode(mapping.keyCode, name) || name.empty()) {
+                    continue;
+                }
+                if (mapping.bindingSlot == Map::BindingSlot::kMain) {
+                    return name.c_str();
+                }
+                alternate = name.c_str();
+            }
+            return alternate;
         }
 
         class IdentityManagerMenu final : public RE::GameMenuBase
@@ -108,6 +140,7 @@ namespace UI
                 AddInputContext(InputContextID::kBasicMenuNav);
                 AddInputContext(InputContextID::kLeftThumbstick);
                 AddInputContext(InputContextID::kRightThumbstick);
+                // Supplies LShoulder/RShoulder (tabs) and YButton (details) on keyboard too.
                 AddInputContext(InputContextID::kVirtualController);
             }
 
@@ -211,38 +244,6 @@ namespace UI
                 return RE::GameMenuBase::ShouldHandleEvent(a_event);
             }
 
-            void OnButtonEvent(const RE::ButtonEvent* a_event) override
-            {
-                // BasicMenuNav maps keyboard E to Accept (and raw Activate forwards as Enter).
-                // Intercept keyboard Q/E natively so both switch tabs without activating items.
-                if (IsKeyboardTabSwitchButton(a_event)) {
-                    if (IsSessionWorldCurrent() &&
-                        a_event->value > 0.0f &&
-                        a_event->heldDownSecs == 0.0f) {
-                        try {
-                            const std::scoped_lock lock{ m_lock };
-                            m_viewModel.HandleCommand("toggleTab", "");
-                        } catch (...) {
-                            REX::ERROR("[IdentityManagerMenu] exception handling tab switch key");
-                        }
-                    }
-                    return;
-                }
-                RE::GameMenuBase::OnButtonEvent(a_event);
-            }
-
-            bool WantsMovieEventForward(const RE::InputEvent* a_event) override
-            {
-                // Never forward keyboard Q/E to Scaleform (down, repeat, or release):
-                // prevents duplicate tab toggles and blocks engine-synthesized Enter for E/Activate.
-                if (a_event &&
-                    a_event->eventType == RE::InputEvent::EventType::kButton &&
-                    IsKeyboardTabSwitchButton(static_cast<const RE::ButtonEvent*>(a_event))) {
-                    return false;
-                }
-                return RE::GameMenuBase::WantsMovieEventForward(a_event);
-            }
-
             void Call(const RE::Scaleform::GFx::FunctionHandler::Params& a_params) noexcept override
             {
                 using Value = RE::Scaleform::GFx::Value;
@@ -311,6 +312,7 @@ namespace UI
                         a_params.args[0].IsBoolean() && a_params.args[0].GetBoolean());
                     bool dirty = false;
                     ManagerViewSnapshot snap{};
+                    ShortcutKeyNames keyNames;
                     {
                         const std::scoped_lock lock{ m_lock };
                         const bool devChanged = m_deviceChanged.exchange(false, std::memory_order_acq_rel);
@@ -319,6 +321,7 @@ namespace UI
                         dirty = forceAll || devChanged || stgChanged || vmChanged;
                         if (dirty) {
                             snap = m_viewModel.BuildSnapshot();
+                            keyNames = m_keyNames;
                         }
                     }
 
@@ -341,6 +344,10 @@ namespace UI
                     const auto setText = [](Value& a_obj, const char* a_key, const std::string& a_val) {
                         a_obj.SetMember(a_key, Value(a_val.c_str()));
                     };
+
+                    setText(out, "previousTabKey", keyNames.previousTab);
+                    setText(out, "nextTabKey", keyNames.nextTab);
+                    setText(out, "detailsKey", keyNames.details);
 
                     out.SetMember("tab", Value(double(static_cast<std::uint8_t>(snap.tab))));
                     out.SetMember("mode", Value(double(static_cast<std::uint8_t>(snap.mode))));
@@ -460,6 +467,11 @@ namespace UI
                 std::uint32_t initialPreview = 0;
                 {
                     const std::scoped_lock lock{ m_lock };
+                    m_keyNames = {
+                        .previousTab = BoundKeyName("LShoulder"),
+                        .nextTab = BoundKeyName("RShoulder"),
+                        .details = BoundKeyName("YButton")
+                    };
                     m_viewModel.SetData(CaptureDataSource());
                     initialPreview = m_viewModel.BuildSnapshot().previewNpcFormID;
                 }
@@ -495,6 +507,7 @@ namespace UI
 
             std::mutex m_lock;
             ManagerViewModel m_viewModel;
+            ShortcutKeyNames m_keyNames;
             std::uint32_t m_lastSelectedPreviewID{ 0 };
             std::chrono::steady_clock::time_point m_lastTick{};
             bool m_hasLastTick{ false };
