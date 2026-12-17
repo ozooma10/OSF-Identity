@@ -343,6 +343,21 @@ namespace Runtime
         return true;
     }
 
+    void ReleaseRetainedFaceTextures(std::uint32_t id) noexcept
+    {
+        if (!InsideNativeDrain("release base face textures")) {
+            return;
+        }
+        const auto it = templateTextures.find(id);
+        if (it == templateTextures.end()) {
+            return;
+        }
+        for (auto* item : it->second) {
+            if (item) Virtual<void (*)(void*)>(item, 1)(item);
+        }
+        templateTextures.erase(it);
+    }
+
     void ReleaseAllRetainedFaceTextures() noexcept
     {
         if (!InsideNativeDrain("release face textures")) {

@@ -70,7 +70,76 @@ namespace Runtime
             slot.stage = layerCount ? Stage::Dormant : Stage::Ready;
         }
 
-        bool Observe(const Binding& actor, bool new3D = false)
+        // Replaces or inserts a configured base during a live switch.
+        // Returns true if this base owned the active compositor slot (caller must detach m_output).
+        bool ReplaceSlot(ID id, std::uintptr_t token, std::size_t layerCount)
+        {
+            const bool detachedActive = UnlinkAndClear(id);
+            auto& slot = slots[id];
+            slot = Slot{};
+            slot.token = token;
+            slot.layers = layerCount;
+            slot.stage = layerCount ? Stage::Dormant : Stage::Ready;
+            return detachedActive;
+        }
+
+        // Removes a configured base during a live revert-to-vanilla.
+        // Returns true if this base owned the active compositor slot (caller must detach m_output).
+        bool RemoveSlot(ID id)
+        {
+            const bool detachedActive = UnlinkAndClear(id);
+            slots.erase(id);
+            return detachedActive;
+        }
+
+        // Suspends dispatch and shifts active deadlines while a pausing modal menu is open.
+        void SetMenuSuspended(bool suspended, Clock::time_point now = Clock::now())
+        {
+            if (menuSuspended == suspended) {
+                return;
+            }
+            if (suspended) {
+                menuSuspended = true;
+                suspendedAt = now;
+                Cancel();
+                return;
+            }
+            const auto paused = now > suspendedAt ? (now - suspendedAt) : Clock::duration::zero();
+            if (paused > Clock::duration::zero()) {
+                for (auto& [id, slot] : slots) {
+                    static_cast<void>(id);
+                    if (slot.started != Clock::time_point{}) {
+                        slot.started += paused;
+                    }
+                    for (auto& req : slot.waiting) {
+                        if (req.started != Clock::time_point{}) req.started += paused;
+                        if (req.firstSeen != Clock::time_point{}) req.firstSeen += paused;
+                        if (req.nextSample != Clock::time_point{}) req.nextSample += paused;
+                    }
+                }
+            }
+            menuSuspended = false;
+        }
+
+        [[nodiscard]] bool MenuSuspended() const noexcept { return menuSuspended; }
+
+        [[nodiscard]] std::optional<Stage> StageOf(ID id) const noexcept
+        {
+            const auto it = slots.find(id);
+            return it != slots.end() ? std::optional<Stage>{ it->second.stage } : std::nullopt;
+        }
+
+        [[nodiscard]] std::unordered_map<ID, Stage> SnapshotStages() const
+        {
+            std::unordered_map<ID, Stage> out;
+            out.reserve(slots.size());
+            for (const auto& [id, slot] : slots) {
+                out.emplace(id, slot.stage);
+            }
+            return out;
+        }
+
+        bool Observe(const Binding& actor, bool new3D = false, bool forceRefresh = false)
         {
             auto it = slots.find(actor.configured);
             if (it == slots.end() || it->second.stage == Stage::Disabled) return false;
@@ -78,10 +147,12 @@ namespace Runtime
                 return deferred.insert_or_assign(actor.ref, actor).second;
             }
             auto& slot = it->second;
-            bool bindOnly = slot.stage == Stage::Ready && actor.configured == actor.base;
-            if (const auto seen = finished.find(actor.ref); seen != finished.end() && seen->second.actor == actor) {
-                if (seen->second.result != Result::Applied) return false;
-                bindOnly = true;
+            bool bindOnly = !forceRefresh && slot.stage == Stage::Ready && actor.configured == actor.base;
+            if (!forceRefresh) {
+                if (const auto seen = finished.find(actor.ref); seen != finished.end() && seen->second.actor == actor) {
+                    if (seen->second.result != Result::Applied) return false;
+                    bindOnly = true;
+                }
             }
             if (bindOnly && (!new3D || !slot.layers)) return false;
             if (inFlight && checking == actor) {
@@ -154,7 +225,7 @@ namespace Runtime
 
         bool Pending() const noexcept
         {
-            return !loading && (active || rebind.head || submit.head || ready.head);
+            return !loading && !menuSuspended && (active || rebind.head || submit.head || ready.head);
         }
 
         bool Dispatchable() const noexcept { return !inFlight && Pending(); }
@@ -182,7 +253,7 @@ namespace Runtime
         static constexpr auto batchBudget = std::chrono::microseconds{ 500 };
         std::optional<Step> ContinueReady(Result result, unsigned completed, Clock::duration elapsed, Clock::time_point now)
         {
-            if (completed >= maxBatch || elapsed >= batchBudget || loading || inFlight) return {};
+            if (completed >= maxBatch || elapsed >= batchBudget || loading || menuSuspended || inFlight) return {};
             if (active) {
                 // Submission may share this drain with a ready actor, never
                 // with its own poll. A ready actor on a later drain may be
@@ -208,7 +279,7 @@ namespace Runtime
 
         std::optional<Step> TakeReady(Clock::time_point now)
         {
-            if (loading || inFlight) return {};
+            if (loading || menuSuspended || inFlight) return {};
             // A slow compositor must not delay actors whose textures are ready.
             // Alternate with polling so a stream of spawns cannot starve it.
             ID id = active ? active : rebind.head;
@@ -235,6 +306,7 @@ namespace Runtime
             if (!Current(step)) return false;
             auto& slot = slots.at(step.id);
             inFlight = 0;
+            inFlightID = 0;
             switch (result) {
             case Result::Wait:
                 if (slot.stage == Stage::Publish) slot.barrierArmed = true;
@@ -303,7 +375,7 @@ namespace Runtime
         }
 
         // A refused post is not a compositor poll or an application attempt.
-        void Drop(const Step& step) noexcept { if (Current(step)) inFlight = 0; }
+        void Drop(const Step& step) noexcept { if (Current(step)) { inFlight = 0; inFlightID = 0; } }
 
         std::optional<Result> Outcome(const Binding& actor) const
         {
@@ -360,12 +432,13 @@ namespace Runtime
                 step.started = slot.waiting.front().started;
             }
             inFlight = step.serial;
+            inFlightID = id;
             checking = step.actor;
             observedAgain = false;
             return step;
         }
 
-        void Cancel() noexcept { ++generation; inFlight = 0; }
+        void Cancel() noexcept { ++generation; inFlight = 0; inFlightID = 0; }
         struct Request
         {
             Binding actor;
@@ -428,12 +501,57 @@ namespace Runtime
             slot.next = 0;
         }
 
+        void UnlinkFrom(Queue& queue, ID target) noexcept
+        {
+            if (!queue.head) return;
+            if (queue.head == target) {
+                Pop(queue, slots.at(target));
+                return;
+            }
+            ID prev = queue.head;
+            ID curr = slots.at(prev).next;
+            while (curr) {
+                if (curr == target) {
+                    auto& slot = slots.at(curr);
+                    slots.at(prev).next = slot.next;
+                    if (queue.tail == curr) queue.tail = prev;
+                    slot.next = 0;
+                    return;
+                }
+                prev = curr;
+                curr = slots.at(curr).next;
+            }
+        }
+
+        bool UnlinkAndClear(ID id)
+        {
+            bool detachedActive = false;
+            if (slots.contains(id)) {
+                UnlinkFrom(ready, id);
+                UnlinkFrom(submit, id);
+                UnlinkFrom(rebind, id);
+                if (active == id) {
+                    active = 0;
+                    detachedActive = true;
+                }
+                if (inFlight && (inFlightID == id || checking.configured == id)) {
+                    Cancel();
+                } else if (detachedActive && inFlight) {
+                    Cancel();
+                }
+            }
+            std::erase_if(finished, [id](const auto& pair) { return pair.second.actor.configured == id; });
+            std::erase_if(deferred, [id](const auto& pair) { return pair.second.configured == id; });
+            return detachedActive;
+        }
+
         std::unordered_map<ID, Slot> slots;
         std::unordered_map<ID, Binding> deferred;
         std::unordered_map<ID, Receipt> finished;
         Binding checking{};
         std::uint64_t sequence{}, inFlight{}, generation{};
-        ID active{};
-        bool observedAgain{}, servedReady{}, loading{};
+        ID active{}, inFlightID{};
+        Clock::time_point suspendedAt{};
+        bool observedAgain{}, servedReady{}, loading{}, menuSuspended{};
     };
 }

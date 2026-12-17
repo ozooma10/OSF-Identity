@@ -1,0 +1,888 @@
+#include "NpcPreviewStage.h"
+
+#include "Util/AddressTable.h"
+#include "Util/Log.h"
+
+#include "RE/A/Actor.h"
+#include "RE/I/IMenu.h"
+#include "RE/M/MemoryManager.h"
+#include "RE/N/NiAVObject.h"
+#include "RE/N/NiCamera.h"
+#include "RE/N/NiNode.h"
+#include "RE/P/PlayerCharacter.h"
+#include "RE/T/TESForm.h"
+#include "RE/T/TESNPC.h"
+#include "RE/T/TESObjectREFR.h"
+#include "REL/ASM.h"
+#include "REL/Relocation.h"
+#include "REX/TScopeExit.h"
+
+#include <Windows.h>
+#undef near
+#undef far
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <numbers>
+
+namespace Runtime
+{
+    namespace
+    {
+        // Starfield 1.16.244 (Address Library v21) MenuPaperDoll & BSMenu3D anchors
+        // (matching OSF RE module ui.menu3d_paperdoll and OSF Bestiary CreatureStage).
+        constexpr REL::ID kMenuPaperDollCtor{ 91208 };
+        constexpr REL::ID kMenuPaperDollUpdateClearColor{ 91212 };
+        constexpr REL::ID kMenuPaperDollUpdate{ 91213 };
+        constexpr REL::ID kCreateMenuActor{ 91215 };
+        constexpr REL::ID kCopyPlayerInventory{ 91216 };
+        constexpr REL::ID kActorInitFromNpc{ 100449 };
+        constexpr REL::ID kShouldAttachRefInCell{ 62690 };
+        constexpr REL::ID kActorFinalizeMenu3D{ 1015336 };
+        constexpr REL::ID kApplyObjectTemplate{ 41662 };
+        constexpr REL::ID kIMenuPushScene{ 44195 };
+        constexpr REL::ID kIMenuClearScenes{ 91357 };
+        constexpr REL::ID kSceneState3Refresh{ 130596 };
+        constexpr REL::ID kDORecordContainerPaperDollCell{ 909458 };
+
+        template <class T>
+        [[nodiscard]] inline T& MemberAt(void* a_base, const std::ptrdiff_t a_offset) noexcept
+        {
+            return *reinterpret_cast<T*>(static_cast<std::byte*>(a_base) + a_offset);
+        }
+
+        template <class T>
+        [[nodiscard]] inline const T& MemberAt(const void* a_base, const std::ptrdiff_t a_offset) noexcept
+        {
+            return *reinterpret_cast<const T*>(static_cast<const std::byte*>(a_base) + a_offset);
+        }
+
+        template <class T>
+        [[nodiscard]] inline T& MemberAt(const std::uintptr_t a_base, const std::ptrdiff_t a_offset) noexcept
+        {
+            return *reinterpret_cast<T*>(a_base + static_cast<std::uintptr_t>(a_offset));
+        }
+
+        // Chain-safe entry detour: if another mod (e.g. OSF Bestiary) already placed a 5-byte E9 JMP
+        // at the function entry, chain directly to its target instead of copying a broken rel32.
+        template <std::size_t StolenBytes, class FnPtr>
+        bool InstallChainedDetour(const REL::ID a_targetID, FnPtr a_thunk, FnPtr& a_origOut)
+        {
+            static_assert(StolenBytes >= 5);
+            const auto targetAddr = a_targetID.address();
+            if (!targetAddr) {
+                return false;
+            }
+
+            const auto* bytes = reinterpret_cast<const std::uint8_t*>(targetAddr);
+            if (bytes[0] == 0xE9) {
+                std::int32_t rel32 = 0;
+                std::memcpy(&rel32, bytes + 1, sizeof(rel32));
+                const auto chainedTarget = static_cast<std::uintptr_t>(
+                    static_cast<std::intptr_t>(targetAddr + 5) + rel32);
+                a_origOut = reinterpret_cast<FnPtr>(chainedTarget);
+            } else {
+                auto& trampoline = REL::GetTrampoline();
+                auto* gateway = static_cast<std::byte*>(trampoline.allocate(StolenBytes + sizeof(REL::ASM::JMP14)));
+                if (!gateway) {
+                    return false;
+                }
+                std::memcpy(gateway, bytes, StolenBytes);
+                const REL::ASM::JMP14 jumpBack{ targetAddr + StolenBytes };
+                std::memcpy(gateway + StolenBytes, &jumpBack, sizeof(jumpBack));
+                a_origOut = reinterpret_cast<FnPtr>(gateway);
+            }
+
+            std::atomic_thread_fence(std::memory_order_release);
+            REL::Relocation<std::uintptr_t>{ targetAddr }.write_jmp<5>(a_thunk);
+            return true;
+        }
+
+        struct BSMenu3DSceneView
+        {
+            std::byte pad00[0x18];
+            RE::NiCamera* camera;       // 18
+            std::byte pad20[0x08];
+            std::uint32_t handle;       // 28
+            std::byte pad2C[0x08];
+            std::uint8_t compositeFlag; // 34
+        };
+        static_assert(offsetof(BSMenu3DSceneView, camera) == 0x18);
+        static_assert(offsetof(BSMenu3DSceneView, compositeFlag) == 0x34);
+
+        struct MenuPaperDollView
+        {
+            std::byte pad00[0x60];
+            BSMenu3DSceneView* scene;  // 60
+            std::byte pad68[0x48];
+            RE::Actor* menuActor;      // B0
+            std::byte padB8[0x0C];
+            std::uint8_t state;        // C4
+            std::byte padC5[0xBB];
+            float rotation;            // 180
+        };
+        static_assert(offsetof(MenuPaperDollView, scene) == 0x60);
+        static_assert(offsetof(MenuPaperDollView, menuActor) == 0xB0);
+        static_assert(offsetof(MenuPaperDollView, state) == 0xC4);
+        static_assert(offsetof(MenuPaperDollView, rotation) == 0x180);
+
+        struct SceneDesc
+        {
+            float unk0{ 1.0f };
+            float fovParam{ 0.0f };
+            const void* name{ nullptr }; // BSFixedString::_data entry pointer, NOT c_str()
+            std::uint32_t colorKey{ 0xFFFFFF };
+            std::uint32_t unk14{ 0 };
+        };
+        static_assert(sizeof(SceneDesc) == 0x18);
+
+        struct alignas(0x10) RawNiUpdateData
+        {
+            float time{ 0.0f };
+            std::uint32_t pad04{ 0 };
+            RE::NiCamera* camera{ nullptr };
+            std::byte pad10[0x28]{};
+            std::uint32_t flags{ 1 };
+            std::uint32_t pad3C{ 0 };
+            std::byte pad40[0x20]{};
+        };
+        static_assert(sizeof(RawNiUpdateData) == 0x60);
+
+        constexpr std::size_t kDollObjectSize = 0x1B0;
+        constexpr std::ptrdiff_t kIMenuScenesOffset = 0x98;
+        constexpr std::ptrdiff_t kActorLoadStateByteOffset = 0xFC;
+        constexpr std::ptrdiff_t kNpcTemplateCountOffset = 0x70;
+
+        // Right-side 3D portrait aperture matching IdentityPanel.as:
+        // Left sidebar occupies [0..692], 3D stage occupies [692..1920] x [0..1080].
+        constexpr float kStageW = 1920.0f;
+        constexpr float kStageH = 1080.0f;
+        constexpr float kStageAspect = kStageW / kStageH;
+        constexpr float kApertureX0 = 720.0f;
+        constexpr float kApertureY0 = 54.0f;
+        constexpr float kApertureW = 1172.0f;
+        constexpr float kApertureH = 972.0f;
+        constexpr float kApertureCenterU = (kApertureX0 + kApertureW * 0.5f) / kStageW;
+        constexpr float kApertureCenterV = (kApertureY0 + kApertureH * 0.5f) / kStageH;
+        constexpr float kApertureFracW = kApertureW / kStageW;
+        constexpr float kApertureFracH = kApertureH / kStageH;
+
+        constexpr std::uint64_t kSwitchDebounceMs = 120;
+        constexpr std::uint32_t kMaxLoadWaitFrames = 360;
+        constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
+        constexpr float kInitialPortraitYaw = 0.14f;
+        constexpr float kBasePitchRad = -0.04f;
+        constexpr float kMinPitchRad = -0.55f;
+        constexpr float kMaxPitchRad = 0.45f;
+        constexpr float kMinPitchOffset = kMinPitchRad - kBasePitchRad;
+        constexpr float kMaxPitchOffset = kMaxPitchRad - kBasePitchRad;
+        constexpr float kPortraitFillRatio = 1.05f;
+
+        using DollVoidFn = void (*)(std::uintptr_t);
+        using InitFromNpcFn = void (*)(std::uintptr_t, std::uintptr_t, std::uint8_t);
+        using ShouldAttachRefFn = bool (*)(std::uintptr_t, std::uintptr_t);
+
+        DollVoidFn g_origCreateMenuActor{ nullptr };
+        DollVoidFn g_origCopyInventory{ nullptr };
+        InitFromNpcFn g_origInitFromNpc{ nullptr };
+        ShouldAttachRefFn g_origShouldAttachRefInCell{ nullptr };
+
+        struct alignas(64) HookState
+        {
+            std::atomic<std::uintptr_t> liveMenuActor{ 0 };
+            std::atomic<std::uintptr_t> creatingDoll{ 0 };
+            std::atomic<std::uint32_t> createThreadId{ 0 };
+            std::uintptr_t targetNpcPtr{ 0 };
+            bool inInitFromNpc{ false };
+        };
+        HookState g_hook{};
+
+        [[nodiscard]] float WrapRadians(float a_rad) noexcept
+        {
+            a_rad = std::fmod(a_rad, kTwoPi);
+            return a_rad < 0.0f ? (a_rad + kTwoPi) : a_rad;
+        }
+
+        [[nodiscard]] RE::NiAVObject* GetRefData3D(const RE::TESObjectREFR* a_refr) noexcept
+        {
+            if (!a_refr) return nullptr;
+            const auto* loaded = MemberAt<const RE::LOADED_REF_DATA*>(a_refr, offsetof(RE::TESObjectREFR, loadedData));
+            return loaded ? loaded->data3D.get() : nullptr;
+        }
+
+        [[nodiscard]] RE::NiPoint3 Normalize(const RE::NiPoint3& a_v, const RE::NiPoint3& a_fallback) noexcept
+        {
+            const float lenSq = a_v.x * a_v.x + a_v.y * a_v.y + a_v.z * a_v.z;
+            if (!(lenSq > 1e-8f) || !std::isfinite(lenSq)) return a_fallback;
+            const float inv = 1.0f / std::sqrt(lenSq);
+            return { a_v.x * inv, a_v.y * inv, a_v.z * inv };
+        }
+
+        [[nodiscard]] RE::NiPoint3 Cross(const RE::NiPoint3& a_a, const RE::NiPoint3& a_b) noexcept
+        {
+            return {
+                a_a.y * a_b.z - a_a.z * a_b.y,
+                a_a.z * a_b.x - a_a.x * a_b.z,
+                a_a.x * a_b.y - a_a.y * a_b.x
+            };
+        }
+
+        [[nodiscard]] float Dot(const RE::NiPoint3& a_a, const RE::NiPoint3& a_b) noexcept
+        {
+            return a_a.x * a_b.x + a_a.y * a_b.y + a_a.z * a_b.z;
+        }
+
+        [[nodiscard]] bool IsFinitePoint(const RE::NiPoint3& a_p) noexcept
+        {
+            return std::isfinite(a_p.x) && std::isfinite(a_p.y) && std::isfinite(a_p.z);
+        }
+
+        void PropagateNiObjectTransform(RE::NiAVObject* a_obj, RE::NiCamera* a_camera) noexcept
+        {
+            if (!a_obj) return;
+            RawNiUpdateData upd{};
+            upd.camera = a_camera;
+            upd.flags = 1;
+            const auto vtbl = MemberAt<std::uintptr_t>(a_obj, 0x00);
+            if (!vtbl) return;
+            using UpdateFn = void (*)(RE::NiAVObject*, RawNiUpdateData*);
+            if (const auto updateWorldData = MemberAt<UpdateFn>(vtbl, 0x278)) {
+                updateWorldData(a_obj, &upd);
+            }
+            if (const auto updateNode = MemberAt<UpdateFn>(vtbl, 0x248)) {
+                updateNode(a_obj, &upd);
+            }
+        }
+
+        // Frame human/humanoid NPCs on a clean head-and-shoulders bust portrait by anchoring on
+        // the skeleton head/neck node, with graceful fallback to upper worldBound.
+        [[nodiscard]] bool ComputePortraitAnchor(RE::NiAVObject* a_root, RE::NiPoint3& a_outCenter, float& a_outRadius) noexcept
+        {
+            if (!a_root) return false;
+            if (auto* head = a_root->GetObjectByName(RE::BSFixedString("C_Head"))) {
+                const auto& pos = head->world.translate;
+                if (IsFinitePoint(pos)) {
+                    a_outCenter = { pos.x, pos.y, pos.z - 0.14f };
+                    a_outRadius = 0.44f;
+                    return true;
+                }
+            }
+            if (auto* neck = a_root->GetObjectByName(RE::BSFixedString("C_Neck"))) {
+                const auto& pos = neck->world.translate;
+                if (IsFinitePoint(pos)) {
+                    a_outCenter = { pos.x, pos.y, pos.z - 0.04f };
+                    a_outRadius = 0.46f;
+                    return true;
+                }
+            }
+            const auto rb = a_root->worldBound;
+            if (IsFinitePoint(rb.center) && std::isfinite(rb.radius) && rb.radius >= 0.12f && rb.radius <= 12.0f) {
+                a_outCenter = { rb.center.x, rb.center.y, rb.center.z + rb.radius * 0.36f };
+                a_outRadius = std::clamp(rb.radius * 0.52f, 0.36f, 2.5f);
+                return true;
+            }
+            return false;
+        }
+
+        void ClearMenuScenes(RE::IMenu* a_menu)
+        {
+            static REL::Relocation<void (*)(std::uintptr_t)> clearScenes{ kIMenuClearScenes };
+            clearScenes(reinterpret_cast<std::uintptr_t>(a_menu) + kIMenuScenesOffset);
+        }
+
+        void PushMenuScene(RE::IMenu* a_menu, const std::uintptr_t a_sceneSharedPtrAddr)
+        {
+            static REL::Relocation<void (*)(std::uintptr_t, std::uintptr_t)> pushScene{ kIMenuPushScene };
+            pushScene(reinterpret_cast<std::uintptr_t>(a_menu) + kIMenuScenesOffset, a_sceneSharedPtrAddr);
+        }
+
+        void RefreshMenuScene(BSMenu3DSceneView* a_scene)
+        {
+            static REL::Relocation<void (*)(BSMenu3DSceneView*)> refresh{ kSceneState3Refresh };
+            refresh(a_scene);
+        }
+    }
+
+    NpcPreviewStage& NpcPreviewStage::Get() noexcept
+    {
+        static NpcPreviewStage instance;
+        return instance;
+    }
+
+    bool NpcPreviewStage::Initialize()
+    {
+        if (m_ready) {
+            return true;
+        }
+
+        const auto module = REX::FModule::GetExecutingModule();
+        if (module.GetFileVersion() != REL::Version{ 1, 16, 244, 0 } ||
+            !Util::AddressTable::Offset(kMenuPaperDollCtor.id()) ||
+            !Util::AddressTable::Offset(kMenuPaperDollUpdate.id()) ||
+            !Util::AddressTable::Offset(kCreateMenuActor.id()) ||
+            !Util::AddressTable::Offset(kCopyPlayerInventory.id()) ||
+            !Util::AddressTable::Offset(kActorInitFromNpc.id()) ||
+            !Util::AddressTable::Offset(kShouldAttachRefInCell.id()) ||
+            !Util::AddressTable::Offset(kActorFinalizeMenu3D.id()) ||
+            !Util::AddressTable::Offset(kIMenuPushScene.id()) ||
+            !Util::AddressTable::Offset(kIMenuClearScenes.id()) ||
+            !Util::AddressTable::Offset(kSceneState3Refresh.id()) ||
+            !Util::AddressTable::Offset(kDORecordContainerPaperDollCell.id())) {
+            REX::WARN("[NpcPreviewStage] 3D preview bindings unverified on this runtime; using 2D fallback");
+            m_stageState.store(PreviewStageState::kUnavailable, std::memory_order_release);
+            return false;
+        }
+
+        const bool hooksOk =
+            InstallChainedDetour<5>(kCreateMenuActor, &NpcPreviewStage::CreateMenuActorThunk, g_origCreateMenuActor) &&
+            InstallChainedDetour<5>(kCopyPlayerInventory, &NpcPreviewStage::CopyInventoryThunk, g_origCopyInventory) &&
+            InstallChainedDetour<5>(kActorInitFromNpc, &NpcPreviewStage::InitFromNpcThunk, g_origInitFromNpc) &&
+            InstallChainedDetour<7>(kShouldAttachRefInCell, &NpcPreviewStage::ShouldAttachRefInCellThunk, g_origShouldAttachRefInCell);
+
+        if (!hooksOk) {
+            REX::WARN("[NpcPreviewStage] failed to install MenuPaperDoll preview detours; using 2D fallback");
+            m_stageState.store(PreviewStageState::kUnavailable, std::memory_order_release);
+            return false;
+        }
+
+        m_ready = true;
+        m_stageState.store(PreviewStageState::kIdle, std::memory_order_release);
+        REX::INFO("[NpcPreviewStage] 1.16.244 live 3D NPC portrait stage ready");
+        return true;
+    }
+
+    void NpcPreviewStage::CreateMenuActorThunk(const std::uintptr_t a_doll)
+    {
+        const auto creating = g_hook.creatingDoll.load(std::memory_order_relaxed);
+        if (creating == 0 || a_doll != creating) [[likely]] {
+            g_origCreateMenuActor(a_doll);
+            return;
+        }
+
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        const auto targetNpc = g_hook.targetNpcPtr;
+        if (!player || !targetNpc) {
+            g_origCreateMenuActor(a_doll);
+            return;
+        }
+
+        auto& baseSlot = MemberAt<std::uintptr_t>(
+            player,
+            offsetof(RE::TESObjectREFR, data) + offsetof(RE::OBJ_REFR, objectReference));
+        const auto savedBase = baseSlot;
+        g_hook.inInitFromNpc = false;
+        baseSlot = targetNpc;
+        g_hook.createThreadId.store(::GetCurrentThreadId(), std::memory_order_release);
+
+        const REX::TScopeExit restoreBase{ [&]() noexcept {
+            g_hook.createThreadId.store(0, std::memory_order_release);
+            g_hook.inInitFromNpc = false;
+            baseSlot = savedBase;
+        } };
+
+        g_origCreateMenuActor(a_doll);
+    }
+
+    void NpcPreviewStage::InitFromNpcThunk(const std::uintptr_t a_actor, const std::uintptr_t a_npc, const std::uint8_t a_arg3)
+    {
+        const auto createTid = g_hook.createThreadId.load(std::memory_order_relaxed);
+        if (createTid == 0 || createTid != ::GetCurrentThreadId()) [[likely]] {
+            g_origInitFromNpc(a_actor, a_npc, a_arg3);
+            return;
+        }
+        if (g_hook.inInitFromNpc || !a_npc || a_npc != g_hook.targetNpcPtr || !a_actor) {
+            g_origInitFromNpc(a_actor, a_npc, a_arg3);
+            return;
+        }
+
+        g_hook.inInitFromNpc = true;
+        const REX::TScopeExit clearReentry{ []() noexcept { g_hook.inInitFromNpc = false; } };
+
+        g_hook.liveMenuActor.store(a_actor, std::memory_order_release);
+        g_origInitFromNpc(a_actor, a_npc, a_arg3);
+
+        const auto tplCount = MemberAt<std::uint32_t>(a_npc, kNpcTemplateCountOffset);
+        if (tplCount > 0 && tplCount <= 64) {
+            static REL::Relocation<bool (*)(std::uintptr_t, const void*, bool)> applyObjectTemplate{ kApplyObjectTemplate };
+            if (applyObjectTemplate(a_actor, nullptr, true)) {
+                g_origInitFromNpc(a_actor, a_npc, a_arg3);
+            }
+        }
+    }
+
+    bool NpcPreviewStage::ShouldAttachRefInCellThunk(const std::uintptr_t a_cell, const std::uintptr_t a_refr)
+    {
+        const auto liveActor = g_hook.liveMenuActor.load(std::memory_order_relaxed);
+        if (liveActor != 0 && a_refr == liveActor) [[unlikely]] {
+            return true;
+        }
+        return g_origShouldAttachRefInCell(a_cell, a_refr);
+    }
+
+    void NpcPreviewStage::CopyInventoryThunk(const std::uintptr_t a_doll)
+    {
+        const auto createTid = g_hook.createThreadId.load(std::memory_order_relaxed);
+        if (createTid == 0 || createTid != ::GetCurrentThreadId() ||
+            a_doll != g_hook.creatingDoll.load(std::memory_order_relaxed)) [[likely]] {
+            g_origCopyInventory(a_doll);
+            return;
+        }
+
+        const auto* doll = reinterpret_cast<const MenuPaperDollView*>(a_doll);
+        const auto* menuActor = doll->menuActor;
+        if (!menuActor) {
+            return;
+        }
+        g_hook.liveMenuActor.store(reinterpret_cast<std::uintptr_t>(menuActor), std::memory_order_release);
+
+        // Keep the NPC's own default outfit instead of copying the player's spacesuit/helmet.
+        static REL::Relocation<void (*)(const RE::Actor*, std::uint8_t)> actorFinalize{ kActorFinalizeMenu3D };
+        actorFinalize(menuActor, 1);
+    }
+
+    void NpcPreviewStage::SelectNpc(const std::uint32_t a_npcFormID, const bool a_forceReload)
+    {
+        if (!m_ready || a_npcFormID == 0) {
+            Clear();
+            return;
+        }
+
+        const auto prev = m_desiredFormID.exchange(a_npcFormID, std::memory_order_acq_rel);
+        if (prev != a_npcFormID || a_forceReload) {
+            if (prev != a_npcFormID) {
+                m_yawOffset.store(0.0f, std::memory_order_release);
+                m_pitchOffset.store(0.0f, std::memory_order_release);
+                m_zoomOffset.store(0.0f, std::memory_order_release);
+            }
+            m_desiredRevision.fetch_add(1, std::memory_order_acq_rel);
+            m_selectTickMs.store(::GetTickCount64(), std::memory_order_release);
+            m_stageState.store(PreviewStageState::kLoading, std::memory_order_release);
+        }
+    }
+
+    void NpcPreviewStage::ApplyOrbitDelta(const float a_deltaYaw, const float a_deltaPitch, const float a_deltaZoom)
+    {
+        if (std::isfinite(a_deltaYaw) && std::abs(a_deltaYaw) > 1e-5f) {
+            const float next = WrapRadians(m_yawOffset.load(std::memory_order_relaxed) + a_deltaYaw);
+            m_yawOffset.store(next, std::memory_order_release);
+        }
+        if (std::isfinite(a_deltaPitch) && std::abs(a_deltaPitch) > 1e-5f) {
+            const float next = std::clamp(
+                m_pitchOffset.load(std::memory_order_relaxed) + a_deltaPitch,
+                kMinPitchOffset,
+                kMaxPitchOffset);
+            m_pitchOffset.store(next, std::memory_order_release);
+        }
+        if (std::isfinite(a_deltaZoom) && std::abs(a_deltaZoom) > 1e-5f) {
+            // Negative zooms out toward full body; positive zooms in close on the face.
+            const float next = std::clamp(
+                m_zoomOffset.load(std::memory_order_relaxed) + a_deltaZoom,
+                -1.35f,
+                0.85f);
+            m_zoomOffset.store(next, std::memory_order_release);
+        }
+    }
+
+    void NpcPreviewStage::ResetView()
+    {
+        m_yawOffset.store(0.0f, std::memory_order_release);
+        m_pitchOffset.store(0.0f, std::memory_order_release);
+        m_zoomOffset.store(0.0f, std::memory_order_release);
+    }
+
+    void NpcPreviewStage::Clear()
+    {
+        m_desiredFormID.store(0, std::memory_order_release);
+        m_yawOffset.store(0.0f, std::memory_order_release);
+        m_pitchOffset.store(0.0f, std::memory_order_release);
+        m_zoomOffset.store(0.0f, std::memory_order_release);
+        if (m_ready) {
+            m_stageState.store(PreviewStageState::kIdle, std::memory_order_release);
+        }
+    }
+
+    void NpcPreviewStage::DestroyDoll(RE::IMenu* a_menu)
+    {
+        if (m_sceneAttached) {
+            RE::IMenu* targetMenu = (a_menu && a_menu == m_attachedMenu) ? a_menu : (!a_menu ? m_attachedMenu : nullptr);
+            if (targetMenu) {
+                ClearMenuScenes(targetMenu);
+            }
+        }
+        m_sceneAttached = false;
+        m_attachedMenu = nullptr;
+
+        if (m_doll != 0) {
+            const auto doll = m_doll;
+            m_doll = 0;
+            g_hook.creatingDoll.store(0, std::memory_order_release);
+            g_hook.liveMenuActor.store(0, std::memory_order_release);
+            g_hook.createThreadId.store(0, std::memory_order_release);
+            g_hook.inInitFromNpc = false;
+            if (const auto vtbl = MemberAt<std::uintptr_t>(doll, 0x00)) {
+                if (const auto dtor = MemberAt<void* (*)(std::uintptr_t, std::uint32_t)>(vtbl, 0x00)) {
+                    dtor(doll, 1);
+                }
+            }
+        }
+
+        g_hook.targetNpcPtr = 0;
+        m_spawnedFormID = 0;
+        m_lastDollState = 0xFF;
+        m_state1Frames = 0;
+        m_state2Frames = 0;
+        m_state2TotalFrames = 0;
+        m_state3Frames = 0;
+        m_nudgedState2 = false;
+        m_capturedDefaultCam = false;
+        m_hasLatchedAnchor = false;
+        m_cameraApplied = false;
+        m_cachedPitch = 0.0f;
+        m_cachedZoom = 0.0f;
+        m_cachedZoomScale = 1.0f;
+        m_cachedTanHalfX = 0.0f;
+        m_cachedTanHalfY = 0.0f;
+        m_appliedNear = 0.0f;
+        m_sceneName = RE::BSFixedString{};
+    }
+
+    void NpcPreviewStage::SpawnDoll(RE::IMenu* a_menu, const std::uint32_t a_npcFormID)
+    {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!m_ready || !a_menu || a_npcFormID == 0 || !player || !player->parentCell) {
+            m_stageState.store(PreviewStageState::kUnavailable, std::memory_order_release);
+            return;
+        }
+
+        auto* form = RE::TESForm::LookupByID(a_npcFormID);
+        auto* npc = form ? form->As<RE::TESNPC>() : nullptr;
+        if (!npc) {
+            m_failedFormID = a_npcFormID;
+            m_failedRevision = m_desiredRevision.load(std::memory_order_acquire);
+            m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
+            return;
+        }
+
+        const auto doCellRecord = kDORecordContainerPaperDollCell.address();
+        const auto* cell = MemberAt<const RE::TESForm*>(doCellRecord, 0x48);
+        if (!cell || cell->GetFormType() != RE::FormType::kCELL) {
+            m_failedFormID = a_npcFormID;
+            m_failedRevision = m_desiredRevision.load(std::memory_order_acquire);
+            m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
+            return;
+        }
+
+        auto* memMgr = RE::MemoryManager::GetSingleton();
+        void* mem = memMgr ? memMgr->Allocate(kDollObjectSize, 0x10, false) : nullptr;
+        if (!mem) {
+            m_failedFormID = a_npcFormID;
+            m_failedRevision = m_desiredRevision.load(std::memory_order_acquire);
+            m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
+            return;
+        }
+        std::memset(mem, 0, kDollObjectSize);
+
+        m_sceneName = "OSFIdentity3D";
+        SceneDesc desc{};
+        static_assert(sizeof(RE::BSFixedString) == sizeof(void*));
+        std::memcpy(&desc.name, &m_sceneName, sizeof(void*));
+
+        g_hook.targetNpcPtr = reinterpret_cast<std::uintptr_t>(npc);
+        m_spawnedFormID = a_npcFormID;
+        m_spawnedRevision = m_desiredRevision.load(std::memory_order_acquire);
+        m_failedFormID = 0;
+        m_lastDollState = 0xFF;
+        m_sceneAttached = false;
+        m_attachedMenu = a_menu;
+        m_state1Frames = 0;
+        m_state2Frames = 0;
+        m_state2TotalFrames = 0;
+        m_state3Frames = 0;
+        m_nudgedState2 = false;
+        m_capturedDefaultCam = false;
+        m_hasLatchedAnchor = false;
+        m_cameraApplied = false;
+        m_stageState.store(PreviewStageState::kLoading, std::memory_order_release);
+
+        static REL::Relocation<void* (*)(void*, std::uintptr_t, void*, SceneDesc*, std::uint8_t)> dollCtor{ kMenuPaperDollCtor };
+        g_hook.creatingDoll.store(reinterpret_cast<std::uintptr_t>(mem), std::memory_order_release);
+        {
+            const REX::TScopeExit clearCreating{ []() noexcept {
+                g_hook.creatingDoll.store(0, std::memory_order_release);
+            } };
+            dollCtor(mem, doCellRecord, nullptr, &desc, 0);
+        }
+        m_doll = reinterpret_cast<std::uintptr_t>(mem);
+    }
+
+    void NpcPreviewStage::UpdateCameraFraming(const std::uintptr_t a_sceneAddr, const std::uintptr_t a_data3DAddr)
+    {
+        auto* scene = reinterpret_cast<BSMenu3DSceneView*>(a_sceneAddr);
+        auto* data3D = reinterpret_cast<RE::NiAVObject*>(a_data3DAddr);
+        if (!scene || !data3D || !scene->camera) {
+            return;
+        }
+
+        auto* camera = scene->camera;
+        bool needsCameraWrite = !m_cameraApplied || m_state3Frames <= 6;
+
+        if (!m_capturedDefaultCam) {
+            const RE::NiPoint3 defFwd{ camera->local.rotate[0].x, camera->local.rotate[0].y, camera->local.rotate[0].z };
+            const RE::NiPoint3 defRight{ camera->local.rotate[2].x, camera->local.rotate[2].y, camera->local.rotate[2].z };
+            const RE::NiPoint3 horizFwd = Normalize({ defFwd.x, defFwd.y, 0.0f }, { 0.0f, -1.0f, 0.0f });
+            const RE::NiPoint3 worldUp{ 0.0f, 0.0f, 1.0f };
+            RE::NiPoint3 right = Normalize(Cross(horizFwd, worldUp), { -1.0f, 0.0f, 0.0f });
+            if (Dot(right, defRight) < 0.0f) {
+                right = { -right.x, -right.y, -right.z };
+            }
+            m_baseHorizFwd = horizFwd;
+            m_camRight = right;
+            m_capturedDefaultCam = true;
+            m_cameraApplied = false;
+            needsCameraWrite = true;
+        }
+
+        const float pitchOffset = m_pitchOffset.load(std::memory_order_acquire);
+        if (!m_cameraApplied || std::abs(pitchOffset - m_cachedPitch) > 1e-5f) {
+            const RE::NiPoint3 worldUp{ 0.0f, 0.0f, 1.0f };
+            const float totalPitch = std::clamp(kBasePitchRad + pitchOffset, kMinPitchRad, kMaxPitchRad);
+            const float cosP = std::cos(totalPitch);
+            const float sinP = std::sin(totalPitch);
+            m_camForward = Normalize({
+                m_baseHorizFwd.x * cosP + worldUp.x * sinP,
+                m_baseHorizFwd.y * cosP + worldUp.y * sinP,
+                m_baseHorizFwd.z * cosP + worldUp.z * sinP
+            }, m_baseHorizFwd);
+            m_camUp = Normalize({
+                worldUp.x * cosP - m_baseHorizFwd.x * sinP,
+                worldUp.y * cosP - m_baseHorizFwd.y * sinP,
+                worldUp.z * cosP - m_baseHorizFwd.z * sinP
+            }, worldUp);
+            m_cachedPitch = pitchOffset;
+            needsCameraWrite = true;
+        }
+
+        if (!m_hasLatchedAnchor || m_state3Frames <= 6 || (m_state3Frames & 15u) == 0u) {
+            RE::NiPoint3 anchor{};
+            float radius = 0.0f;
+            if (ComputePortraitAnchor(data3D, anchor, radius)) {
+                if (!m_hasLatchedAnchor || m_state3Frames <= 6) {
+                    m_frameCenter = anchor;
+                    m_frameRadius = radius;
+                    m_hasLatchedAnchor = true;
+                    needsCameraWrite = true;
+                }
+            }
+        }
+
+        float tanHalfX = (camera->viewFrustum.right - camera->viewFrustum.left) * 0.5f;
+        float tanHalfY = (camera->viewFrustum.top - camera->viewFrustum.bottom) * 0.5f;
+        if (!std::isfinite(tanHalfX) || tanHalfX < 0.05f || tanHalfX > 4.0f) tanHalfX = 0.55f;
+        if (!std::isfinite(tanHalfY) || tanHalfY < 0.05f || tanHalfY > 4.0f) tanHalfY = tanHalfX / kStageAspect;
+
+        const float zoom = m_zoomOffset.load(std::memory_order_acquire);
+        if (!m_cameraApplied || std::abs(zoom - m_cachedZoom) > 1e-5f) {
+            m_cachedZoom = zoom;
+            m_cachedZoomScale = std::pow(0.55f, zoom);
+            needsCameraWrite = true;
+        }
+        if (std::abs(tanHalfX - m_cachedTanHalfX) > 1e-4f || std::abs(tanHalfY - m_cachedTanHalfY) > 1e-4f) {
+            needsCameraWrite = true;
+        }
+
+        if (!needsCameraWrite) {
+            const auto& loc = camera->local.translate;
+            const bool moved =
+                std::abs(loc.x - m_appliedCamPos.x) > 1e-3f ||
+                std::abs(loc.y - m_appliedCamPos.y) > 1e-3f ||
+                std::abs(loc.z - m_appliedCamPos.z) > 1e-3f ||
+                std::abs(camera->viewFrustum.near - m_appliedNear) > 1e-3f;
+            if (!moved) {
+                return;
+            }
+        }
+
+        const float screenAspect = tanHalfX / tanHalfY;
+        float scaleX = 1.0f;
+        float scaleY = 1.0f;
+        if (screenAspect >= kStageAspect) {
+            scaleX = kStageAspect / screenAspect;
+        } else {
+            scaleY = screenAspect / kStageAspect;
+        }
+
+        const float targetNdcX = (2.0f * kApertureCenterU - 1.0f) * scaleX;
+        const float targetNdcY = (1.0f - 2.0f * kApertureCenterV) * scaleY;
+        const float aperHalfNdcW = kApertureFracW * scaleX;
+        const float aperHalfNdcH = kApertureFracH * scaleY;
+
+        const float distForH = m_frameRadius / std::max(0.05f, tanHalfY * aperHalfNdcH * kPortraitFillRatio);
+        const float distForW = m_frameRadius / std::max(0.05f, tanHalfX * aperHalfNdcW * kPortraitFillRatio);
+        const float dist = std::clamp(std::max(distForH, distForW) * m_cachedZoomScale, 0.42f, 8.0f);
+
+        // Gently shift look target downward as user zooms out so full body stays centered cleanly.
+        const float bodyDrop = zoom < 0.0f ? (-zoom * 0.32f) : 0.0f;
+        const RE::NiPoint3 focus{ m_frameCenter.x, m_frameCenter.y, m_frameCenter.z - bodyDrop };
+
+        const float shiftRight = targetNdcX * dist * tanHalfX;
+        const float shiftUp = targetNdcY * dist * tanHalfY;
+        const RE::NiPoint3 camPos{
+            focus.x - m_camForward.x * dist - m_camRight.x * shiftRight - m_camUp.x * shiftUp,
+            focus.y - m_camForward.y * dist - m_camRight.y * shiftRight - m_camUp.y * shiftUp,
+            focus.z - m_camForward.z * dist - m_camRight.z * shiftRight - m_camUp.z * shiftUp
+        };
+        if (!IsFinitePoint(camPos)) {
+            return;
+        }
+
+        const float nearPlane = std::clamp(dist * 0.04f, 0.05f, 0.30f);
+        camera->viewFrustum.near = nearPlane;
+        camera->viewFrustum.far = std::max(camera->viewFrustum.far, dist + 15.0f);
+
+        camera->local.rotate[0] = { m_camForward.x, m_camForward.y, m_camForward.z, 0.0f };
+        camera->local.rotate[1] = { m_camUp.x, m_camUp.y, m_camUp.z, 0.0f };
+        camera->local.rotate[2] = { m_camRight.x, m_camRight.y, m_camRight.z, 0.0f };
+        camera->local.translate = camPos;
+        camera->local.scale = 1.0f;
+
+        PropagateNiObjectTransform(camera, camera);
+        RefreshMenuScene(scene);
+
+        m_cachedTanHalfX = tanHalfX;
+        m_cachedTanHalfY = tanHalfY;
+        m_appliedNear = nearPlane;
+        m_appliedCamPos = camPos;
+        m_cameraApplied = true;
+    }
+
+    void NpcPreviewStage::Tick(RE::IMenu* a_menu)
+    {
+        if (!m_ready || !a_menu) {
+            return;
+        }
+        if (m_attachedMenu && m_attachedMenu != a_menu) {
+            DestroyDoll(nullptr);
+        }
+
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player || !player->parentCell) {
+            if (m_doll != 0) {
+                DestroyDoll(a_menu);
+            }
+            m_stageState.store(PreviewStageState::kUnavailable, std::memory_order_release);
+            return;
+        }
+
+        const auto desired = m_desiredFormID.load(std::memory_order_acquire);
+        const auto desiredRev = m_desiredRevision.load(std::memory_order_acquire);
+        if (desired == 0) {
+            if (m_doll != 0) {
+                DestroyDoll(a_menu);
+            }
+            m_stageState.store(PreviewStageState::kIdle, std::memory_order_release);
+            return;
+        }
+
+        if (desired != m_spawnedFormID || desiredRev != m_spawnedRevision) {
+            if (desired == m_failedFormID && desiredRev == m_failedRevision) {
+                return;
+            }
+            const auto nowMs = ::GetTickCount64();
+            const auto selectMs = m_selectTickMs.load(std::memory_order_acquire);
+            if (m_doll == 0 || (nowMs >= selectMs && (nowMs - selectMs) >= kSwitchDebounceMs)) {
+                DestroyDoll(a_menu);
+                SpawnDoll(a_menu, desired);
+            }
+        }
+
+        if (m_doll == 0) {
+            return;
+        }
+
+        auto* doll = reinterpret_cast<MenuPaperDollView*>(m_doll);
+        const auto preState = doll->state;
+        auto* preActor = doll->menuActor;
+
+        if (preState == 1 && preActor) {
+            if (++m_state1Frames >= kMaxLoadWaitFrames) {
+                REX::WARN("[NpcPreviewStage] timed out in state 1 for npc=0x{:08X}", m_spawnedFormID);
+                m_failedFormID = m_spawnedFormID;
+                m_failedRevision = m_spawnedRevision;
+                DestroyDoll(a_menu);
+                m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
+                return;
+            }
+        }
+
+        if (preState == 2 && preActor) {
+            ++m_state2TotalFrames;
+            if (GetRefData3D(preActor)) {
+                ++m_state2Frames;
+                auto& lsByte = MemberAt<std::uint8_t>(preActor, kActorLoadStateByteOffset);
+                if (!m_nudgedState2 && m_state2Frames >= 6 && (lsByte & 7u) != 3u) {
+                    lsByte = static_cast<std::uint8_t>((lsByte & ~7u) | 3u);
+                    m_nudgedState2 = true;
+                }
+            }
+            if (m_state2TotalFrames >= kMaxLoadWaitFrames) {
+                REX::WARN("[NpcPreviewStage] timed out in state 2 for npc=0x{:08X}", m_spawnedFormID);
+                m_failedFormID = m_spawnedFormID;
+                m_failedRevision = m_spawnedRevision;
+                DestroyDoll(a_menu);
+                m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
+                return;
+            }
+        }
+
+        if (preState == 3) {
+            doll->rotation = kInitialPortraitYaw - m_yawOffset.load(std::memory_order_acquire);
+        }
+
+        static REL::Relocation<void (*)(std::uintptr_t)> dollUpdate{ kMenuPaperDollUpdate };
+        if (preState == 0) {
+            g_hook.creatingDoll.store(m_doll, std::memory_order_release);
+        }
+        {
+            const REX::TScopeExit clearCreating{ [&]() noexcept {
+                if (preState == 0) {
+                    g_hook.creatingDoll.store(0, std::memory_order_release);
+                }
+            } };
+            dollUpdate(m_doll);
+        }
+
+        const auto postState = doll->state;
+        m_lastDollState = postState;
+        if (postState == 3) {
+            auto* scene = doll->scene;
+            if (!m_sceneAttached) {
+                static REL::Relocation<void (*)(std::uintptr_t)> updateClearColor{ kMenuPaperDollUpdateClearColor };
+                ClearMenuScenes(a_menu);
+                PushMenuScene(a_menu, reinterpret_cast<std::uintptr_t>(&doll->scene));
+                updateClearColor(m_doll);
+                if (scene) {
+                    scene->compositeFlag = 1;
+                }
+                m_sceneAttached = true;
+                m_attachedMenu = a_menu;
+                m_state3Frames = 0;
+                m_stageState.store(PreviewStageState::kReady, std::memory_order_release);
+            }
+            ++m_state3Frames;
+            UpdateCameraFraming(
+                reinterpret_cast<std::uintptr_t>(scene),
+                reinterpret_cast<std::uintptr_t>(GetRefData3D(doll->menuActor)));
+        }
+    }
+
+    void NpcPreviewStage::DetachAndClear(RE::IMenu* a_menu)
+    {
+        Clear();
+        DestroyDoll(a_menu);
+        m_failedFormID = 0;
+        m_failedRevision = 0;
+    }
+}
