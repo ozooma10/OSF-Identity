@@ -92,7 +92,8 @@ namespace
         EXPECT(loaded.config.GetNpcOverride("starfield.esm:00005983").pack == "Pack_B");
         EXPECT(loaded.config.GetNpcOverride("Starfield.esm:00005998").mode == Config::NpcOverrideMode::kVanilla);
 
-        // Unsupported future schemaVersion must fail cleanly and flag unsupportedVersion.
+        // Unsupported future schemaVersion must fail cleanly and flag unsupportedVersion,
+        // even when future field shapes are incompatible with schemaVersion 1.
         const auto futurePath = dir / "future.json";
         {
             std::ofstream out{ futurePath, std::ios::binary };
@@ -100,6 +101,14 @@ namespace
         }
         const auto futureRes = Config::LoadManagerConfig(futurePath);
         EXPECT(futureRes.existed && !futureRes.loaded && futureRes.unsupportedVersion);
+
+        const auto futureBreakingPath = dir / "future_breaking.json";
+        {
+            std::ofstream out{ futureBreakingPath, std::ios::binary };
+            out << R"({"schemaVersion": 2, "packOrder": [{"id": "Pack_A"}], "npcOverrides": [1, 2, 3]})";
+        }
+        const auto futureBreakingRes = Config::LoadManagerConfig(futureBreakingPath);
+        EXPECT(futureBreakingRes.existed && !futureBreakingRes.loaded && futureBreakingRes.unsupportedVersion);
 
         // Async coalesced writer must flush the latest config cleanly.
         const auto asyncPath = dir / "async_manager.json";
@@ -569,6 +578,96 @@ namespace
         EXPECT(snap.tab == UI::ManagerTab::kPeople);
         EXPECT(snap.mode == UI::ViewMode::kList);
     }
+
+    void TestDetailScrollActivateAndPendingAvm()
+    {
+        Config::IdentityCatalog catalog{};
+        Config::CatalogNpc sarah{};
+        sarah.canonicalKey = "Starfield.esm:00005983";
+        sarah.target = { "Starfield.esm", 0x5983 };
+        sarah.runtimeFormID = 0x00005983;
+        sarah.displayName = "Sarah Morgan";
+        sarah.isUnique = true;
+        sarah.targetResolved = true;
+
+        // 10 packs + Original look + Technical details = 12 choices (> kVisibleDetailChoices=9).
+        for (int i = 0; i < 10; ++i) {
+            const auto id = "Pack_" + std::string(1, static_cast<char>('A' + i));
+            catalog.packs.push_back(Config::CatalogPack{ .id = id });
+            sarah.candidates.push_back(Config::CatalogCandidate{
+                .packID = id,
+                .relativeLabel = id + "/Starfield.esm/00005983.json",
+                .fileName = "00005983.json",
+                .format = ".json",
+                .parsed = true,
+                .avmLayerCount = 3,
+                .headPartCount = 4
+            });
+        }
+        catalog.npcs.push_back(sarah);
+
+        Config::ManagerConfig cfg{};
+        std::unordered_set<std::uint32_t> pendingBases;
+        std::string lastPinnedPack;
+        std::uint32_t lastPreviewBase = 0;
+
+        const auto buildData = [&]() {
+            Config::RecomputeCatalogState(catalog, cfg);
+            UI::ManagerDataSource ds{};
+            ds.catalog = catalog;
+            ds.config = cfg;
+            ds.runtimeStages.emplace(0x00005983, Runtime::OverlayPlan::Stage::Ready);
+            ds.pendingReconcileBases = pendingBases;
+            ds.pendingLiveChanges = pendingBases.size();
+            return ds;
+        };
+
+        UI::ManagerViewModel vm{ UI::ManagerCallbacks{
+            .setNpcOverride = [&](std::string_view key, const Config::NpcOverride& ov) {
+                cfg.SetNpcOverride(key, ov);
+                lastPinnedPack = ov.pack;
+                pendingBases.insert(0x00005983);
+                return true;
+            },
+            .onPreviewAppearanceChanged = [&](std::uint32_t baseID) {
+                lastPreviewBase = baseID;
+            },
+            .refreshData = buildData
+        } };
+        vm.SetData(buildData());
+
+        // Ready layered NPC with no pending reconcile shows no pending-makeup banner.
+        auto snap = vm.BuildSnapshot();
+        EXPECT(!snap.previewHasAvmPending);
+
+        // Open Detail view (12 choices, window size 9 -> choiceOffset=0, selected=0).
+        EXPECT(vm.HandleCommand("openRow", "0"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.mode == UI::ViewMode::kDetail);
+        EXPECT(snap.choiceTotal == 12);
+        EXPECT(snap.choiceOffset == 0);
+
+        // Mouse-wheel scroll down 3 -> choiceOffset=3, highlight clamped into visible window [3..11],
+        // so pressing activate (Enter / Gamepad A) activates choice 3 (Pack_D) instead of failing silently.
+        EXPECT(vm.HandleCommand("scroll", "3"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.choiceOffset == 3);
+        EXPECT(!snap.choices.empty() && snap.choices.front().index == 3 && snap.choices.front().selected);
+
+        EXPECT(vm.HandleCommand("activate"));
+        EXPECT(lastPinnedPack == "Pack_D");
+        EXPECT(lastPreviewBase == 0x00005983);
+
+        // After live switch to a different layered pack while runtimeStages is still Ready,
+        // pendingReconcileBases makes previewHasAvmPending true ("Makeup appears when you close").
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.previewHasAvmPending);
+
+        // Out-of-range clickChoice must fail without moving selection.
+        EXPECT(!vm.HandleCommand("clickChoice", "99"));
+        const auto afterBadClick = vm.BuildSnapshot();
+        EXPECT(afterBadClick.choices.front().index == snap.choices.front().index);
+    }
 }
 
 int main()
@@ -579,6 +678,7 @@ int main()
     TestOverlayPlanLiveTransitionsAndMenuSuspend();
     TestFriendlyNamesAndPlainIssues();
     TestManagerViewModelFlow();
+    TestDetailScrollActivateAndPendingAvm();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " test check(s) failed.\n";
