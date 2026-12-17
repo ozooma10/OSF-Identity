@@ -2,6 +2,7 @@
 #include "Config/IdentityCatalog.h"
 #include "Config/ManagerConfig.h"
 #include "Runtime/OverlayPlan.h"
+#include "UI/IdentityManagerMenu.h"
 #include "UI/ManagerViewModel.h"
 
 #include <chrono>
@@ -508,6 +509,28 @@ namespace
         snap = vm.BuildSnapshot();
         EXPECT(snap.packFilter.empty());
         EXPECT(snap.selectableCount == 3);
+
+        // Keyboard Q/E tab-switch interception covers Q and E without catching Enter/Space/T.
+        EXPECT(UI::IsKeyboardTabSwitchKeyCode('Q'));
+        EXPECT(UI::IsKeyboardTabSwitchKeyCode('E'));
+        EXPECT(!UI::IsKeyboardTabSwitchKeyCode(0x0D)); // Enter
+        EXPECT(!UI::IsKeyboardTabSwitchKeyCode(0x20)); // Space
+        EXPECT(!UI::IsKeyboardTabSwitchKeyCode('T'));
+        EXPECT(!UI::IsKeyboardTabSwitchKeyCode('W'));
+        EXPECT(!UI::IsKeyboardTabSwitchKeyCode(-1));
+
+        // toggleTab switches tabs cleanly from list mode and exits detail mode without activating.
+        EXPECT(vm.HandleCommand("toggleTab"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.tab == UI::ManagerTab::kPacks);
+        EXPECT(snap.mode == UI::ViewMode::kList);
+
+        EXPECT(vm.HandleCommand("openRow", "0"));
+        EXPECT(vm.BuildSnapshot().mode == UI::ViewMode::kDetail);
+        EXPECT(vm.HandleCommand("toggleTab"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.tab == UI::ManagerTab::kPeople);
+        EXPECT(snap.mode == UI::ViewMode::kList);
     }
 }
 

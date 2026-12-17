@@ -66,6 +66,13 @@ namespace UI
             };
         }
 
+        bool IsKeyboardTabSwitchButton(const RE::ButtonEvent* a_event) noexcept
+        {
+            return a_event &&
+                a_event->deviceType == RE::InputEvent::DeviceType::kKeyboard &&
+                IsKeyboardTabSwitchKeyCode(a_event->idCode);
+        }
+
         class IdentityManagerMenu final : public RE::GameMenuBase
         {
         public:
@@ -120,7 +127,7 @@ namespace UI
 
             void Unk_0B() override
             {
-                if (!m_sessionActive) {
+                if (!m_sessionActive.load(std::memory_order_acquire)) {
                     return;
                 }
                 try {
@@ -169,6 +176,38 @@ namespace UI
                     }
                 }
                 return RE::GameMenuBase::ShouldHandleEvent(a_event);
+            }
+
+            void OnButtonEvent(const RE::ButtonEvent* a_event) override
+            {
+                // BasicMenuNav maps keyboard E to Accept (and raw Activate forwards as Enter).
+                // Intercept keyboard Q/E natively so both switch tabs without activating items.
+                if (IsKeyboardTabSwitchButton(a_event)) {
+                    if (m_sessionActive.load(std::memory_order_acquire) &&
+                        a_event->value > 0.0f &&
+                        a_event->heldDownSecs == 0.0f) {
+                        try {
+                            const std::scoped_lock lock{ m_lock };
+                            m_viewModel.HandleCommand("toggleTab", "");
+                        } catch (...) {
+                            REX::ERROR("[IdentityManagerMenu] exception handling tab switch key");
+                        }
+                    }
+                    return;
+                }
+                RE::GameMenuBase::OnButtonEvent(a_event);
+            }
+
+            bool WantsMovieEventForward(const RE::InputEvent* a_event) override
+            {
+                // Never forward keyboard Q/E to Scaleform (down, repeat, or release):
+                // prevents duplicate tab toggles and blocks engine-synthesized Enter for E/Activate.
+                if (a_event &&
+                    a_event->eventType == RE::InputEvent::EventType::kButton &&
+                    IsKeyboardTabSwitchButton(static_cast<const RE::ButtonEvent*>(a_event))) {
+                    return false;
+                }
+                return RE::GameMenuBase::WantsMovieEventForward(a_event);
             }
 
             void Call(const RE::Scaleform::GFx::FunctionHandler::Params& a_params) noexcept override
@@ -355,10 +394,9 @@ namespace UI
         private:
             void BeginSession()
             {
-                if (m_sessionActive) {
+                if (m_sessionActive.exchange(true, std::memory_order_acq_rel)) {
                     return;
                 }
-                m_sessionActive = true;
                 m_lastSelectedPreviewID = 0;
                 Runtime::GetOverlayRuntime().SetMenuSuspended(true);
                 std::uint32_t initialPreview = 0;
@@ -373,10 +411,9 @@ namespace UI
 
             void ReleaseSession()
             {
-                if (!m_sessionActive) {
+                if (!m_sessionActive.exchange(false, std::memory_order_acq_rel)) {
                     return;
                 }
-                m_sessionActive = false;
                 m_stickYaw.store(0.0f, std::memory_order_relaxed);
                 m_stickPitch.store(0.0f, std::memory_order_relaxed);
                 Runtime::NpcPreviewStage::Get().DetachAndClear(this);
@@ -400,7 +437,7 @@ namespace UI
             std::atomic<Runtime::PreviewStageState> m_lastStageState{ Runtime::PreviewStageState::kIdle };
             std::atomic<float> m_stickYaw{ 0.0f };
             std::atomic<float> m_stickPitch{ 0.0f };
-            bool m_sessionActive{ false };
+            std::atomic<bool> m_sessionActive{ false };
         };
     }
 
