@@ -8,7 +8,18 @@
 
 namespace RE
 {
+    class Actor;
     class IMenu;
+    class MenuPaperDoll;
+    class NiAVObject;
+    class TESNPC;
+    class TESObjectCELL;
+    class TESObjectREFR;
+
+    namespace BSMenu3D
+    {
+        class Scene;
+    }
 }
 
 namespace Runtime
@@ -55,12 +66,12 @@ namespace Runtime
     private:
         void SpawnDoll(RE::IMenu* a_menu, std::uint32_t a_npcFormID);
         void DestroyDoll(RE::IMenu* a_menu, bool a_clearAttachedScenes = true);
-        void UpdateCameraFraming(std::uintptr_t a_sceneAddr, std::uintptr_t a_data3DAddr, std::uint64_t a_nowMs);
+        void UpdateCameraFraming(RE::BSMenu3D::Scene* a_scene, RE::NiAVObject* a_data3D, std::uint64_t a_nowMs);
 
-        static void CreateMenuActorThunk(std::uintptr_t a_doll);
-        static void InitFromNpcThunk(std::uintptr_t a_actor, std::uintptr_t a_npc, std::uint8_t a_arg3);
-        static void CopyInventoryThunk(std::uintptr_t a_doll);
-        static bool ShouldAttachRefInCellThunk(std::uintptr_t a_cell, std::uintptr_t a_refr);
+        static void CreateMenuActorThunk(RE::MenuPaperDoll* a_doll);
+        static void InitFromNpcThunk(RE::Actor* a_actor, RE::TESNPC* a_npc, std::uint8_t a_arg3);
+        static void CopyInventoryThunk(RE::MenuPaperDoll* a_doll);
+        static bool ShouldAttachRefInCellThunk(RE::TESObjectCELL* a_cell, RE::TESObjectREFR* a_refr);
 
         std::atomic<std::uint32_t> m_desiredFormID{ 0 };
         std::atomic<std::uint64_t> m_desiredRevision{ 0 };
@@ -74,7 +85,7 @@ namespace Runtime
 
         // UI-thread-only live doll state
         RE::IMenu* m_attachedMenu{ nullptr };
-        std::uintptr_t m_doll{ 0 };
+        RE::MenuPaperDoll* m_doll{ nullptr };
         std::uint32_t m_spawnedFormID{ 0 };
         std::uint64_t m_spawnedRevision{ 0 };
         std::uint64_t m_spawnedWorldGen{ 0 };
