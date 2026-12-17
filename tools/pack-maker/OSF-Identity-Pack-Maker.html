@@ -3079,7 +3079,7 @@ details.advanced summary {
       "----------------------------",
       "- Disable or remove this mod in MO2/Vortex and fully restart Starfield.",
       "- If multiple packs target the same NPC, the alphabetically earliest pack",
-      "  folder name under SFSE/Plugins/OSFIdentity/Packs/ wins.",
+      "  folder name under SFSE/Plugins/OSF/Identity/Packs/ wins.",
       ""
     );
     return lines.join("\n");
@@ -4178,7 +4178,7 @@ details.advanced summary {
       lines.push("Note: Omits body morph regions (target body region sliders will reset to neutral).");
     }
 
-    lines.push("", `Installs: SFSE\\Plugins\\OSFIdentity\\Packs\\${packName}\\${t.plugin}\\${fid}.${ext}`);
+    lines.push("", `Installs: SFSE\\Plugins\\OSF\\Identity\\Packs\\${packName}\\${t.plugin}\\${fid}.${ext}`);
     return lines.join("\n");
   }
 
@@ -4233,7 +4233,7 @@ details.advanced summary {
         ext,
         baseLabel,
         groupId: classifyNpcFomodGroup(entry),
-        winRelPath: `SFSE\\Plugins\\OSFIdentity\\Packs\\${packName}\\${entry.target.plugin}\\${fid}.${ext}`
+        winRelPath: `SFSE\\Plugins\\OSF\\Identity\\Packs\\${packName}\\${entry.target.plugin}\\${fid}.${ext}`
       };
     });
 
@@ -4263,7 +4263,7 @@ details.advanced summary {
       .filter(g => g.items.length > 0);
 
     const groupType = activeGroups.length === 1 ? "SelectAtLeastOne" : "SelectAny";
-    const readmeWinPath = `SFSE\\Plugins\\OSFIdentity\\Packs\\${packName}\\README.txt`;
+    const readmeWinPath = `SFSE\\Plugins\\OSF\\Identity\\Packs\\${packName}\\README.txt`;
 
     const lines = [
       '<?xml version="1.0" encoding="utf-8"?>',
@@ -5048,9 +5048,9 @@ details.advanced summary {
 
   function parseIdentityPackEntryPath(entryPath) {
     const norm = String(entryPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
-    // Match SFSE/Plugins/OSFIdentity/Packs/<Pack>/<Plugin.esm>/<HexFormID>.<json|npc|ref>
+    // Match SFSE/Plugins/OSF/Identity/Packs/<Pack>/<Plugin.esm>/<HexFormID>.<json|npc|ref>
     // with any optional leading Data/ or wrapper mod folder (e.g. MO2 mod folders & Nexus ZIPs).
-    const fullMatch = norm.match(/(?:^|\/)sfse\/plugins\/osfidentity\/packs\/([^/]+)\/([^/]+\.(?:esm|esp|esl))\/([0-9a-f]{1,8})\.(json|npc|ref)$/i);
+    const fullMatch = norm.match(/(?:^|\/)sfse\/plugins\/osf\/identity\/packs\/([^/]+)\/([^/]+\.(?:esm|esp|esl))\/([0-9a-f]{1,8})\.(json|npc|ref)$/i);
     if (fullMatch) {
       const fid = parseInt(fullMatch[3], 16);
       if (Number.isFinite(fid) && fid > 0 && fid <= 0x00ffffff) {
@@ -5413,7 +5413,7 @@ details.advanced summary {
       case "bone_slider_not_found":
         return "This preset uses face sliders your game doesn't have. Install the face slider mod it was made with (such as Facial Preset Settings) and fully restart Starfield.";
       case "package_root_missing":
-        return "No packs folder exists yet. Install at least one OSF Identity appearance pack under Data/SFSE/Plugins/OSFIdentity/Packs/.";
+        return "No packs folder exists yet. Install at least one OSF Identity appearance pack under Data/SFSE/Plugins/OSF/Identity/Packs/.";
       case "invalid_convention_layout":
         return "Move preset files inside Packs/<PackName>/<OwningPlugin>/<LocalFormID>.<json|npc|ref>.";
       case "invalid_convention_plugin":
@@ -6309,13 +6309,13 @@ details.advanced summary {
         }
         refPath = refCheck.path;
         entries.push({
-          name: `SFSE/Plugins/OSFIdentity/Packs/${packName}/${s.target.plugin}/${fid}.ref`,
+          name: `SFSE/Plugins/OSF/Identity/Packs/${packName}/${s.target.plugin}/${fid}.ref`,
           data: `${refPath}\n`
         });
       } else {
         const ext = s.validation.meta.format;
         entries.push({
-          name: `SFSE/Plugins/OSFIdentity/Packs/${packName}/${s.target.plugin}/${fid}.${ext}`,
+          name: `SFSE/Plugins/OSF/Identity/Packs/${packName}/${s.target.plugin}/${fid}.${ext}`,
           data: s.bytes
         });
       }
@@ -6333,7 +6333,7 @@ details.advanced summary {
       { ...getAuthorMeta(), includeFomod: useFomod }
     );
     entries.push({
-      name: `SFSE/Plugins/OSFIdentity/Packs/${packName}/README.txt`,
+      name: `SFSE/Plugins/OSF/Identity/Packs/${packName}/README.txt`,
       data: readme
     });
     if (useFomod) {
@@ -8518,7 +8518,7 @@ details.advanced summary {
                 className: "banner-text",
                 text: saveAsMod
                   ? `MO2 mod "${state.packName}" already exists.`
-                  : `Pack "${state.packName}" already exists in Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\.`
+                  : `Pack "${state.packName}" already exists in Data\\SFSE\\Plugins\\OSF\\Identity\\Packs\\.`
               }),
               el("div", { className: "banner-actions" },
                 el("button", {
@@ -8572,8 +8572,8 @@ details.advanced summary {
       preview.textContent = buildArchiveEntries(state.packName, evalState.validSlots).map(e => e.name).join("\n");
     } else {
       preview.textContent = state.distributionMode
-        ? "SFSE/Plugins/OSFIdentity/Packs/<PackName>/<Plugin>/<LocalFormID>.ref"
-        : "SFSE/Plugins/OSFIdentity/Packs/<PackName>/<Plugin>/<LocalFormID>.json";
+        ? "SFSE/Plugins/OSF/Identity/Packs/<PackName>/<Plugin>/<LocalFormID>.ref"
+        : "SFSE/Plugins/OSF/Identity/Packs/<PackName>/<Plugin>/<LocalFormID>.json";
     }
 
     const nextHost = $("next-steps-host");
@@ -8606,7 +8606,7 @@ details.advanced summary {
               el("ol", null,
                 el("li", null,
                   el("strong", { text: "Written to: " }),
-                  el("code", { text: state.lastBuilt.destDir || `Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\${state.lastBuilt.packName}` })
+                  el("code", { text: state.lastBuilt.destDir || `Data\\SFSE\\Plugins\\OSF\\Identity\\Packs\\${state.lastBuilt.packName}` })
                 ),
                 el("li", null,
                   el("strong", { text: state.lastBuilt.usvfsDetected ? "Organize in MO2: " : "Ready in Starfield: " }),
@@ -9259,7 +9259,7 @@ details.advanced summary {
               }, "Load Pack")
             )
           )
-        : [el("div", { className: "inspector-empty", text: "No active appearance packs found in Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\." })];
+        : [el("div", { className: "inspector-empty", text: "No active appearance packs found in Data\\SFSE\\Plugins\\OSF\\Identity\\Packs\\." })];
 
       drawerNode = el("div", { id: "mo2-drawer-packs", className: "mo2-drawer" },
         el("div", { className: "mo2-drawer-head" },

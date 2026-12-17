@@ -707,13 +707,13 @@
         }
         refPath = refCheck.path;
         entries.push({
-          name: `SFSE/Plugins/OSFIdentity/Packs/${packName}/${s.target.plugin}/${fid}.ref`,
+          name: `SFSE/Plugins/OSF/Identity/Packs/${packName}/${s.target.plugin}/${fid}.ref`,
           data: `${refPath}\n`
         });
       } else {
         const ext = s.validation.meta.format;
         entries.push({
-          name: `SFSE/Plugins/OSFIdentity/Packs/${packName}/${s.target.plugin}/${fid}.${ext}`,
+          name: `SFSE/Plugins/OSF/Identity/Packs/${packName}/${s.target.plugin}/${fid}.${ext}`,
           data: s.bytes
         });
       }
@@ -731,7 +731,7 @@
       { ...getAuthorMeta(), includeFomod: useFomod }
     );
     entries.push({
-      name: `SFSE/Plugins/OSFIdentity/Packs/${packName}/README.txt`,
+      name: `SFSE/Plugins/OSF/Identity/Packs/${packName}/README.txt`,
       data: readme
     });
     if (useFomod) {
@@ -2916,7 +2916,7 @@
                 className: "banner-text",
                 text: saveAsMod
                   ? `MO2 mod "${state.packName}" already exists.`
-                  : `Pack "${state.packName}" already exists in Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\.`
+                  : `Pack "${state.packName}" already exists in Data\\SFSE\\Plugins\\OSF\\Identity\\Packs\\.`
               }),
               el("div", { className: "banner-actions" },
                 el("button", {
@@ -2970,8 +2970,8 @@
       preview.textContent = buildArchiveEntries(state.packName, evalState.validSlots).map(e => e.name).join("\n");
     } else {
       preview.textContent = state.distributionMode
-        ? "SFSE/Plugins/OSFIdentity/Packs/<PackName>/<Plugin>/<LocalFormID>.ref"
-        : "SFSE/Plugins/OSFIdentity/Packs/<PackName>/<Plugin>/<LocalFormID>.json";
+        ? "SFSE/Plugins/OSF/Identity/Packs/<PackName>/<Plugin>/<LocalFormID>.ref"
+        : "SFSE/Plugins/OSF/Identity/Packs/<PackName>/<Plugin>/<LocalFormID>.json";
     }
 
     const nextHost = $("next-steps-host");
@@ -3004,7 +3004,7 @@
               el("ol", null,
                 el("li", null,
                   el("strong", { text: "Written to: " }),
-                  el("code", { text: state.lastBuilt.destDir || `Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\${state.lastBuilt.packName}` })
+                  el("code", { text: state.lastBuilt.destDir || `Data\\SFSE\\Plugins\\OSF\\Identity\\Packs\\${state.lastBuilt.packName}` })
                 ),
                 el("li", null,
                   el("strong", { text: state.lastBuilt.usvfsDetected ? "Organize in MO2: " : "Ready in Starfield: " }),
@@ -3657,7 +3657,7 @@
               }, "Load Pack")
             )
           )
-        : [el("div", { className: "inspector-empty", text: "No active appearance packs found in Data\\SFSE\\Plugins\\OSFIdentity\\Packs\\." })];
+        : [el("div", { className: "inspector-empty", text: "No active appearance packs found in Data\\SFSE\\Plugins\\OSF\\Identity\\Packs\\." })];
 
       drawerNode = el("div", { id: "mo2-drawer-packs", className: "mo2-drawer" },
         el("div", { className: "mo2-drawer-head" },

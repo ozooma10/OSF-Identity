@@ -1213,7 +1213,7 @@
       "----------------------------",
       "- Disable or remove this mod in MO2/Vortex and fully restart Starfield.",
       "- If multiple packs target the same NPC, the alphabetically earliest pack",
-      "  folder name under SFSE/Plugins/OSFIdentity/Packs/ wins.",
+      "  folder name under SFSE/Plugins/OSF/Identity/Packs/ wins.",
       ""
     );
     return lines.join("\n");

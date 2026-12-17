@@ -408,7 +408,7 @@ try {
         }
     }
     $unexpectedPrivatePreset = Get-ChildItem -LiteralPath $privateModsDir -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -like '*\OSFIdentity\Packs\*' -or $_.Extension -in @('.npc', '.ref') } |
+        Where-Object { $_.FullName -like '*\OSF\Identity\Packs\*' -or $_.Extension -in @('.npc', '.ref') } |
         Select-Object -First 1
     if ($unexpectedPrivatePreset) {
         throw "Production build unexpectedly installed a preset fixture: $($unexpectedPrivatePreset.FullName)"
@@ -472,7 +472,7 @@ Pack authors and players making their own packs can use the optional
 OSF-Identity-$version-Pack-Maker.zip (or follow AUTHOR_GUIDE.md).
 One example path for Sarah Morgan is:
 
-  Data/SFSE/Plugins/OSFIdentity/Packs/MyPack/Starfield.esm/00005983.npc
+  Data/SFSE/Plugins/OSF/Identity/Packs/MyPack/Starfield.esm/00005983.npc
 
 Creation Kit / CharGenMenu .npc exports, CharGenMenu Version 2 .json exports,
 and .ref distribution pointers to Data/SFSE/Plugins/Chargen/Presets/ are
@@ -494,7 +494,7 @@ as OSF-Identity-$version-Source.zip.
 "@
     Write-Utf8File -Path (Join-Path $mainStage 'Docs\OSF Identity\README.txt') -Content ($mainReadme.TrimEnd("`r", "`n") + "`n")
 
-    if (Test-Path -LiteralPath (Join-Path $mainStage 'SFSE\Plugins\OSFIdentity\Packs')) {
+    if (Test-Path -LiteralPath (Join-Path $mainStage 'SFSE\Plugins\OSF\Identity\Packs')) {
         throw 'Main staging unexpectedly contains a runtime Packs directory.'
     }
     $mainPresetLeak = Get-ChildItem -LiteralPath $mainStage -Recurse -File |

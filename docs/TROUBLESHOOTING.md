@@ -39,7 +39,7 @@ The preceding warnings explain why. A valid pack uses this exact loose-file
 layout:
 
 ```text
-Data/SFSE/Plugins/OSFIdentity/Packs/
+Data/SFSE/Plugins/OSF/Identity/Packs/
   My_Pack/
     Starfield.esm/
       00005983.npc
@@ -128,7 +128,7 @@ The rejected base remains pending and retries on the next tick. Repeated drops w
 Fully exit Starfield before testing pack removal. Then confirm the old pack is absent from the mod manager's virtual path:
 
 ```text
-Data/SFSE/Plugins/OSFIdentity/Packs/
+Data/SFSE/Plugins/OSF/Identity/Packs/
 ```
 
 Also check for duplicate OSF Identity framework installations or another pack targeting the same NPC.

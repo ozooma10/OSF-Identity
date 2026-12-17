@@ -222,7 +222,7 @@ process.stdout.write(JSON.stringify(files));
 
         req_files = cfg_root.findall("requiredInstallFiles/file")
         self.assertEqual(len(req_files), 1)
-        self.assertEqual(req_files[0].attrib["source"], r"SFSE\Plugins\OSFIdentity\Packs\Ozooma_Companions\README.txt")
+        self.assertEqual(req_files[0].attrib["source"], r"SFSE\Plugins\OSF\Identity\Packs\Ozooma_Companions\README.txt")
         self.assertEqual(req_files[0].attrib["destination"], req_files[0].attrib["source"])
 
         groups = cfg_root.findall("installSteps/installStep/optionalFileGroups/group")
@@ -322,7 +322,7 @@ process.stdout.write(JSON.stringify(files));
                 fake_mo2.mkdir(parents=True)
 
                 # Pre-install an alphabetically earlier Sarah pack
-                earlier_dir = fake_mo2 / "EarlierMod" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Earlier_Sarah" / "Starfield.esm"
+                earlier_dir = fake_mo2 / "EarlierMod" / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "00_Earlier_Sarah" / "Starfield.esm"
                 earlier_dir.mkdir(parents=True)
                 (earlier_dir / "00005983.npc").write_bytes(ANDREJA_NPC.read_bytes())
 
@@ -340,8 +340,8 @@ process.stdout.write(JSON.stringify(files));
                 # Build a valid Pack Maker ZIP for Sarah (referencing ExampleHairMod.esm which is absent from fake_data!)
                 pack_zip = sh_root / "ZZ_Later_Sarah.zip"
                 with zipfile.ZipFile(pack_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/ZZ_Later_Sarah/Starfield.esm/00005983.json", SARAH_JSON.read_bytes())
-                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/ZZ_Later_Sarah/README.txt", "Pack readme")
+                    zf.writestr("SFSE/Plugins/OSF/Identity/Packs/ZZ_Later_Sarah/Starfield.esm/00005983.json", SARAH_JSON.read_bytes())
+                    zf.writestr("SFSE/Plugins/OSF/Identity/Packs/ZZ_Later_Sarah/README.txt", "Pack readme")
 
                 # -InstallZip installs cleanly AND immediately catches alphabetical conflict + missing ExampleHairMod.esm!
                 proc_install = subprocess.run(
@@ -357,7 +357,7 @@ process.stdout.write(JSON.stringify(files));
                     check=False,
                 )
                 self.assertEqual(proc_install.returncode, 0, f"{sh}: {proc_install.stdout}\n{proc_install.stderr}")
-                installed_file = fake_mo2 / "ZZ_Later_Sarah" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "ZZ_Later_Sarah" / "Starfield.esm" / "00005983.json"
+                installed_file = fake_mo2 / "ZZ_Later_Sarah" / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "ZZ_Later_Sarah" / "Starfield.esm" / "00005983.json"
                 self.assertTrue(installed_file.exists())
                 self.assertEqual(installed_file.read_bytes(), SARAH_JSON.read_bytes())
                 self.assertIn("[CONFLICT] Sarah Morgan (Starfield.esm:00005983)", proc_install.stdout)
@@ -381,18 +381,18 @@ process.stdout.write(JSON.stringify(files));
                 self.assertNotEqual(proc_dup.returncode, 0)
 
                 # Malicious pack ZIPs (pack name '.', disallowed binary, outside Packs/, stray fomod file) must fail closed even with -Force
-                sentinel = fake_mo2 / "EarlierMod" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Earlier_Sarah" / "Starfield.esm" / "00005983.npc"
+                sentinel = fake_mo2 / "EarlierMod" / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "00_Earlier_Sarah" / "Starfield.esm" / "00005983.npc"
                 for bad_name, bad_entry in [
-                    ("dot_pack.zip", "SFSE/Plugins/OSFIdentity/Packs/./Starfield.esm/00005983.json"),
+                    ("dot_pack.zip", "SFSE/Plugins/OSF/Identity/Packs/./Starfield.esm/00005983.json"),
                     ("outside.zip", "evil.txt"),
-                    ("dll_leak.zip", "SFSE/Plugins/OSFIdentity/Packs/GoodPack/evil.dll"),
+                    ("dll_leak.zip", "SFSE/Plugins/OSF/Identity/Packs/GoodPack/evil.dll"),
                     ("fomod_stray.zip", "fomod/stray.txt"),
-                    ("traversal.zip", "SFSE/Plugins/OSFIdentity/Packs/GoodPack/../../escape.txt"),
+                    ("traversal.zip", "SFSE/Plugins/OSF/Identity/Packs/GoodPack/../../escape.txt"),
                 ]:
                     bad_zip = sh_root / bad_name
                     with zipfile.ZipFile(bad_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                         if bad_name != "dot_pack.zip":
-                            zf.writestr("SFSE/Plugins/OSFIdentity/Packs/GoodPack/Starfield.esm/00005983.json", SARAH_JSON.read_bytes())
+                            zf.writestr("SFSE/Plugins/OSF/Identity/Packs/GoodPack/Starfield.esm/00005983.json", SARAH_JSON.read_bytes())
                         zf.writestr(bad_entry, SARAH_JSON.read_bytes())
                     proc_bad = subprocess.run(
                         [sh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script), "-InstallZip", str(bad_zip), "-ModsPath", str(fake_mo2), "-GameDataPath", str(fake_data), "-Force"],
@@ -409,9 +409,9 @@ process.stdout.write(JSON.stringify(files));
                 with zipfile.ZipFile(fomod_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     zf.writestr("fomod/info.xml", "<fomod><Name>Fomod_Pack</Name></fomod>")
                     zf.writestr("fomod/ModuleConfig.xml", "<config><moduleName>Fomod_Pack</moduleName></config>")
-                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Fomod_Pack/Starfield.esm/00005983.json", SARAH_JSON.read_bytes())
-                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Fomod_Pack/Starfield.esm/000059A7.npc", ANDREJA_NPC.read_bytes())
-                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Fomod_Pack/README.txt", "FOMOD pack readme")
+                    zf.writestr("SFSE/Plugins/OSF/Identity/Packs/Fomod_Pack/Starfield.esm/00005983.json", SARAH_JSON.read_bytes())
+                    zf.writestr("SFSE/Plugins/OSF/Identity/Packs/Fomod_Pack/Starfield.esm/000059A7.npc", ANDREJA_NPC.read_bytes())
+                    zf.writestr("SFSE/Plugins/OSF/Identity/Packs/Fomod_Pack/README.txt", "FOMOD pack readme")
                 proc_fomod = subprocess.run(
                     [sh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script), "-InstallZip", str(fomod_zip), "-ModsPath", str(fake_mo2), "-GameDataPath", str(fake_data)],
                     cwd=str(REPO_ROOT),
@@ -421,14 +421,14 @@ process.stdout.write(JSON.stringify(files));
                 )
                 self.assertEqual(proc_fomod.returncode, 0, f"{sh}: {proc_fomod.stdout}\n{proc_fomod.stderr}")
                 self.assertIn("includes a FOMOD installer", proc_fomod.stdout)
-                self.assertTrue((fake_mo2 / "Fomod_Pack" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Fomod_Pack" / "Starfield.esm" / "00005983.json").exists())
+                self.assertTrue((fake_mo2 / "Fomod_Pack" / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "Fomod_Pack" / "Starfield.esm" / "00005983.json").exists())
                 self.assertFalse((fake_mo2 / "Fomod_Pack" / "fomod").exists(), f"{sh} must not copy fomod/ metadata into MO2 mod dir")
 
                 # Valid .ref Distribution Pack ZIP installs cleanly and participates in conflict checking
                 ref_zip = sh_root / "Example_Dist_Pack.zip"
                 with zipfile.ZipFile(ref_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Example_Dist_Pack/Starfield.esm/00005983.ref", "MyExport.json\n")
-                    zf.writestr("SFSE/Plugins/OSFIdentity/Packs/Example_Dist_Pack/README.txt", "Distribution pack")
+                    zf.writestr("SFSE/Plugins/OSF/Identity/Packs/Example_Dist_Pack/Starfield.esm/00005983.ref", "MyExport.json\n")
+                    zf.writestr("SFSE/Plugins/OSF/Identity/Packs/Example_Dist_Pack/README.txt", "Distribution pack")
                 proc_ref = subprocess.run(
                     [sh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script), "-InstallZip", str(ref_zip), "-ModsPath", str(fake_mo2), "-GameDataPath", str(fake_data)],
                     cwd=str(REPO_ROOT),
@@ -437,7 +437,7 @@ process.stdout.write(JSON.stringify(files));
                     check=False,
                 )
                 self.assertEqual(proc_ref.returncode, 0, f"{sh}: {proc_ref.stdout}\n{proc_ref.stderr}")
-                installed_ref = fake_mo2 / "Example_Dist_Pack" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Example_Dist_Pack" / "Starfield.esm" / "00005983.ref"
+                installed_ref = fake_mo2 / "Example_Dist_Pack" / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "Example_Dist_Pack" / "Starfield.esm" / "00005983.ref"
                 self.assertTrue(installed_ref.exists())
                 self.assertEqual(installed_ref.read_text(encoding="utf-8"), "MyExport.json\n")
                 self.assertIn("SHADOWED: Example_Dist_Pack", proc_ref.stdout)
@@ -533,7 +533,7 @@ process.stdout.write(JSON.stringify(files));
                 env_root = tmp_path / f"bridge_{idx}"
                 fake_data = env_root / "Data"
                 (fake_data / "SFSE" / "Plugins" / "Chargen" / "Presets").mkdir(parents=True)
-                (fake_data / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm").mkdir(parents=True)
+                (fake_data / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm").mkdir(parents=True)
                 (fake_data / "Textures" / "actors" / "human" / "faces" / "chargen" / "postblenddetails" / "lipstick1").mkdir(parents=True)
                 (fake_data / "Strings").mkdir(parents=True)
 
@@ -545,7 +545,7 @@ process.stdout.write(JSON.stringify(files));
                 (fake_data / "DisabledMod.esm").write_bytes(b"TES4_DISABLED_MOD")
                 (fake_data / "Textures" / "actors" / "human" / "faces" / "chargen" / "postblenddetails" / "lipstick1" / "present_custom.dds").write_bytes(b"DDS ")
                 (fake_data / "SFSE" / "Plugins" / "Chargen" / "Presets" / "MyCharGen.json").write_bytes(sarah_bytes)
-                (fake_data / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm" / "00005983.json").write_bytes(sarah_bytes)
+                (fake_data / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm" / "00005983.json").write_bytes(sarah_bytes)
 
                 plugins_txt = env_root / "Plugins.txt"
                 plugins_txt.write_text("# Starfield Plugins\n*EnabledHair.esm\nDisabledMod.esm\n", encoding="utf-8")
@@ -685,7 +685,7 @@ process.stdout.write(JSON.stringify(files));
                     }).encode("utf-8")
                     code, body = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=good_save)
                     self.assertEqual(code, 200, body.decode("utf-8", "replace"))
-                    saved_preset = fake_data / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Saved_Live_Pack" / "Starfield.esm" / "00005983.json"
+                    saved_preset = fake_data / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "Saved_Live_Pack" / "Starfield.esm" / "00005983.json"
                     self.assertTrue(saved_preset.exists())
                     self.assertEqual(saved_preset.read_bytes(), sarah_bytes, f"{sh} must preserve exact BOM-free preset bytes")
 
@@ -893,15 +893,15 @@ process.stdout.write(JSON.stringify(files));
             tex_file = mod_active.joinpath(*tex_rel.split("/"))
             tex_file.parent.mkdir(parents=True)
             tex_file.write_bytes(b"DDS ")
-            (mod_active / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm").mkdir(parents=True)
-            (mod_active / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm" / "00005983.json").write_bytes(sarah_bytes)
+            (mod_active / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm").mkdir(parents=True)
+            (mod_active / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "00_Existing_Sarah" / "Starfield.esm" / "00005983.json").write_bytes(sarah_bytes)
             (overwrite_dir / "SFSE" / "Plugins" / "Chargen" / "Presets").mkdir(parents=True)
             (overwrite_dir / "SFSE" / "Plugins" / "Chargen" / "Presets" / "OverwritePreset.json").write_bytes(sarah_bytes)
 
             # Inactive mod: must be ignored by VFS snapshot
             mod_inactive = mods_dir / "DisabledPackMod"
-            (mod_inactive / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Inactive_Pack" / "Starfield.esm").mkdir(parents=True)
-            (mod_inactive / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "00_Inactive_Pack" / "Starfield.esm" / "00005983.json").write_bytes(sarah_bytes)
+            (mod_inactive / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "00_Inactive_Pack" / "Starfield.esm").mkdir(parents=True)
+            (mod_inactive / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "00_Inactive_Pack" / "Starfield.esm" / "00005983.json").write_bytes(sarah_bytes)
 
             (docs_dir / "SFSE" / "Logs").mkdir(parents=True)
             (docs_dir / "SFSE" / "Logs" / "OSF Identity.log").write_text(
@@ -1008,7 +1008,7 @@ process.stdout.write(JSON.stringify(files));
                 self.assertGreaterEqual(organizer.refresh_count, 1)
 
                 mod_meta_ini = mods_dir / "Native_MO2_Pack" / "meta.ini"
-                saved_preset = mods_dir / "Native_MO2_Pack" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Native_MO2_Pack" / "Starfield.esm" / "00005983.json"
+                saved_preset = mods_dir / "Native_MO2_Pack" / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "Native_MO2_Pack" / "Starfield.esm" / "00005983.json"
                 self.assertTrue(mod_meta_ini.is_file())
                 self.assertEqual(saved_preset.read_bytes(), sarah_bytes)
 
@@ -1040,7 +1040,7 @@ process.stdout.write(JSON.stringify(files));
                 }
                 code, body = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=json.dumps(ref_save_req).encode("utf-8"))
                 self.assertEqual(code, 200, body.decode("utf-8", errors="replace"))
-                saved_ref = mods_dir / "Example_Dist_MO2" / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Example_Dist_MO2" / "Starfield.esm" / "00005983.ref"
+                saved_ref = mods_dir / "Example_Dist_MO2" / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "Example_Dist_MO2" / "Starfield.esm" / "00005983.ref"
                 self.assertEqual(saved_ref.read_text(encoding="utf-8"), "OverwritePreset.json\n")
                 code, body = http_req(base_url + "/api/pack-file?pack=Example_Dist_MO2&plugin=Starfield.esm&file=00005983.ref", headers=auth)
                 self.assertEqual(code, 200)
@@ -1052,7 +1052,7 @@ process.stdout.write(JSON.stringify(files));
                 code, body = http_req(base_url + "/api/save-pack", method="POST", headers={**auth, "Content-Type": "application/json"}, body=json.dumps(ow_req).encode("utf-8"))
                 self.assertEqual(code, 200)
                 self.assertFalse(json.loads(body.decode("utf-8"))["mo2ModCreated"])
-                self.assertTrue((overwrite_dir / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / "Overwrite_Only_Pack" / "Starfield.esm" / "00005983.json").is_file())
+                self.assertTrue((overwrite_dir / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / "Overwrite_Only_Pack" / "Starfield.esm" / "00005983.json").is_file())
 
                 # Shutdown stops server cleanly
                 code, _ = http_req(base_url + "/api/shutdown", method="POST", headers=auth)
@@ -1104,10 +1104,12 @@ process.stdout.write(JSON.stringify(files));
                 vtree = FakeTreeEntry("", [
                     FakeTreeEntry("SFSE", [
                         FakeTreeEntry("Plugins", [
-                            FakeTreeEntry("OSFIdentity", [
-                                FakeTreeEntry("Packs", [
-                                    FakeTreeEntry("00_Existing_Sarah", [
-                                        FakeTreeEntry("Starfield.esm", [FakeTreeEntry("00005983.json")])
+                            FakeTreeEntry("OSF", [
+                                FakeTreeEntry("Identity", [
+                                    FakeTreeEntry("Packs", [
+                                        FakeTreeEntry("00_Existing_Sarah", [
+                                            FakeTreeEntry("Starfield.esm", [FakeTreeEntry("00005983.json")])
+                                        ])
                                     ])
                                 ])
                             ]),

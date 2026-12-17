@@ -157,8 +157,8 @@ async function run() {
 
   const existingPackZip = path.join(tmpDir, "Ozooma_Existing_Pack.zip");
   fs.writeFileSync(existingPackZip, await zipMod.createZip([
-    { name: "OzoomaWrapper/Data/SFSE/Plugins/OSFIdentity/Packs/Ozooma_Existing_Pack/Starfield.esm/00005983.json", data: sarahBytes },
-    { name: "OzoomaWrapper/Data/SFSE/Plugins/OSFIdentity/Packs/Ozooma_Existing_Pack/Starfield.esm/000059A7.npc", data: andrejaBytes }
+    { name: "OzoomaWrapper/Data/SFSE/Plugins/OSF/Identity/Packs/Ozooma_Existing_Pack/Starfield.esm/00005983.json", data: sarahBytes },
+    { name: "OzoomaWrapper/Data/SFSE/Plugins/OSF/Identity/Packs/Ozooma_Existing_Pack/Starfield.esm/000059A7.npc", data: andrejaBytes }
   ]));
 
   const customRaceNpc = path.join(tmpDir, "Alien_Hero.npc");
@@ -169,12 +169,12 @@ async function run() {
 
   const customRacePackZip = path.join(tmpDir, "CustomRace_Pack.zip");
   fs.writeFileSync(customRacePackZip, await zipMod.createZip([
-    { name: "SFSE/Plugins/OSFIdentity/Packs/CustomRace_Pack/AlienMod.esm/00000801.npc", data: customRaceBytes }
+    { name: "SFSE/Plugins/OSF/Identity/Packs/CustomRace_Pack/AlienMod.esm/00000801.npc", data: customRaceBytes }
   ]));
 
   const vanillaNpcPackZip = path.join(tmpDir, "VanillaNpc_Pack.zip");
   fs.writeFileSync(vanillaNpcPackZip, await zipMod.createZip([
-    { name: "SFSE/Plugins/OSFIdentity/Packs/VanillaNpc_Pack/Starfield.esm/000059A7.npc", data: andrejaBytes }
+    { name: "SFSE/Plugins/OSF/Identity/Packs/VanillaNpc_Pack/Starfield.esm/000059A7.npc", data: andrejaBytes }
   ]));
 
   const dummy7z = path.join(tmpDir, "NexusDownload.7z");
@@ -701,13 +701,13 @@ async function run() {
     // 10. Multi-Pack Mix & Conflict Resolver + Duplicate preset to multiple targets
     const packAZip = path.join(tmpDir, "A_Companions.zip");
     fs.writeFileSync(packAZip, await zipMod.createZip([
-      { name: "SFSE/Plugins/OSFIdentity/Packs/A_Companions/Starfield.esm/00005983.json", data: sarahBytes },
-      { name: "SFSE/Plugins/OSFIdentity/Packs/A_Companions/Starfield.esm/000059A7.npc", data: andrejaBytes }
+      { name: "SFSE/Plugins/OSF/Identity/Packs/A_Companions/Starfield.esm/00005983.json", data: sarahBytes },
+      { name: "SFSE/Plugins/OSF/Identity/Packs/A_Companions/Starfield.esm/000059A7.npc", data: andrejaBytes }
     ]));
     const packZZip = path.join(tmpDir, "Z_Better_Sarah.zip");
     fs.writeFileSync(packZZip, await zipMod.createZip([
-      { name: "SFSE/Plugins/OSFIdentity/Packs/Z_Better_Sarah/Starfield.esm/00005983.npc", data: andrejaBytes },
-      { name: "SFSE/Plugins/OSFIdentity/Packs/Z_Better_Sarah/Starfield.esm/00005638.json", data: sarahBytes }
+      { name: "SFSE/Plugins/OSF/Identity/Packs/Z_Better_Sarah/Starfield.esm/00005983.npc", data: andrejaBytes },
+      { name: "SFSE/Plugins/OSF/Identity/Packs/Z_Better_Sarah/Starfield.esm/00005638.json", data: sarahBytes }
     ]));
 
     await loadFreshPage();
@@ -849,7 +849,7 @@ async function run() {
     // Reopen a .ref Distribution Pack ZIP cleanly
     await loadFreshPage();
     const reopenRefZip = await zipMod.createZip([
-      { name: "SFSE/Plugins/OSFIdentity/Packs/Example_Dist/Starfield.esm/00005983.ref", data: "Example Sarah.json\n" }
+      { name: "SFSE/Plugins/OSF/Identity/Packs/Example_Dist/Starfield.esm/00005983.ref", data: "Example Sarah.json\n" }
     ]);
     const reopenRefZipPath = path.join(tmpDir, "Example_Dist.zip");
     fs.writeFileSync(reopenRefZipPath, reopenRefZip);
@@ -876,7 +876,7 @@ async function run() {
     const liveLogPath = path.join(liveRoot, "OSF Identity.log");
     const liveSfseDir = path.join(liveData, "SFSE", "Plugins");
     const livePresetsDir = path.join(liveSfseDir, "Chargen", "Presets");
-    const liveExistingPackDir = path.join(liveSfseDir, "OSFIdentity", "Packs", "00_Existing_Sarah", "Starfield.esm");
+    const liveExistingPackDir = path.join(liveSfseDir, "OSF", "Identity", "Packs", "00_Existing_Sarah", "Starfield.esm");
     const liveTexRel = "textures/actors/human/faces/chargen/postblenddetails/lipstick1/live_custom_glam.dds";
     const liveTexPath = path.join(liveData, ...liveTexRel.split("/"));
 
@@ -1015,8 +1015,8 @@ async function run() {
       await cdp.eval("document.getElementById('save-to-mo2-btn').click()");
       await waitForEval("!document.getElementById('save-to-mo2-btn').disabled && document.getElementById('next-steps-host').innerText.includes('Saved \"00_Live_Saved_Pack\" to Data')");
 
-      const savedPresetFile = path.join(liveSfseDir, "OSFIdentity", "Packs", "00_Live_Saved_Pack", "Starfield.esm", "00005983.json");
-      const savedReadmeFile = path.join(liveSfseDir, "OSFIdentity", "Packs", "00_Live_Saved_Pack", "README.txt");
+      const savedPresetFile = path.join(liveSfseDir, "OSF", "Identity", "Packs", "00_Live_Saved_Pack", "Starfield.esm", "00005983.json");
+      const savedReadmeFile = path.join(liveSfseDir, "OSF", "Identity", "Packs", "00_Live_Saved_Pack", "README.txt");
       assert.ok(fs.existsSync(savedPresetFile), "Saved preset file must exist in virtual Data");
       assert.ok(fs.existsSync(savedReadmeFile), "Saved README.txt must exist in virtual Data");
       const savedBuf = fs.readFileSync(savedPresetFile);

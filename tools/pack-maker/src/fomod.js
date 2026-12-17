@@ -110,7 +110,7 @@
       lines.push("Note: Omits body morph regions (target body region sliders will reset to neutral).");
     }
 
-    lines.push("", `Installs: SFSE\\Plugins\\OSFIdentity\\Packs\\${packName}\\${t.plugin}\\${fid}.${ext}`);
+    lines.push("", `Installs: SFSE\\Plugins\\OSF\\Identity\\Packs\\${packName}\\${t.plugin}\\${fid}.${ext}`);
     return lines.join("\n");
   }
 
@@ -165,7 +165,7 @@
         ext,
         baseLabel,
         groupId: classifyNpcFomodGroup(entry),
-        winRelPath: `SFSE\\Plugins\\OSFIdentity\\Packs\\${packName}\\${entry.target.plugin}\\${fid}.${ext}`
+        winRelPath: `SFSE\\Plugins\\OSF\\Identity\\Packs\\${packName}\\${entry.target.plugin}\\${fid}.${ext}`
       };
     });
 
@@ -195,7 +195,7 @@
       .filter(g => g.items.length > 0);
 
     const groupType = activeGroups.length === 1 ? "SelectAtLeastOne" : "SelectAny";
-    const readmeWinPath = `SFSE\\Plugins\\OSFIdentity\\Packs\\${packName}\\README.txt`;
+    const readmeWinPath = `SFSE\\Plugins\\OSF\\Identity\\Packs\\${packName}\\README.txt`;
 
     const lines = [
       '<?xml version="1.0" encoding="utf-8"?>',

@@ -194,8 +194,8 @@ async function run() {
 
   // 6. ZIP round-trip + OSF Identity pack structure detection (including wrapped paths & .. in pack name)
   const packZip = await zip.createZip([
-    { name: "SFSE/Plugins/OSFIdentity/Packs/Author..Sarah/Starfield.esm/00005983.json", data: sarahJsonBytes },
-    { name: "SFSE/Plugins/OSFIdentity/Packs/Author..Sarah/README.txt", data: "Hello" }
+    { name: "SFSE/Plugins/OSF/Identity/Packs/Author..Sarah/Starfield.esm/00005983.json", data: sarahJsonBytes },
+    { name: "SFSE/Plugins/OSF/Identity/Packs/Author..Sarah/README.txt", data: "Hello" }
   ]);
   const reloaded = await zip.extractPresetsFromZip(packZip);
   assert.equal(reloaded.length, 1);
@@ -209,11 +209,11 @@ async function run() {
   await assert.rejects(() => zip.createZip([{ name: "SFSE/../evil.txt", data: "x" }]));
   await assert.rejects(() => zip.createZip([{ name: "SFSE/./evil.txt", data: "x" }]));
   assert.deepEqual(
-    zip.parseIdentityPackEntryPath("MyMo2Mod/SFSE/Plugins/OSFIdentity/Packs/Ozooma_Pack/Starfield.esm/00005983.json"),
+    zip.parseIdentityPackEntryPath("MyMo2Mod/SFSE/Plugins/OSF/Identity/Packs/Ozooma_Pack/Starfield.esm/00005983.json"),
     { packName: "Ozooma_Pack", plugin: "Starfield.esm", localFormId: "00005983", ext: "json" }
   );
   assert.deepEqual(
-    zip.parseIdentityPackEntryPath("OptionalVersion/Data/SFSE/Plugins/OSFIdentity/Packs/Ozooma_Pack/Starfield.esm/000059A7.npc"),
+    zip.parseIdentityPackEntryPath("OptionalVersion/Data/SFSE/Plugins/OSF/Identity/Packs/Ozooma_Pack/Starfield.esm/000059A7.npc"),
     { packName: "Ozooma_Pack", plugin: "Starfield.esm", localFormId: "000059A7", ext: "npc" }
   );
   console.log("PASS ZIP writer/reader round-trip, path-segment checks & wrapped pack detection");
@@ -511,7 +511,7 @@ async function run() {
   assert.match(fomodFiles[1].data, /<group name="Elite Crew" type="SelectAny">/);
   assert.match(fomodFiles[1].data, /<plugin name="Sahima Ka&apos;dic">/);
   assert.match(fomodFiles[1].data, /ExampleHairMod\.esm/);
-  assert.match(fomodFiles[1].data, /SFSE\\Plugins\\OSFIdentity\\Packs\\Ozooma_Companions\\Starfield\.esm\\00005983\.json/);
+  assert.match(fomodFiles[1].data, /SFSE\\Plugins\\OSF\\Identity\\Packs\\Ozooma_Companions\\Starfield\.esm\\00005983\.json/);
 
   // Single-group pack uses SelectAtLeastOne & disambiguates duplicate names
   const dupNameEntries = [
@@ -538,9 +538,9 @@ async function run() {
   // ZIP round-trip detects FOMOD while preserving preset packInfo
   const fomodZipBytes = await zip.createZip([
     ...fomodFiles,
-    { name: "SFSE/Plugins/OSFIdentity/Packs/Ozooma_Companions/Starfield.esm/00005983.json", data: sarahJsonBytes },
-    { name: "SFSE/Plugins/OSFIdentity/Packs/Ozooma_Companions/Starfield.esm/00005638.json", data: strippedAll.bytes },
-    { name: "SFSE/Plugins/OSFIdentity/Packs/Ozooma_Companions/README.txt", data: "Readme" }
+    { name: "SFSE/Plugins/OSF/Identity/Packs/Ozooma_Companions/Starfield.esm/00005983.json", data: sarahJsonBytes },
+    { name: "SFSE/Plugins/OSF/Identity/Packs/Ozooma_Companions/Starfield.esm/00005638.json", data: strippedAll.bytes },
+    { name: "SFSE/Plugins/OSF/Identity/Packs/Ozooma_Companions/README.txt", data: "Readme" }
   ]);
   const fomodArc = await zip.extractPackArchive(fomodZipBytes);
   assert.equal(fomodArc.hasFomod, true);
@@ -680,7 +680,7 @@ async function run() {
   // ZIP extraction detects SFSE/Plugins/Chargen/Presets/ paths AND .ref pack entries
   assert.equal(zip.parseCharGenPresetEntryPath("SFSE/Plugins/Chargen/Presets/Example Sarah.json"), "Example Sarah.json");
   assert.equal(zip.parseCharGenPresetEntryPath("Data/SFSE/Plugins/Chargen/Presets/Pack/Example Sarah.json"), "Pack/Example Sarah.json");
-  assert.equal(zip.parseIdentityPackEntryPath("SFSE/Plugins/OSFIdentity/Packs/Example_Dist/Starfield.esm/00005983.ref").ext, "ref");
+  assert.equal(zip.parseIdentityPackEntryPath("SFSE/Plugins/OSF/Identity/Packs/Example_Dist/Starfield.esm/00005983.ref").ext, "ref");
 
   const cgZip = await zip.createZip([
     { name: "SFSE/Plugins/Chargen/Presets/Example Sarah.json", data: sarahJsonBytes }
@@ -690,7 +690,7 @@ async function run() {
   assert.equal(cgExtracted.presets[0].charGenRefPath, "Example Sarah.json");
 
   const refPackZip = await zip.createZip([
-    { name: "SFSE/Plugins/OSFIdentity/Packs/Example_Dist/Starfield.esm/00005983.ref", data: "Example Sarah.json\n" }
+    { name: "SFSE/Plugins/OSF/Identity/Packs/Example_Dist/Starfield.esm/00005983.ref", data: "Example Sarah.json\n" }
   ]);
   const refExtracted = await zip.extractPackArchive(refPackZip);
   assert.equal(refExtracted.presets.length, 1);
@@ -731,7 +731,7 @@ async function run() {
   assert.match(distBbcode, /Example Sarah\.json/);
 
   const distFomod = fomod.buildFomodModuleConfigXml("Example_Dist", distEntries, {});
-  assert.match(distFomod, /SFSE\\Plugins\\OSFIdentity\\Packs\\Example_Dist\\Starfield\.esm\\00005983\.ref/);
+  assert.match(distFomod, /SFSE\\Plugins\\OSF\\Identity\\Packs\\Example_Dist\\Starfield\.esm\\00005983\.ref/);
   assert.match(distFomod, /CharGenMenu preset file: SFSE\\Plugins\\Chargen\\Presets\\Example Sarah\.json/);
 
   // Log Inspector handles .ref warnings and arrows

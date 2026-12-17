@@ -40,7 +40,7 @@
       case "bone_slider_not_found":
         return "This preset uses face sliders your game doesn't have. Install the face slider mod it was made with (such as Facial Preset Settings) and fully restart Starfield.";
       case "package_root_missing":
-        return "No packs folder exists yet. Install at least one OSF Identity appearance pack under Data/SFSE/Plugins/OSFIdentity/Packs/.";
+        return "No packs folder exists yet. Install at least one OSF Identity appearance pack under Data/SFSE/Plugins/OSF/Identity/Packs/.";
       case "invalid_convention_layout":
         return "Move preset files inside Packs/<PackName>/<OwningPlugin>/<LocalFormID>.<json|npc|ref>.";
       case "invalid_convention_plugin":

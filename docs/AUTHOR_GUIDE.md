@@ -13,13 +13,13 @@ Three entry types are accepted:
 Install packs beneath:
 
 ```text
-Data/SFSE/Plugins/OSFIdentity/Packs/
+Data/SFSE/Plugins/OSF/Identity/Packs/
 ```
 
 A complete pack looks like this:
 
 ```text
-Data/SFSE/Plugins/OSFIdentity/Packs/
+Data/SFSE/Plugins/OSF/Identity/Packs/
   Cool_Appearance_Pack/              # pack name
     Starfield.esm/                  # plugin that owns the target NPC
       00005983.npc                  # target's plugin-local FormID
@@ -74,8 +74,8 @@ You can connect Pack Maker live to your active MO2 profile in two ways:
 Both modes expose the same live features inside Pack Maker:
 
 - Verifies every required plugin against your active `Plugins.txt` + virtual `Data\` (`Enabled`, `Disabled in Plugins.txt`, or `Missing in MO2`) and checks custom `.dds` face textures against loose files in `Data\Textures\`.
-- Flags active pack conflicts in `Data\SFSE\Plugins\OSFIdentity\Packs\` before launching Starfield, with a 1-click `Use 00_ priority` button and a drawer to load any or all active packs straight into the Conflict Resolver.
-- Lets you browse exported CharGenMenu presets, scan enabled modded `.esm`/`.esp`/`.esl` plugins directly from `Data\`, auto-load `OSF Identity.log`, and save BOM-free packs straight into MO2 (as a standalone mod or into `Data\SFSE\Plugins\OSFIdentity\Packs\<PackName>\`, with overwrite confirmation).
+- Flags active pack conflicts in `Data\SFSE\Plugins\OSF\Identity\Packs\` before launching Starfield, with a 1-click `Use 00_ priority` button and a drawer to load any or all active packs straight into the Conflict Resolver.
+- Lets you browse exported CharGenMenu presets, scan enabled modded `.esm`/`.esp`/`.esl` plugins directly from `Data\`, auto-load `OSF Identity.log`, and save BOM-free packs straight into MO2 (as a standalone mod or into `Data\SFSE\Plugins\OSF\Identity\Packs\<PackName>\`, with overwrite confirmation).
 
 The Windows helper also provides standalone CLI commands (`-FindPresets`, `-CheckLog`, `-CheckConflicts`, `-InstallZip`, `-ExtractArchive`, `-Menu`) and drag-and-drop shortcuts on `OSF-Identity-Pack-Maker.cmd`.
 

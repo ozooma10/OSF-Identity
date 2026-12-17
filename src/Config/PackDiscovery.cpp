@@ -348,7 +348,7 @@ namespace Config
         PresetsRootState presetsRoot{
             .configuredRoot = !a_chargenPresetsRoot.empty()
                 ? a_chargenPresetsRoot
-                : (absPacksRoot.lexically_normal().parent_path().parent_path() / L"Chargen" / L"Presets")
+                : (absPacksRoot.lexically_normal().parent_path().parent_path().parent_path() / L"Chargen" / L"Presets")
         };
 
         std::vector<DirEntry> packDirectories;

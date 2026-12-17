@@ -60,10 +60,10 @@ namespace Config
             return "This preset uses face sliders your game doesn't have. Install the required slider mod (e.g. Facial Preset Settings) or strip unused zero sliders in Pack Maker.";
         }
         if (a_code == "package_root_missing") {
-            return "Install at least one appearance pack under Data/SFSE/Plugins/OSFIdentity/Packs/ and restart Starfield.";
+            return "Install at least one appearance pack under Data/SFSE/Plugins/OSF/Identity/Packs/ and restart Starfield.";
         }
         if (a_code == "stray_package_root_file") {
-            return "Move loose files into a named pack folder under Data/SFSE/Plugins/OSFIdentity/Packs/<PackName>/.";
+            return "Move loose files into a named pack folder under Data/SFSE/Plugins/OSF/Identity/Packs/<PackName>/.";
         }
         if (a_code == "invalid_convention_layout") {
             return "Place presets at Packs/<PackName>/<OwningPlugin>/<LocalFormID>.<json|npc|ref>.";

@@ -60,7 +60,7 @@ function Invoke-IdentityCity {
     if (!$hasDll) { $payload = @($payload | Where-Object relative -NotLike '*.dll') }
     if ($CityFrames -in 'Empty','ScaleEmpty') {
         Set-IdentityPayload removed
-        if (Test-Path -LiteralPath (Join-Path $pluginsDir 'OSFIdentity\Packs')) {
+        if (Test-Path -LiteralPath (Join-Path $pluginsDir 'OSF\Identity\Packs')) {
             throw '[blocked] Unexpected preset directory in the empty test mod.'
         }
     } else { Set-IdentityPayload active }

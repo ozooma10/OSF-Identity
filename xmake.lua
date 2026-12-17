@@ -76,7 +76,7 @@ target("OSF Identity")
     if has_config("test_fixtures") then
         add_installfiles(
             "fixtures/osf-identity/Packs/(**)",
-            { prefixdir = "SFSE/Plugins/OSFIdentity/Packs" }
+            { prefixdir = "SFSE/Plugins/OSF/Identity/Packs" }
         )
     end
 

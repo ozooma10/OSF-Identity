@@ -532,9 +532,9 @@ class MO2BridgeBackend:
             or self._resolve_virtual_file("SFSE/Plugins/CharGenMenu.dll", data_dir) is not None
         )
 
-        # 3. Active packs in virtual SFSE/Plugins/OSFIdentity/Packs/<Pack>/<Plugin>/<Hex>.<json|npc|ref>
+        # 3. Active packs in virtual SFSE/Plugins/OSF/Identity/Packs/<Pack>/<Plugin>/<Hex>.<json|npc|ref>
         pack_files_map = self._list_virtual_subdir_files(
-            "SFSE/Plugins/OSFIdentity/Packs",
+            "SFSE/Plugins/OSF/Identity/Packs",
             data_dir,
             recursive=True,
         )
@@ -893,7 +893,7 @@ class MO2BridgeBackend:
                 )
                 assert mod_dir is not None
                 assert_under_path(mod_dir, mods_root, "MO2 mods directory")
-                pack_dest_dir = mod_dir / "SFSE" / "Plugins" / "OSFIdentity" / "Packs" / pack_name
+                pack_dest_dir = mod_dir / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs" / pack_name
                 assert_under_path(pack_dest_dir, mod_dir, "target MO2 mod directory")
 
                 if (existing_mod is not None or mod_dir.exists()) and not overwrite:
@@ -961,7 +961,7 @@ class MO2BridgeBackend:
             # Overwrite fallback when save-as-mo2-mod is disabled
             if overwrite_root is None:
                 return 400, {"ok": False, "error": "MO2 Overwrite directory is not available."}
-            packs_root = overwrite_root / "SFSE" / "Plugins" / "OSFIdentity" / "Packs"
+            packs_root = overwrite_root / "SFSE" / "Plugins" / "OSF" / "Identity" / "Packs"
             packs_root.mkdir(parents=True, exist_ok=True)
             pack_dest_dir = packs_root / pack_name
             assert_under_path(pack_dest_dir, packs_root, "MO2 Overwrite packs")
@@ -1262,7 +1262,7 @@ def locate_pack_maker_html(
         for vpath in (
             "OSF-Identity-Pack-Maker.html",
             "Docs/OSF Identity/OSF-Identity-Pack-Maker.html",
-            "SFSE/Plugins/OSFIdentity/OSF-Identity-Pack-Maker.html",
+            "SFSE/Plugins/OSF/Identity/OSF-Identity-Pack-Maker.html",
         ):
             try:
                 resolved = str(organizer.resolvePath(vpath) or "").strip()

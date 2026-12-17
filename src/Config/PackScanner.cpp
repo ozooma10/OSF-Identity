@@ -238,7 +238,7 @@ namespace Config
 
     std::filesystem::path DefaultPacksDirectory()
     {
-        return std::filesystem::path{ REX::FModule::GetExecutingModule().GetFileName() }.parent_path() / L"Data" / L"SFSE" / L"Plugins" / L"OSFIdentity" / L"Packs";
+        return std::filesystem::path{ REX::FModule::GetExecutingModule().GetFileName() }.parent_path() / L"Data" / L"SFSE" / L"Plugins" / L"OSF" / L"Identity" / L"Packs";
     }
 
     std::filesystem::path DefaultChargenPresetsDirectory()

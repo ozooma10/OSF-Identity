@@ -50,7 +50,7 @@ Starfield ReferenceSet3d event
 
 `Config::RunScan` performs all filesystem and data resolution before runtime events are accepted:
 
-1. `PackDiscovery` reads loose `.npc`, `.json`, and `.ref` files from `Data/SFSE/Plugins/OSFIdentity/Packs/<Pack>/<OwningPlugin>/<LocalFormID>.<format>`. Each `.ref` file contains a single relative path resolved and sandboxed beneath `Data/SFSE/Plugins/Chargen/Presets/` to a target `.json` or `.npc` file.
+1. `PackDiscovery` reads loose `.npc`, `.json`, and `.ref` files from `Data/SFSE/Plugins/OSF/Identity/Packs/<Pack>/<OwningPlugin>/<LocalFormID>.<format>`. Each `.ref` file contains a single relative path resolved and sandboxed beneath `Data/SFSE/Plugins/Chargen/Presets/` to a target `.json` or `.npc` file.
 2. `PackScanner` resolves the owning plugin and plugin-local FormID to the loaded runtime `TESNPC`. Full, medium, and small plugins are handled separately. Both unique and non-unique NPCs and any race with matching preset/chargen data are accepted.
 3. `Preset` dispatches by extension and normalizes either the CK-compatible `.npc` contract or CharGenMenu Version 2 `.json` contract.
    `Resolver` resolves EditorID references from `.npc` files and plugin-local form references from `.json` files, verifies race and sex match the target, and resolves headparts, morphs, colors, and AVM data.

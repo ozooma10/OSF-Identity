@@ -468,19 +468,19 @@ function Invoke-CheckConflicts {
         $packRoots.Add([PSCustomObject]@{ Source = 'Packs'; Path = $explicitPacks })
     } else {
         if ($dataDir) {
-            $dp = Join-Path $dataDir 'SFSE\Plugins\OSFIdentity\Packs'
+            $dp = Join-Path $dataDir 'SFSE\Plugins\OSF\Identity\Packs'
             if (Test-Path -LiteralPath $dp -PathType Container) {
                 $packRoots.Add([PSCustomObject]@{ Source = 'Starfield Data'; Path = $dp })
             }
         }
         if ($mo2Mods) {
             foreach ($mod in (Get-ChildItem -LiteralPath $mo2Mods -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
-                $mp = Join-Path $mod.FullName 'SFSE\Plugins\OSFIdentity\Packs'
+                $mp = Join-Path $mod.FullName 'SFSE\Plugins\OSF\Identity\Packs'
                 if (Test-Path -LiteralPath $mp -PathType Container) {
                     $packRoots.Add([PSCustomObject]@{ Source = "MO2: $($mod.Name)"; Path = $mp })
                 }
             }
-            $owPacks = Join-Path (Split-Path -Path $mo2Mods -Parent) 'overwrite\SFSE\Plugins\OSFIdentity\Packs'
+            $owPacks = Join-Path (Split-Path -Path $mo2Mods -Parent) 'overwrite\SFSE\Plugins\OSF\Identity\Packs'
             if (Test-Path -LiteralPath $owPacks -PathType Container) {
                 $packRoots.Add([PSCustomObject]@{ Source = 'MO2 Overwrite'; Path = $owPacks })
             }
@@ -669,14 +669,14 @@ function Invoke-InstallZip {
                 $hasFomodMetadata = $true
                 continue
             }
-            if (-not $rel.StartsWith('SFSE/Plugins/OSFIdentity/Packs/', [StringComparison]::OrdinalIgnoreCase)) {
-                throw "Unexpected entry outside SFSE/Plugins/OSFIdentity/Packs/ in pack archive: $norm"
+            if (-not $rel.StartsWith('SFSE/Plugins/OSF/Identity/Packs/', [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Unexpected entry outside SFSE/Plugins/OSF/Identity/Packs/ in pack archive: $norm"
             }
-            $subParts = $rel.Substring('SFSE/Plugins/OSFIdentity/Packs/'.Length) -split '/'
+            $subParts = $rel.Substring('SFSE/Plugins/OSF/Identity/Packs/'.Length) -split '/'
             if ($subParts.Count -lt 2 -or -not (Test-SafePackName $subParts[0])) {
                 throw "Invalid pack folder name in archive entry: $norm"
             }
-            if ($rel -match '^SFSE/Plugins/OSFIdentity/Packs/([^/]+)/([^/]+\.(?:esm|esp|esl))/([0-9A-Fa-f]{1,8})\.(json|npc|ref)$') {
+            if ($rel -match '^SFSE/Plugins/OSF/Identity/Packs/([^/]+)/([^/]+\.(?:esm|esp|esl))/([0-9A-Fa-f]{1,8})\.(json|npc|ref)$') {
                 if (-not (Test-PluginName $Matches[2])) {
                     throw "Invalid owning plugin folder in archive entry: $norm"
                 }
@@ -690,7 +690,7 @@ function Invoke-InstallZip {
     }
 
     if ($presetCount -eq 0 -or $packNames.Count -eq 0) {
-        throw "Archive '$zipFull' does not contain an OSF Identity pack (expected SFSE/Plugins/OSFIdentity/Packs/<PackName>/<Plugin>/<LocalFormID>.<json|npc|ref>)."
+        throw "Archive '$zipFull' does not contain an OSF Identity pack (expected SFSE/Plugins/OSF/Identity/Packs/<PackName>/<Plugin>/<LocalFormID>.<json|npc|ref>)."
     }
 
     $modFolderName = if ($packNames.Count -eq 1) {
@@ -970,11 +970,11 @@ function Get-LiveEnvironmentSnapshot {
         }
     }
 
-    # 3. Scan active packs in virtualized Data\SFSE\Plugins\OSFIdentity\Packs\
+    # 3. Scan active packs in virtualized Data\SFSE\Plugins\OSF\Identity\Packs\
     $activePacks = [Collections.Generic.List[object]]::new()
     $activeTargetsMap = @{} # "foldedplugin:HEX8" -> List[packName]
     if ($dataDir) {
-        $packsRoot = Join-Path $dataDir 'SFSE\Plugins\OSFIdentity\Packs'
+        $packsRoot = Join-Path $dataDir 'SFSE\Plugins\OSF\Identity\Packs'
         if (Test-Path -LiteralPath $packsRoot -PathType Container) {
             foreach ($packDir in (Get-ChildItem -LiteralPath $packsRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
                 $packId = $packDir.Name
@@ -1441,9 +1441,9 @@ function Invoke-LiveBridgeServer {
                         Write-JsonResponse -Stream $stream -StatusCode 400 -StatusText 'Bad Request' -Payload @{ ok = $false; error = 'Invalid pack preset path.' }
                         continue
                     }
-                    $packsRoot = Join-Path $snap.dataDir 'SFSE\Plugins\OSFIdentity\Packs'
+                    $packsRoot = Join-Path $snap.dataDir 'SFSE\Plugins\OSF\Identity\Packs'
                     $fullFile = Join-Path (Join-Path (Join-Path $packsRoot $pPack) $pPlugin) $pFile
-                    Assert-UnderPath -Path $fullFile -AllowedRoot $packsRoot -Label 'OSFIdentity Packs'
+                    Assert-UnderPath -Path $fullFile -AllowedRoot $packsRoot -Label 'OSF Identity Packs'
                     if (-not (Test-Path -LiteralPath $fullFile -PathType Leaf)) {
                         Write-JsonResponse -Stream $stream -StatusCode 404 -StatusText 'Not Found' -Payload @{ ok = $false; error = 'Pack preset file not found.' }
                         continue
@@ -1530,16 +1530,16 @@ function Invoke-LiveBridgeServer {
                         continue
                     }
 
-                    $packsRoot = Join-Path $snap.dataDir 'SFSE\Plugins\OSFIdentity\Packs'
+                    $packsRoot = Join-Path $snap.dataDir 'SFSE\Plugins\OSF\Identity\Packs'
                     [void][IO.Directory]::CreateDirectory($packsRoot)
                     $packDestDir = Join-Path $packsRoot $packName
-                    Assert-UnderPath -Path $packDestDir -AllowedRoot $packsRoot -Label 'OSFIdentity Packs'
+                    Assert-UnderPath -Path $packDestDir -AllowedRoot $packsRoot -Label 'OSF Identity Packs'
 
                     if ((Test-Path -LiteralPath $packDestDir) -and -not $overwrite) {
                         Write-JsonResponse -Stream $stream -StatusCode 409 -StatusText 'Conflict' -Payload @{
                             ok            = $false
                             alreadyExists = $true
-                            error         = "Pack folder '$packName' already exists in Data\SFSE\Plugins\OSFIdentity\Packs\. Confirm overwrite to replace it."
+                            error         = "Pack folder '$packName' already exists in Data\SFSE\Plugins\OSF\Identity\Packs\. Confirm overwrite to replace it."
                         }
                         continue
                     }

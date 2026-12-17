@@ -620,7 +620,7 @@ int main()
 
     // Distribution pack .ref pointers resolving against Data/SFSE/Plugins/Chargen/Presets/
     const auto distData = root / "dist-data" / "SFSE" / "Plugins";
-    const auto distPacks = distData / "OSFIdentity" / "Packs";
+    const auto distPacks = distData / "OSF" / "Identity" / "Packs";
     const auto distPresets = distData / "Chargen" / "Presets";
     Write(distPresets / "Example Sarah.json", "{}");
     Write(distPresets / "Subfolder" / "Example Andreja.npc", "{}");
@@ -648,7 +648,7 @@ int main()
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005983.ref",
           "Missing Preset.json\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005984.ref",
-          "../OSFIdentity/Packs/other.json\n");
+          "../OSF/Identity/Packs/other.json\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005985.ref",
           "/Example Sarah.json\n");
     Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005986.ref",

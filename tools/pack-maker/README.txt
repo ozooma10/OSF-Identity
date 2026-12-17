@@ -74,13 +74,13 @@ When connected to your live load order, Pack Maker unlocks:
   against your active Plugins.txt + virtual Data\ (Enabled / Disabled / Missing),
   and custom loose .dds face textures are verified in Data\Textures\.
 - Live active-pack conflict warnings: warns immediately if another enabled pack
-  in Data\SFSE\Plugins\OSFIdentity\Packs\ already targets the same NPC and beats
+  in Data\SFSE\Plugins\OSF\Identity\Packs\ already targets the same NPC and beats
   your pack name alphabetically (with a 1-click "Use 00_ priority" fix).
 - Direct browsing without hunting folders: browse & add exported CharGenMenu
   presets, load any (or all) active MO2 packs directly into the Conflict Resolver,
   and scan enabled modded .esm/.esp/.esl plugins straight from virtual Data\.
 - 1-click direct save (creates an enabled MO2 mod with the native plugin, or
-  writes BOM-free files to Data\SFSE\Plugins\OSFIdentity\Packs\<PackName>\ under
+  writes BOM-free files to Data\SFSE\Plugins\OSF\Identity\Packs\<PackName>\ under
   USVFS, with overwrite protection) and live OSF Identity.log inspection.
 
 

@@ -65,7 +65,7 @@ function Start-TestGame {
     $count = @(Get-ChildItem -LiteralPath $pluginsDir -Recurse -File | Where-Object Extension -in @('.json','.npc')).Count
     $activeCount = if ($portraits) { $portraitTargets.Count } else { 11 }
     if ($count -ne @{baseline=0;active=$activeCount;fallback=1;removed=0;uninstalled=0;control=0;controlReload=0}[$Phase]) { throw "Wrong $Phase payload count $count" }
-    if ($Phase -eq 'fallback' -and !(Test-Path "$pluginsDir\OSFIdentity\Packs\$fallbackPack\Starfield.esm\00005983.*")) {
+    if ($Phase -eq 'fallback' -and !(Test-Path "$pluginsDir\OSF\Identity\Packs\$fallbackPack\Starfield.esm\00005983.*")) {
         throw 'Expected Sarah fallback missing'
     }
     $phaseFile = if ($Phase -eq 'baseline') { 'fresh' } else { $Phase }

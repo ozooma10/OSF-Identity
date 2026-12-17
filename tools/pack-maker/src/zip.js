@@ -333,9 +333,9 @@
 
   function parseIdentityPackEntryPath(entryPath) {
     const norm = String(entryPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
-    // Match SFSE/Plugins/OSFIdentity/Packs/<Pack>/<Plugin.esm>/<HexFormID>.<json|npc|ref>
+    // Match SFSE/Plugins/OSF/Identity/Packs/<Pack>/<Plugin.esm>/<HexFormID>.<json|npc|ref>
     // with any optional leading Data/ or wrapper mod folder (e.g. MO2 mod folders & Nexus ZIPs).
-    const fullMatch = norm.match(/(?:^|\/)sfse\/plugins\/osfidentity\/packs\/([^/]+)\/([^/]+\.(?:esm|esp|esl))\/([0-9a-f]{1,8})\.(json|npc|ref)$/i);
+    const fullMatch = norm.match(/(?:^|\/)sfse\/plugins\/osf\/identity\/packs\/([^/]+)\/([^/]+\.(?:esm|esp|esl))\/([0-9a-f]{1,8})\.(json|npc|ref)$/i);
     if (fullMatch) {
       const fid = parseInt(fullMatch[3], 16);
       if (Number.isFinite(fid) && fid > 0 && fid <= 0x00ffffff) {

@@ -68,7 +68,7 @@ function Get-IdentityPayload {
             $relative = [IO.Path]::GetRelativePath($root, $file.FullName)
             $phases = @('active')
             if ($relative -ceq "$fallbackPack\Starfield.esm\$fallbackFile") { $phases += 'fallback' }
-            @{source=$file.FullName; relative="SFSE\Plugins\OSFIdentity\Packs\$relative"; phases=$phases}
+            @{source=$file.FullName; relative="SFSE\Plugins\OSF\Identity\Packs\$relative"; phases=$phases}
         }
         $(
             $cgRoot = Join-Path $script:Run.path 'chargen'

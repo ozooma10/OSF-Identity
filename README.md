@@ -23,7 +23,7 @@ Packs are only read at startup, so fully restart the game after adding, changing
 A pack is a folder of presets, with one file for each NPC. The path tells Identity which NPC each preset is for:
 
 ```text
-Data/SFSE/Plugins/OSFIdentity/Packs/
+Data/SFSE/Plugins/OSF/Identity/Packs/
   YourName_Companions/     pack name
     Starfield.esm/         plugin the NPC comes from
       00005983.json        Sarah Morgan's FormID in that plugin
