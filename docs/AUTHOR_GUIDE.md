@@ -1,11 +1,12 @@
 # NPC Appearance Replacer Pack Authoring Guide
 
-OSF Identity uses a filesystem pack format. A pack is just a folder of `.npc` or `.json` presets arranged by target plugin and plugin-local FormID.
+OSF Identity uses a filesystem pack format. A pack is a folder of `.npc`, `.json`, or `.ref` files arranged by target plugin and plugin-local FormID.
 
-Two preset formats are accepted:
+Three entry types are accepted:
 
 - `.npc`: Creation Kit or CharGenMenu export.
-- `.json`: CharGenMenu export
+- `.json`: CharGenMenu Version 2 export.
+- `.ref`: Distribution pointer to an installed preset under `Data/SFSE/Plugins/Chargen/Presets/` (no copying required; updates to the source preset mod carry forward automatically).
 
 ## Pack layout
 
@@ -24,9 +25,29 @@ Data/SFSE/Plugins/OSFIdentity/Packs/
       00005983.npc                  # target's plugin-local FormID
     ExampleCompanion.esm/
       0000082A.json
+  Lovely_Companions_Distribution/   # distribution pack using .ref pointers
+    Starfield.esm/
+      00005983.ref                  # contains: Lovely Sarah.json
 ```
 
 All pack folders and preset files must be installed as loose files. OSF Identity does not discover packs from BA2 archives.
+
+### Distribution packs (`.ref` pointers)
+
+To distribute an existing CharGenMenu preset mod without copying or redistributing the original author's preset files, place a plain UTF-8 `.ref` file at `<Pack>/<OwningPlugin>/<LocalFormID>.ref` containing a single relative path under `Data/SFSE/Plugins/Chargen/Presets/`, for example:
+
+```text
+Lovely Sarah.json
+```
+
+Subfolders under `Data/SFSE/Plugins/Chargen/Presets/` are supported (`Subfolder/Lovely Sarah.json` or `Subfolder\Lovely Sarah.json`). Rules:
+
+- Must be a single line (no control characters, drive letters, leading slashes, or `..` segments) ending in `.json` or `.npc`. Chaining `.ref` to `.ref` is rejected.
+- Must resolve inside `Data/SFSE/Plugins/Chargen/Presets/` (symlinks escaping that directory are rejected).
+- If the referenced preset is not installed on the player's PC, OSF Identity logs a `referenced_preset_missing` warning, skips that NPC, and lets any alphabetically later valid pack win as a fallback.
+- When the player updates the original CharGenMenu preset mod, OSF Identity automatically loads the updated file on next launch.
+
+In Pack Maker, drop a CharGenMenu preset archive (such as a Nexus ZIP containing `SFSE/Plugins/Chargen/Presets/*.json`) and check **Distribution Pack (reference CharGen presets)** to export `.ref` pointers, optional per-NPC FOMOD checkboxes, and pre-audited Nexus requirements BBCode without copying the source presets.
 
 ## Creating a pack
 
@@ -80,7 +101,7 @@ Cool_Appearance_Pack/Starfield.esm/00005983.json
 - Full, medium, and small plugins are supported.
 - Targets must resolve to a loaded `TESNPC` base record. Both unique and non-unique NPCs, as well as custom races with valid chargen data, are supported.
 - The preset must use the same race and sex as the target. Race and sex conversion are not supported.
-- Each pack may contain only one preset for a target. `5983.npc` and `00005983.json` identify the same local FormID and therefore conflict.
+- Each pack may contain only one preset for a target. `5983.npc`, `00005983.json`, and `00005983.ref` identify the same local FormID and therefore conflict.
 - A preset replaces the target's complete face-and-body appearance. OSF Identity does not apply independent appearance layers.
 
 The runtime validates forms referenced by the preset, including its race, headparts, morph data, colors, and AVM entries. 

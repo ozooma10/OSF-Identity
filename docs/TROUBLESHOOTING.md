@@ -53,6 +53,12 @@ Common discovery messages:
   plugin-local hexadecimal FormID, contains `0x`, or exceeds `00FFFFFF`.
 - `invalid_preset` - the `.npc` or `.json` file is empty, too large,
   inaccessible, or resolves outside its pack folder.
+- `invalid_reference` - a `.ref` file is empty, malformed, chains to another
+  `.ref`, uses an absolute/traversal path, or resolves outside
+  `Data/SFSE/Plugins/Chargen/Presets/`.
+- `referenced_preset_missing` - a `.ref` file points to a CharGenMenu preset
+  that is not installed under `Data/SFSE/Plugins/Chargen/Presets/`. Install the
+  required preset mod and restart Starfield.
 - `duplicate_convention_filename` or `duplicate_target` - the pack contains
   more than one filename for the same target.
 

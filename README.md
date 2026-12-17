@@ -35,7 +35,7 @@ Pack Maker can also inspect and fix common preset errors (including stripping un
 
 If you use Mod Organizer 2, you can either copy [`osf_identity_pack_maker.py`](tools/pack-maker/mo2-plugin/osf_identity_pack_maker.py) into `MO2\plugins\` for a **Tools → OSF Identity Pack Maker** menu entry (keeps MO2 unlocked and saves packs straight as enabled MO2 mods), or add [`OSF-Identity-Pack-Maker.cmd`](tools/pack-maker/OSF-Identity-Pack-Maker.cmd) as an MO2 executable. Either way, Pack Maker checks required plugins, loose face textures and active pack conflicts directly against your active profile and lets you browse exported CharGenMenu presets and installed packs.
 
-The preset must match the NPC's race and sex. If it uses hair, face sliders or other parts from a mod, that mod has to be installed too. Get permission from the preset's author before sharing a pack that uses their work.
+The preset must match the NPC's race and sex. If it uses hair, face sliders or other parts from a mod, that mod has to be installed too. Get permission from the preset's author before sharing a pack that copies their files—or enable **Distribution Pack** in Pack Maker to ship `.ref` pointers to `Data/SFSE/Plugins/Chargen/Presets/` so players install the original preset mod and updates carry forward automatically.
 
 You can also build a pack by hand. It's a folder laid out like this:
 
