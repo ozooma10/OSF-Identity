@@ -40,22 +40,33 @@ Pack Maker creates these folders and file names for you. See the [Author Guide](
 
 Pack Maker turns a CharGenMenu (`.json`) or Creation Kit (`.npc`) preset into a pack you can install.
 
-### 1. Add Pack Maker to MO2
+### 1. Add Pack Maker to your mod manager
 
-1. Extract the Pack Maker ZIP to a folder outside the game. Don't install it as a mod.
-2. In MO2, open the launch dropdown where you pick SFSE and choose **Edit**.
-3. Choose **Add from file**, select `OSF-Identity-Pack-Maker.cmd` and click **OK**.
+Extract the Pack Maker ZIP to a folder outside the game. Don't install it as a mod. Then follow the steps for your mod manager.
+
+#### Add Pack Maker to MO2 (recommended)
+
+1. Open the launch dropdown where you pick SFSE and choose **Edit**.
+2. Choose **Add from file**, select `OSF-Identity-Pack-Maker.cmd` and click **OK**.
 
 Pack Maker is now in the same dropdown as SFSE.
 
+#### Add Pack Maker to Vortex
+
+1. On the Dashboard or Tools page, add a new tool.
+2. Set **Target** to `OSF-Identity-Pack-Maker.cmd` and **Command Line** to `-Serve`.
+3. Turn on **Run in shell** and save.
+
+Pack Maker is now in your Vortex tools. Deploy your mods before you run it. If it can't find your game, see the [Vortex notes](docs/AUTHOR_GUIDE.md#running-pack-maker-from-vortex).
+
 ### 2. Make the pack
 
-1. Select Pack Maker in the dropdown and click **Run**. It opens in your browser.
+1. Run Pack Maker from MO2 or Vortex. It opens in your browser.
 2. Drop in a preset and choose the NPC. The preset must match the NPC's race and sex.
-3. Download the pack, then click **Finish & Unlock MO2**.
-4. Install the ZIP in MO2 like any other mod.
+3. Download the pack, then click **Finish & Unlock MO2** (or **Finish** in Vortex).
+4. Install the ZIP like any other mod.
 
-**Not using MO2?** Use the [web version](https://ozooma10.github.io/OSF-Identity/), or [add Pack Maker to Vortex](docs/AUTHOR_GUIDE.md#running-pack-maker-from-vortex).
+You can also use the [web version](https://ozooma10.github.io/OSF-Identity/) without adding anything to your mod manager.
 
 Before sharing a pack, get permission from the preset's author. The [Author Guide](docs/AUTHOR_GUIDE.md) covers sharing, Pack Maker's other features and building a pack by hand.
 

@@ -4,12 +4,10 @@ set "SCRIPT_DIR=%~dp0"
 set "PS_SCRIPT=%SCRIPT_DIR%osf-pack-maker.ps1"
 set "HTML_FILE=%SCRIPT_DIR%OSF-Identity-Pack-Maker.html"
 
-where pwsh >nul 2>nul
-if %ERRORLEVEL%==0 (
-    set "PS_EXE=pwsh"
-) else (
-    set "PS_EXE=powershell.exe"
-)
+rem Use Windows PowerShell 5.1 even when PowerShell 7 is installed: pwsh 7.6 crashes under MO2's USVFS.
+set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+rem Drop any module path inherited from a PowerShell 7 session so 5.1 loads its own modules.
+set "PSModulePath="
 
 if "%~1"=="" (
     "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" -AutoLaunch
