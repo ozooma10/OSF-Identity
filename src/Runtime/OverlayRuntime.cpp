@@ -7,6 +7,7 @@
 #include "FaceTextureCompositor.h"
 #include "FaceSaveGuard.h"
 #include "GeneratedFaceFlags.h"
+#include "IdentityService.h"
 #include "NPCPresetApplicator.h"
 #include "RuntimeSafety.h"
 
@@ -281,6 +282,12 @@ namespace Runtime
     {
         const std::scoped_lock lock{ m_stateMutex };
         return !m_previewTouchedBases.empty();
+    }
+
+    std::unordered_set<std::uint32_t> OverlayRuntime::SnapshotPreviewTouchedBases() const
+    {
+        const std::scoped_lock lock{ m_stateMutex };
+        return m_previewTouchedBases;
     }
 
     std::unordered_map<std::uint32_t, OverlayPlan::Stage> OverlayRuntime::SnapshotStages() const
@@ -605,6 +612,7 @@ namespace Runtime
 
             std::unordered_set<std::uint32_t> revertedBases;
             std::unordered_set<std::uint32_t> updatedBases;
+            const std::unordered_set<std::uint32_t> removedSet(removedIDs.begin(), removedIDs.end());
 
             // 1. Revert deactivated bases back to their captured vanilla appearance.
             for (const auto baseID : removedIDs) {
@@ -627,6 +635,30 @@ namespace Runtime
                     if (m_plan.RemoveSlot(baseID)) {
                         m_output = nullptr;
                     }
+                }
+            }
+
+            // 1b. Revert all mutated leveled clones (loaded and unloaded) belonging to any
+            // reverted base so clones returning to memory later do not stay mutated.
+            if (!removedSet.empty()) {
+                for (auto it = m_cloneVanillaSnapshots.begin(); it != m_cloneVanillaSnapshots.end();) {
+                    if (!removedSet.contains(it->second.configuredBaseFormID)) {
+                        ++it;
+                        continue;
+                    }
+                    const auto cloneFormID = it->first;
+                    const auto configuredBaseID = it->second.configuredBaseFormID;
+                    if (auto* cloneNpc = RE::TESForm::LookupByID<RE::TESNPC>(cloneFormID);
+                        cloneNpc && cloneNpc->IsCreated()) {
+                        if (RestoreVanillaAppearance(cloneNpc, it->second.snapshot)) {
+                            revertedBases.insert(configuredBaseID);
+                            REX::INFO("[OverlayRuntime] live reverted leveled clone=0x{:08X} (base=0x{:08X}) to vanilla",
+                                cloneFormID, configuredBaseID);
+                        } else {
+                            REX::WARN("[OverlayRuntime] live clone revert restore failed for clone=0x{:08X}", cloneFormID);
+                        }
+                    }
+                    it = m_cloneVanillaSnapshots.erase(it);
                 }
             }
 
@@ -692,14 +724,6 @@ namespace Runtime
                         }
                         const auto configuredID = configured->GetFormID();
                         if (revertedBases.contains(configuredID)) {
-                            if (created) {
-                                if (const auto cloneSnap = m_cloneVanillaSnapshots.find(base->GetFormID());
-                                    cloneSnap != m_cloneVanillaSnapshots.end()) {
-                                    if (!RestoreVanillaAppearance(base, cloneSnap->second)) {
-                                        REX::WARN("[OverlayRuntime] live clone revert restore failed for base=0x{:08X}", base->GetFormID());
-                                    }
-                                }
-                            }
                             try {
                                 actor->RefreshAppearance(false, 0x28, false);
                                 REX::INFO("[OverlayRuntime] live refreshed reverted actor ref=0x{:08X} base=0x{:08X}",
@@ -727,12 +751,25 @@ namespace Runtime
                 }
             }
 
+            std::unordered_map<std::uint32_t, AppliedAssignmentKey> actualApplied;
+            {
+                const std::shared_lock assignLock{ m_assignmentsMutex };
+                actualApplied.reserve(m_assignments.size());
+                for (const auto& [baseID, assign] : m_assignments) {
+                    if (assign) {
+                        actualApplied.emplace(baseID, AppliedAssignmentKey{ assign->packID, assign->presetLabel });
+                    }
+                }
+            }
+
             {
                 const std::scoped_lock lock{ m_stateMutex };
                 m_reconcileInFlight = false;
                 m_generation.store(m_plan.Generation(), std::memory_order_release);
                 UpdatePumpSchedule(OverlayPlan::Clock::now());
             }
+
+            GetIdentityService().SyncAppliedState(std::move(actualApplied));
         } catch (...) {
             REX::ERROR("[OverlayRuntime] live reconcile threw an exception");
             const std::scoped_lock lock{ m_stateMutex };
@@ -1002,7 +1039,9 @@ namespace Runtime
             if (!m_cloneVanillaSnapshots.contains(base->GetFormID())) {
                 VanillaAppearanceSnapshot cloneSnap{};
                 if (CaptureVanillaAppearance(base, cloneSnap)) {
-                    m_cloneVanillaSnapshots.emplace(base->GetFormID(), std::move(cloneSnap));
+                    m_cloneVanillaSnapshots.emplace(
+                        base->GetFormID(),
+                        CloneVanillaEntry{ step.id, std::move(cloneSnap) });
                 }
             }
             // Defer the entire clone mutation until textures exist. A clone

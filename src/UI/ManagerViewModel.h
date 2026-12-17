@@ -127,6 +127,7 @@ namespace UI
         Config::ManagerConfig config;
         std::unordered_map<std::uint32_t, Runtime::OverlayPlan::Stage> runtimeStages;
         std::unordered_set<std::uint32_t> nearbyBases;
+        std::unordered_set<std::uint32_t> pendingReconcileBases;
         std::size_t pendingLiveChanges{ 0 };
         bool runtimeOperational{ true };
         std::string statusBanner;

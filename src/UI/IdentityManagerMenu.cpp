@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <mutex>
 #include <type_traits>
@@ -30,6 +31,7 @@ namespace UI
                 .config = std::move(snap.config),
                 .runtimeStages = std::move(snap.runtimeStages),
                 .nearbyBases = std::move(snap.nearbyBases),
+                .pendingReconcileBases = std::move(snap.pendingReconcileBases),
                 .pendingLiveChanges = snap.pendingLiveChanges,
                 .runtimeOperational = snap.runtimeOperational,
                 .statusBanner = std::move(snap.statusBanner)
@@ -55,8 +57,7 @@ namespace UI
                     return Runtime::GetIdentityService().SetNpcOverride(a_key, a_override);
                 },
                 .onPreviewAppearanceChanged = [](std::uint32_t a_baseFormID) {
-                    if (a_baseFormID != 0) {
-                        Runtime::GetIdentityService().ApplyLivePreviewForBase(a_baseFormID);
+                    if (a_baseFormID != 0 && Runtime::GetIdentityService().SyncLivePreviewForBase(a_baseFormID)) {
                         Runtime::NpcPreviewStage::Get().SelectNpc(a_baseFormID, true);
                     }
                 },
@@ -143,10 +144,19 @@ namespace UI
                     return;
                 }
                 try {
+                    const auto now = std::chrono::steady_clock::now();
+                    float dt = 1.0f / 60.0f;
+                    if (m_hasLastTick) {
+                        const auto elapsed = std::chrono::duration<float>(now - m_lastTick).count();
+                        dt = std::clamp(elapsed, 0.0f, 0.1f);
+                    }
+                    m_lastTick = now;
+                    m_hasLastTick = true;
+
                     const float rx = m_stickYaw.load(std::memory_order_relaxed);
                     const float ry = m_stickPitch.load(std::memory_order_relaxed);
                     if (std::abs(rx) > 0.18f || std::abs(ry) > 0.18f) {
-                        Runtime::NpcPreviewStage::Get().ApplyOrbitDelta(rx * 0.045f, ry * 0.025f, 0.0f);
+                        Runtime::NpcPreviewStage::Get().ApplyOrbitDelta(rx * 2.7f * dt, ry * 1.5f * dt, 0.0f);
                     }
                     Runtime::NpcPreviewStage::Get().Tick(this);
 
@@ -288,10 +298,7 @@ namespace UI
                             handled = m_viewModel.HandleCommand(cmd ? cmd : "", arg ? arg : "");
                             previewID = m_viewModel.BuildSnapshot().previewNpcFormID;
                         }
-                        if (previewID != m_lastSelectedPreviewID) {
-                            m_lastSelectedPreviewID = previewID;
-                            Runtime::NpcPreviewStage::Get().SelectNpc(previewID, false);
-                        }
+                        SyncAndSelectPreview(previewID);
                         *a_params.ret = Value(handled);
                         return;
                     }
@@ -327,9 +334,8 @@ namespace UI
                         return;
                     }
 
-                    if (IsSessionWorldCurrent() && snap.previewNpcFormID != m_lastSelectedPreviewID) {
-                        m_lastSelectedPreviewID = snap.previewNpcFormID;
-                        Runtime::NpcPreviewStage::Get().SelectNpc(snap.previewNpcFormID, false);
+                    if (IsSessionWorldCurrent()) {
+                        SyncAndSelectPreview(snap.previewNpcFormID);
                     }
 
                     const auto setText = [](Value& a_obj, const char* a_key, const std::string& a_val) {
@@ -431,6 +437,16 @@ namespace UI
                     Runtime::GetIdentityService().WorldGeneration() == m_sessionWorldGen.load(std::memory_order_acquire);
             }
 
+            void SyncAndSelectPreview(const std::uint32_t a_previewID)
+            {
+                const bool mutated = a_previewID != 0 &&
+                    Runtime::GetIdentityService().SyncLivePreviewForBase(a_previewID);
+                if (a_previewID != m_lastSelectedPreviewID || mutated) {
+                    m_lastSelectedPreviewID = a_previewID;
+                    Runtime::NpcPreviewStage::Get().SelectNpc(a_previewID, mutated);
+                }
+            }
+
             void BeginSession()
             {
                 if (m_sessionActive.exchange(true, std::memory_order_acq_rel)) {
@@ -439,6 +455,7 @@ namespace UI
                 m_resetHideRequested.store(false, std::memory_order_release);
                 m_sessionWorldGen.store(Runtime::GetIdentityService().WorldGeneration(), std::memory_order_release);
                 m_lastSelectedPreviewID = 0;
+                m_hasLastTick = false;
                 Runtime::GetOverlayRuntime().SetMenuSuspended(true);
                 std::uint32_t initialPreview = 0;
                 {
@@ -446,8 +463,7 @@ namespace UI
                     m_viewModel.SetData(CaptureDataSource());
                     initialPreview = m_viewModel.BuildSnapshot().previewNpcFormID;
                 }
-                m_lastSelectedPreviewID = initialPreview;
-                Runtime::NpcPreviewStage::Get().SelectNpc(initialPreview, false);
+                SyncAndSelectPreview(initialPreview);
             }
 
             void ReleaseSession()
@@ -457,6 +473,7 @@ namespace UI
                 }
                 m_stickYaw.store(0.0f, std::memory_order_relaxed);
                 m_stickPitch.store(0.0f, std::memory_order_relaxed);
+                m_hasLastTick = false;
                 Runtime::NpcPreviewStage::Get().DetachAndClear(this);
                 if (Runtime::GetIdentityService().WorldGeneration() == m_sessionWorldGen.load(std::memory_order_acquire)) {
                     try {
@@ -479,6 +496,8 @@ namespace UI
             std::mutex m_lock;
             ManagerViewModel m_viewModel;
             std::uint32_t m_lastSelectedPreviewID{ 0 };
+            std::chrono::steady_clock::time_point m_lastTick{};
+            bool m_hasLastTick{ false };
             std::atomic<std::uint64_t> m_sessionWorldGen{ 0 };
             std::atomic<bool> m_resetHideRequested{ false };
             std::atomic<bool> m_gamepad{ false };

@@ -441,7 +441,7 @@ namespace UI
         }
 
         bool ok = false;
-        std::uint32_t previewReloadFormID = 0;
+        bool triggerPreviewSync = false;
 
         if (found->command == "npcPack") {
             const auto sep = found->arg.find('|');
@@ -449,32 +449,32 @@ namespace UI
                 const auto key = std::string_view(found->arg).substr(0, sep);
                 const auto pack = std::string(std::string_view(found->arg).substr(sep + 1));
                 ok = m_callbacks.setNpcOverride(key, Config::NpcOverride{ Config::NpcOverrideMode::kPack, pack });
-                if (ok) previewReloadFormID = snap.previewNpcFormID;
+                triggerPreviewSync = ok;
             }
         } else if (found->command == "npcVanilla") {
             if (m_callbacks.setNpcOverride) {
                 ok = m_callbacks.setNpcOverride(found->arg, Config::NpcOverride{ Config::NpcOverrideMode::kVanilla, {} });
-                if (ok) previewReloadFormID = snap.previewNpcFormID;
+                triggerPreviewSync = ok;
             }
         } else if (found->command == "npcAuto") {
             if (m_callbacks.setNpcOverride) {
                 ok = m_callbacks.setNpcOverride(found->arg, Config::NpcOverride{ Config::NpcOverrideMode::kAuto, {} });
-                if (ok) previewReloadFormID = snap.previewNpcFormID;
+                triggerPreviewSync = ok;
             }
         } else if (found->command == "packToggle") {
             if (m_callbacks.togglePack) {
                 ok = m_callbacks.togglePack(found->arg);
-                if (ok) previewReloadFormID = snap.previewNpcFormID;
+                triggerPreviewSync = ok;
             }
         } else if (found->command == "packUp") {
             if (m_callbacks.movePack) {
                 ok = m_callbacks.movePack(found->arg, -1);
-                if (ok) previewReloadFormID = snap.previewNpcFormID;
+                triggerPreviewSync = ok;
             }
         } else if (found->command == "packDown") {
             if (m_callbacks.movePack) {
                 ok = m_callbacks.movePack(found->arg, 1);
-                if (ok) previewReloadFormID = snap.previewNpcFormID;
+                triggerPreviewSync = ok;
             }
         } else if (found->command == "packSeePeople") {
             m_packFilter = found->arg;
@@ -490,20 +490,22 @@ namespace UI
         } else if (found->command == "packResetOrder") {
             if (m_callbacks.resetPackOrder) {
                 ok = m_callbacks.resetPackOrder();
-                if (ok) previewReloadFormID = snap.previewNpcFormID;
+                triggerPreviewSync = ok;
             }
         } else if (found->command == "resetAll") {
             if (m_callbacks.resetAllOverrides) {
                 ok = m_callbacks.resetAllOverrides();
-                if (ok) previewReloadFormID = snap.previewNpcFormID;
+                triggerPreviewSync = ok;
             }
         }
 
-        if (previewReloadFormID != 0 && m_callbacks.onPreviewAppearanceChanged) {
-            m_callbacks.onPreviewAppearanceChanged(previewReloadFormID);
-        }
-
         Refresh();
+        if (triggerPreviewSync && m_callbacks.onPreviewAppearanceChanged) {
+            const auto afterPreviewID = BuildSnapshot().previewNpcFormID;
+            if (afterPreviewID != 0) {
+                m_callbacks.onPreviewAppearanceChanged(afterPreviewID);
+            }
+        }
         if (!ok) {
             // The refreshed row knows why, for example a preset that failed on first use.
             const auto after = BuildSnapshot();
@@ -644,6 +646,13 @@ namespace UI
                     static_cast<std::ptrdiff_t>(maxOff)));
                 if (next != m_choiceOffset) {
                     m_choiceOffset = next;
+                    if (m_choiceSelected < m_choiceOffset) {
+                        m_choiceSelected = m_choiceOffset;
+                        m_feedback.clear();
+                    } else if (m_choiceSelected >= m_choiceOffset + visible) {
+                        m_choiceSelected = m_choiceOffset + visible - 1;
+                        m_feedback.clear();
+                    }
                     m_changed = true;
                     return true;
                 }
@@ -717,6 +726,7 @@ namespace UI
                 }
                 return false;
             }
+            ClampChoiceWindow();
             return ExecuteChoice(m_choiceSelected);
         }
 
@@ -737,9 +747,12 @@ namespace UI
         if (a_command == "clickChoice") {
             int idx = 0;
             if (m_mode == ViewMode::kDetail && ParseInt(a_arg, idx) && idx >= 0) {
-                m_choiceSelected = static_cast<std::size_t>(idx);
-                ClampChoiceWindow();
-                return ExecuteChoice(static_cast<std::size_t>(idx));
+                const auto next = static_cast<std::size_t>(idx);
+                if (next < BuildSnapshot().choiceTotal) {
+                    m_choiceSelected = next;
+                    ClampChoiceWindow();
+                    return ExecuteChoice(next);
+                }
             }
             return false;
         }
@@ -780,7 +793,8 @@ namespace UI
                 const auto& win = a_npc.candidates[*a_npc.activeCandidateIndex];
                 snap.previewLookName = FriendlyDisplayName(win.packID);
                 snap.previewHasAvmPending = win.avmLayerCount > 0 &&
-                    (!m_data.runtimeStages.contains(a_npc.runtimeFormID) ||
+                    (m_data.pendingReconcileBases.contains(a_npc.runtimeFormID) ||
+                     !m_data.runtimeStages.contains(a_npc.runtimeFormID) ||
                      m_data.runtimeStages.at(a_npc.runtimeFormID) != Runtime::OverlayPlan::Stage::Ready);
             } else if (a_npc.effectiveOverride.mode == Config::NpcOverrideMode::kVanilla) {
                 snap.previewLookName = "Original look";

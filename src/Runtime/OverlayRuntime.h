@@ -41,6 +41,7 @@ namespace Runtime
         void RequestLiveReconcile(AssignmentMap a_desiredAssignments);
 
         [[nodiscard]] bool HasPreviewTouchedBases() const noexcept;
+        [[nodiscard]] std::unordered_set<std::uint32_t> SnapshotPreviewTouchedBases() const;
         [[nodiscard]] std::unordered_map<std::uint32_t, OverlayPlan::Stage> SnapshotStages() const;
         // Must be called on the game thread (e.g. during menu tick/call).
         [[nodiscard]] std::unordered_set<std::uint32_t> SnapshotNearbyConfiguredBases() const;
@@ -70,10 +71,16 @@ namespace Runtime
         FaceTextureComposite* m_output{};
         // Native-drain-only transient cache reused across post-Reset rebinds.
         std::unique_ptr<RebindCache> m_rebindCache;
+        struct CloneVanillaEntry
+        {
+            std::uint32_t configuredBaseFormID{ 0 };
+            VanillaAppearanceSnapshot snapshot;
+        };
+
         // Vanilla appearance snapshots captured right before Identity's first mutation
         // of each base or dynamically created leveled clone (game-thread / Arm only).
         std::unordered_map<std::uint32_t, VanillaAppearanceSnapshot> m_vanillaSnapshots;
-        std::unordered_map<std::uint32_t, VanillaAppearanceSnapshot> m_cloneVanillaSnapshots;
+        std::unordered_map<std::uint32_t, CloneVanillaEntry> m_cloneVanillaSnapshots;
         std::unordered_set<std::uint32_t> m_previewTouchedBases;
         std::optional<AssignmentMap> m_pendingReconcile;
         bool m_reconcileInFlight{ false };

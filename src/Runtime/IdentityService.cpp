@@ -43,6 +43,7 @@ namespace Runtime
         m_parsedPresetCache.clear();
         m_preparedCache.clear();
         m_appliedState.clear();
+        m_previewAppliedState.clear();
         m_appliedState.reserve(a_scan.assignments.size());
 
         for (const auto& [baseID, assignment] : a_scan.assignments) {
@@ -85,6 +86,7 @@ namespace Runtime
             // hold raw TESRace* / BGSHeadPart* pointers from the retired world.
             // Engine-free m_parsedPresetCache and m_appliedState remain valid.
             m_preparedCache.clear();
+            m_previewAppliedState.clear();
         } catch (...) {
         }
     }
@@ -96,7 +98,8 @@ namespace Runtime
             const std::scoped_lock lock{ m_mutex };
             snap.catalog = m_catalog;
             snap.config = m_config;
-            snap.pendingLiveChanges = CountPendingDiffLocked();
+            snap.pendingReconcileBases = CollectPendingDiffBasesLocked();
+            snap.pendingLiveChanges = snap.pendingReconcileBases.size();
             snap.runtimeOperational = m_runtimeOperational && IsRuntimeOperational();
             snap.configWritable = m_configWritable;
             if (!m_runtimeWarning.empty()) {
@@ -108,6 +111,9 @@ namespace Runtime
             }
         }
         snap.runtimeStages = GetOverlayRuntime().SnapshotStages();
+        for (const auto touchedID : GetOverlayRuntime().SnapshotPreviewTouchedBases()) {
+            snap.pendingReconcileBases.insert(touchedID);
+        }
         snap.nearbyBases = a_nearbyBases;
         return snap;
     }
@@ -217,7 +223,7 @@ namespace Runtime
         return desired;
     }
 
-    std::size_t IdentityService::CountPendingDiffLocked() const
+    std::unordered_set<std::uint32_t> IdentityService::CollectPendingDiffBasesLocked() const
     {
         std::unordered_map<std::uint32_t, AppliedAssignmentKey> desiredKeys;
         desiredKeys.reserve(m_catalog.npcs.size());
@@ -229,20 +235,25 @@ namespace Runtime
             desiredKeys.emplace(npc.runtimeFormID, AppliedAssignmentKey{ winner.packID, winner.relativeLabel });
         }
 
-        std::size_t diff = 0;
+        std::unordered_set<std::uint32_t> diffBases;
         for (const auto& [baseID, current] : m_appliedState) {
             const auto it = desiredKeys.find(baseID);
             if (it == desiredKeys.end() || it->second != current) {
-                ++diff;
+                diffBases.insert(baseID);
             }
         }
         for (const auto& [baseID, target] : desiredKeys) {
             static_cast<void>(target);
             if (!m_appliedState.contains(baseID)) {
-                ++diff;
+                diffBases.insert(baseID);
             }
         }
-        return diff;
+        return diffBases;
+    }
+
+    std::size_t IdentityService::CountPendingDiffLocked() const
+    {
+        return CollectPendingDiffBasesLocked().size();
     }
 
     void IdentityService::PersistConfigLocked()
@@ -377,6 +388,7 @@ namespace Runtime
                     m_appliedState.emplace(baseID, AppliedAssignmentKey{ assign->packID, assign->presetLabel });
                 }
             }
+            m_previewAppliedState.clear();
         }
 
         if (GetOverlayRuntime().IsArmed()) {
@@ -386,9 +398,20 @@ namespace Runtime
         return diffCount;
     }
 
-    bool IdentityService::ApplyLivePreviewForBase(const std::uint32_t a_baseFormID)
+    void IdentityService::SyncAppliedState(std::unordered_map<std::uint32_t, AppliedAssignmentKey> a_applied) noexcept
+    {
+        try {
+            const std::scoped_lock lock{ m_mutex };
+            m_appliedState = std::move(a_applied);
+            m_previewAppliedState.clear();
+        } catch (...) {
+        }
+    }
+
+    bool IdentityService::SyncLivePreviewForBase(const std::uint32_t a_baseFormID)
     {
         std::shared_ptr<const Config::PreparedAssignment> desired;
+        std::optional<AppliedAssignmentKey> desiredKey;
         {
             const std::scoped_lock lock{ m_mutex };
             if (!m_initialized || !m_runtimeOperational || a_baseFormID == 0) {
@@ -398,6 +421,21 @@ namespace Runtime
                 return a_npc.targetResolved && a_npc.runtimeFormID == a_baseFormID;
             });
             if (npcIt != m_catalog.npcs.end() && npcIt->activeCandidateIndex.has_value()) {
+                const auto& winner = npcIt->candidates[*npcIt->activeCandidateIndex];
+                desiredKey = AppliedAssignmentKey{ winner.packID, winner.relativeLabel };
+            }
+
+            std::optional<AppliedAssignmentKey> currentKey;
+            if (const auto prevIt = m_previewAppliedState.find(a_baseFormID); prevIt != m_previewAppliedState.end()) {
+                currentKey = prevIt->second;
+            } else if (const auto appIt = m_appliedState.find(a_baseFormID); appIt != m_appliedState.end()) {
+                currentKey = appIt->second;
+            }
+            if (currentKey == desiredKey) {
+                return false;
+            }
+
+            if (desiredKey.has_value()) {
                 const auto idx = *npcIt->activeCandidateIndex;
                 if (EnsureCandidatePreparedLocked(*npcIt, idx)) {
                     const auto& winner = npcIt->candidates[idx];
@@ -411,7 +449,13 @@ namespace Runtime
                 }
             }
         }
-        return GetOverlayRuntime().ApplyPreviewAppearanceOnGameThread(a_baseFormID, desired);
+
+        const bool applied = GetOverlayRuntime().ApplyPreviewAppearanceOnGameThread(a_baseFormID, desired);
+        if (applied) {
+            const std::scoped_lock lock{ m_mutex };
+            m_previewAppliedState.insert_or_assign(a_baseFormID, std::move(desiredKey));
+        }
+        return applied;
     }
 
     void IdentityService::FlushConfig()

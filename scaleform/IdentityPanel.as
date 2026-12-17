@@ -3,6 +3,7 @@ package
     import flash.display.Graphics;
     import flash.display.Sprite;
     import flash.display.Stage;
+    import flash.events.Event;
     import flash.events.MouseEvent;
     import flash.geom.Point;
     import flash.text.TextField;
@@ -803,6 +804,8 @@ package
             dragStage = stage;
             dragStage.addEventListener(MouseEvent.MOUSE_MOVE, onViewportMouseMove, true);
             dragStage.addEventListener(MouseEvent.MOUSE_UP, onViewportMouseUp, true);
+            dragStage.addEventListener(Event.DEACTIVATE, onViewportDeactivate);
+            dragStage.addEventListener(Event.MOUSE_LEAVE, onViewportDeactivate);
         }
 
         private function onViewportMouseMove(e:MouseEvent):void
@@ -816,6 +819,7 @@ package
         }
 
         private function onViewportMouseUp(e:MouseEvent):void { endDrag(); }
+        private function onViewportDeactivate(e:Event):void { endDrag(); }
 
         private function endDrag():void
         {
@@ -823,6 +827,8 @@ package
             if (dragStage) {
                 dragStage.removeEventListener(MouseEvent.MOUSE_MOVE, onViewportMouseMove, true);
                 dragStage.removeEventListener(MouseEvent.MOUSE_UP, onViewportMouseUp, true);
+                dragStage.removeEventListener(Event.DEACTIVATE, onViewportDeactivate);
+                dragStage.removeEventListener(Event.MOUSE_LEAVE, onViewportDeactivate);
                 dragStage = null;
             }
         }
