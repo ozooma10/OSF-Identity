@@ -3,7 +3,6 @@
 #include "Config/PluginLookup.h"
 #include "Config/Resolver.h"
 #include "OverlayRuntime.h"
-#include "RuntimeSafety.h"
 #include "Util/Log.h"
 #include "Util/String.h"
 
@@ -80,15 +79,12 @@ namespace Runtime
     void IdentityService::OnWorldReset() noexcept
     {
         m_worldGeneration.fetch_add(1, std::memory_order_acq_rel);
-        try {
-            const std::scoped_lock lock{ m_mutex };
-            // Drop cached PreparedAssignments whose ResolvedAppearanceDependencies
-            // hold raw TESRace* / BGSHeadPart* pointers from the retired world.
-            // Engine-free m_parsedPresetCache and m_appliedState remain valid.
-            m_preparedCache.clear();
-            m_previewAppliedState.clear();
-        } catch (...) {
-        }
+        const std::scoped_lock lock{ m_mutex };
+        // Drop cached PreparedAssignments whose ResolvedAppearanceDependencies
+        // hold raw TESRace* / BGSHeadPart* pointers from the retired world.
+        // Engine-free m_parsedPresetCache and m_appliedState remain valid.
+        m_preparedCache.clear();
+        m_previewAppliedState.clear();
     }
 
     ServiceSnapshot IdentityService::Snapshot(const std::unordered_set<std::uint32_t>& a_nearbyBases) const
@@ -100,7 +96,7 @@ namespace Runtime
             snap.config = m_config;
             snap.pendingReconcileBases = CollectPendingDiffBasesLocked();
             snap.pendingLiveChanges = snap.pendingReconcileBases.size();
-            snap.runtimeOperational = m_runtimeOperational && IsRuntimeOperational();
+            snap.runtimeOperational = m_runtimeOperational && GetOverlayRuntime().IsArmed();
             snap.configWritable = m_configWritable;
             if (!m_runtimeWarning.empty()) {
                 snap.statusBanner = m_runtimeWarning;
@@ -400,12 +396,9 @@ namespace Runtime
 
     void IdentityService::SyncAppliedState(std::unordered_map<std::uint32_t, AppliedAssignmentKey> a_applied) noexcept
     {
-        try {
-            const std::scoped_lock lock{ m_mutex };
-            m_appliedState = std::move(a_applied);
-            m_previewAppliedState.clear();
-        } catch (...) {
-        }
+        const std::scoped_lock lock{ m_mutex };
+        m_appliedState = std::move(a_applied);
+        m_previewAppliedState.clear();
     }
 
     bool IdentityService::SyncLivePreviewForBase(const std::uint32_t a_baseFormID)

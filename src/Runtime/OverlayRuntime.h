@@ -51,7 +51,6 @@ namespace Runtime
         using Step = OverlayPlan::Step;
         using Result = OverlayPlan::Result;
 
-        bool StartPump();
         void PumpPendingBases();
         void RunLiveReconcile() noexcept;
         void Run(const Step& step) noexcept;
@@ -90,7 +89,7 @@ namespace Runtime
         mutable std::mutex m_stateMutex;
         std::atomic<std::uint64_t> m_generation{};
         std::atomic<std::int64_t> m_nextPumpAtNs{};
-        std::atomic<bool> m_armed{}, m_hasPendingWork{}, m_pumpRegistered{};
+        std::atomic<bool> m_armed{}, m_hasPendingWork{};
     };
 
     OverlayRuntime& GetOverlayRuntime();

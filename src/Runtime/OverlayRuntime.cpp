@@ -9,7 +9,6 @@
 #include "GeneratedFaceFlags.h"
 #include "IdentityService.h"
 #include "NPCPresetApplicator.h"
-#include "RuntimeSafety.h"
 
 #include <Util/NativeMainThreadQueue.h>
 
@@ -104,23 +103,6 @@ namespace Runtime
     bool OverlayRuntime::Arm(AssignmentMap a_assignments, const bool a_allowEmpty)
     {
         IDENTITY_SCOPE("startup.arm", 0);
-        if (a_assignments.empty() && !a_allowEmpty) {
-            REX::WARN("[OverlayRuntime] Arm() called with empty assignments; runtime remains disabled");
-            return false;
-        }
-        if (!IsRuntimeOperational()) {
-            REX::WARN("[OverlayRuntime] Arm() called after runtime was disabled");
-            return false;
-        }
-        if (m_armed.load(std::memory_order_acquire)) {
-            REX::WARN("[OverlayRuntime] Arm() called while already armed; ignoring duplicate call");
-            return false;
-        }
-        if (!StartPump()) {
-            REX::WARN("[OverlayRuntime] task pump could not be started; runtime remains disabled");
-            return false;
-        }
-
         AssignmentMap bases;
         OverlayPlan plan;
         std::unordered_map<std::uint32_t, VanillaAppearanceSnapshot> snapshots;
@@ -176,14 +158,18 @@ namespace Runtime
         {
             const std::unique_lock assignLock{ m_assignmentsMutex };
             const std::scoped_lock lock{ m_stateMutex };
-            if (m_armed.load(std::memory_order_relaxed)) {
-                return false;
-            }
             m_assignments = std::move(bases);
             m_plan = std::move(plan);
             m_vanillaSnapshots = std::move(snapshots);
             m_armed.store(true, std::memory_order_release);
         }
+        SFSE::GetTaskInterface()->AddPermanentTask([this] {
+            try {
+                PumpPendingBases();
+            } catch (...) {
+                REX::ERROR("[OverlayRuntime] failed to dispatch appearance work");
+            }
+        });
 
         REX::INFO("[OverlayRuntime] startup apply complete: ready={} awaitingAVM={} failed={}", readyCount, avmPendingCount, failedCount);
         return true;
@@ -191,20 +177,16 @@ namespace Runtime
 
     bool OverlayRuntime::IsArmed() const
     {
-        return m_armed.load(std::memory_order_acquire) && IsRuntimeOperational();
+        return m_armed.load(std::memory_order_acquire);
     }
 
     void OverlayRuntime::SetMenuSuspended(const bool a_suspended) noexcept
     {
-        try {
-            const auto now = OverlayPlan::Clock::now();
-            const std::scoped_lock lock{ m_stateMutex };
-            m_plan.SetMenuSuspended(a_suspended, now);
-            m_generation.store(m_plan.Generation(), std::memory_order_release);
-            UpdatePumpSchedule(now);
-        } catch (...) {
-            REX::ERROR("[OverlayRuntime] failed to toggle menu suspension");
-        }
+        const auto now = OverlayPlan::Clock::now();
+        const std::scoped_lock lock{ m_stateMutex };
+        m_plan.SetMenuSuspended(a_suspended, now);
+        m_generation.store(m_plan.Generation(), std::memory_order_release);
+        UpdatePumpSchedule(now);
     }
 
     bool OverlayRuntime::ApplyPreviewAppearanceOnGameThread(
@@ -299,28 +281,20 @@ namespace Runtime
     std::unordered_set<std::uint32_t> OverlayRuntime::SnapshotNearbyConfiguredBases() const
     {
         std::unordered_set<std::uint32_t> bases;
-        try {
-            auto* lists = RE::ProcessLists::GetSingleton();
-            if (!lists) {
-                return bases;
+        for (const auto& handle : RE::ProcessLists::GetSingleton()->highActorHandles) {
+            auto actor = handle.get();
+            if (!actor || !HasLoaded3D(*actor)) {
+                continue;
             }
-            for (const auto& handle : lists->highActorHandles) {
-                auto actor = handle.get();
-                if (!actor || !HasLoaded3D(*actor)) {
-                    continue;
-                }
-                auto* base = BaseOf(actor.get());
-                if (!base) {
-                    continue;
-                }
-                const bool created = base->IsCreated();
-                auto* configured = created ? GetConfiguredLeveledBase(actor.get()) : base;
-                if (configured && (!created || configured != base)) {
-                    bases.insert(configured->GetFormID());
-                }
+            auto* base = BaseOf(actor.get());
+            if (!base) {
+                continue;
             }
-        } catch (...) {
-            REX::WARN("[OverlayRuntime] failed to inspect ProcessLists::highActorHandles");
+            const bool created = base->IsCreated();
+            auto* configured = created ? GetConfiguredLeveledBase(actor.get()) : base;
+            if (configured && (!created || configured != base)) {
+                bases.insert(configured->GetFormID());
+            }
         }
         return bases;
     }
@@ -412,7 +386,8 @@ namespace Runtime
                 m_plan.Generation(), m_plan.Loading());
 #endif
         } catch (...) {
-            KillRuntime("world transition failed");
+            m_armed.store(false, std::memory_order_release);
+            REX::CRITICAL("[OverlayRuntime] world transition failed; appearance runtime disabled");
         }
     }
 
@@ -445,30 +420,6 @@ namespace Runtime
         }
     }
 
-    bool OverlayRuntime::StartPump()
-    {
-        bool expected = false;
-        if (!m_pumpRegistered.compare_exchange_strong(expected, true)) {
-            return true;
-        }
-
-        auto* taskInterface = SFSE::GetTaskInterface();
-        if (!taskInterface) {
-            m_pumpRegistered.store(false);
-            REX::ERROR("[OverlayRuntime] SFSE task interface unavailable");
-            return false;
-        }
-
-        taskInterface->AddPermanentTask([this] {
-            try {
-                PumpPendingBases();
-            } catch (...) {
-                REX::ERROR("[OverlayRuntime] failed to dispatch appearance work");
-            }
-        });
-        return true;
-    }
-
     void OverlayRuntime::PumpPendingBases()
     {
         if (!m_hasPendingWork.load(std::memory_order_acquire) || !IsArmed() || FaceSaveInProgress()) return;
@@ -476,8 +427,7 @@ namespace Runtime
         const auto now = OverlayPlan::Clock::now();
         if (nextAt && now.time_since_epoch().count() < nextAt) return;
         IDENTITY_SCOPE("queue.pump", 0);
-        const auto queue = Util::NativeMainThreadQueue::SnapshotState();
-        if (!queue.queueEnabled || queue.insideDrain) return;
+        if (!Util::NativeMainThreadQueue::CanPost()) return;
 
         bool dispatchReconcile = false;
         std::optional<Step> work;
@@ -558,7 +508,7 @@ namespace Runtime
             {
                 const std::scoped_lock lock{ m_stateMutex };
                 if (!IsArmed() || FaceSaveInProgress() || m_plan.Loading() || m_plan.MenuSuspended() ||
-                    !Util::NativeMainThreadQueue::SnapshotState().insideDrain || !m_pendingReconcile.has_value()) {
+                    !m_pendingReconcile.has_value()) {
                     m_reconcileInFlight = false;
                     UpdatePumpSchedule(OverlayPlan::Clock::now());
                     return;
@@ -706,47 +656,41 @@ namespace Runtime
 
             // 3. Refresh currently loaded nearby actors whose configured base changed or reverted.
             if (!revertedBases.empty() || !updatedBases.empty()) {
-                if (auto* lists = RE::ProcessLists::GetSingleton()) {
-                    std::vector<OverlayPlan::Binding> toObserve;
-                    for (const auto& handle : lists->highActorHandles) {
-                        auto actor = handle.get();
-                        if (!actor || !HasLoaded3D(*actor)) {
-                            continue;
-                        }
-                        auto* base = BaseOf(actor.get());
-                        if (!base) {
-                            continue;
-                        }
-                        const bool created = base->IsCreated();
-                        auto* configured = created ? GetConfiguredLeveledBase(actor.get()) : base;
-                        if (!configured || (created && configured == base)) {
-                            continue;
-                        }
-                        const auto configuredID = configured->GetFormID();
-                        if (revertedBases.contains(configuredID)) {
-                            try {
-                                actor->RefreshAppearance(false, 0x28, false);
-                                REX::INFO("[OverlayRuntime] live refreshed reverted actor ref=0x{:08X} base=0x{:08X}",
-                                    actor->GetFormID(), configuredID);
-                            } catch (...) {
-                                REX::WARN("[OverlayRuntime] live revert refresh failed for ref=0x{:08X}", actor->GetFormID());
-                            }
-                        } else if (updatedBases.contains(configuredID)) {
-                            toObserve.push_back(OverlayPlan::Binding{
-                                actor->GetFormID(),
-                                base->GetFormID(),
-                                configuredID,
-                                Token(actor.get()),
-                                Token(base)
-                            });
-                        }
+                std::vector<OverlayPlan::Binding> toObserve;
+                for (const auto& handle : RE::ProcessLists::GetSingleton()->highActorHandles) {
+                    auto actor = handle.get();
+                    if (!actor || !HasLoaded3D(*actor)) {
+                        continue;
                     }
+                    auto* base = BaseOf(actor.get());
+                    if (!base) {
+                        continue;
+                    }
+                    const bool created = base->IsCreated();
+                    auto* configured = created ? GetConfiguredLeveledBase(actor.get()) : base;
+                    if (!configured || (created && configured == base)) {
+                        continue;
+                    }
+                    const auto configuredID = configured->GetFormID();
+                    if (revertedBases.contains(configuredID)) {
+                        actor->RefreshAppearance(false, 0x28, false);
+                        REX::INFO("[OverlayRuntime] live refreshed reverted actor ref=0x{:08X} base=0x{:08X}",
+                            actor->GetFormID(), configuredID);
+                    } else if (updatedBases.contains(configuredID)) {
+                        toObserve.push_back(OverlayPlan::Binding{
+                            actor->GetFormID(),
+                            base->GetFormID(),
+                            configuredID,
+                            Token(actor.get()),
+                            Token(base)
+                        });
+                    }
+                }
 
-                    if (!toObserve.empty()) {
-                        const std::scoped_lock lock{ m_stateMutex };
-                        for (const auto& binding : toObserve) {
-                            m_plan.Observe(binding, true, true);
-                        }
+                if (!toObserve.empty()) {
+                    const std::scoped_lock lock{ m_stateMutex };
+                    for (const auto& binding : toObserve) {
+                        m_plan.Observe(binding, true, true);
                     }
                 }
             }
@@ -809,8 +753,7 @@ namespace Runtime
                 {
                     const std::scoped_lock lock{ m_stateMutex };
                     if (!m_plan.Current(step)) return;
-                    if (FaceSaveInProgress() || !IsArmed() ||
-                        !Util::NativeMainThreadQueue::SnapshotState().insideDrain) {
+                    if (FaceSaveInProgress() || !IsArmed()) {
                         m_plan.Drop(step);
                         UpdatePumpSchedule(OverlayPlan::Clock::now());
                         return;
@@ -946,7 +889,6 @@ namespace Runtime
             if (!IDENTITY_TIME("engine.barrier", step.id, IsFaceTexturePublicationIdle())) return Result::Wait;
             if (NeedsFaceTextureComposite(target)) {
                 output = CreateFaceTextureComposite();
-                if (!output) return Result::Disable;
                 if (!IDENTITY_TIME("engine.submit", step.id, StartFaceTextureComposite(output, target))) {
                     DestroyUnstartedFaceTextureComposite(output);
                     REX::WARN("[OverlayRuntime] submission failed for base=0x{:08X}, disabling base", step.id);
@@ -956,7 +898,6 @@ namespace Runtime
                 return Result::Submitted;
             }
         } else if (step.stage == Stage::Compose) {
-            if (!output) return Result::Disable;
             bool ready = IDENTITY_TIME("engine.poll", step.id, IsFaceTextureCompositeReady(output));
 #ifdef OSF_IDENTITY_RECOVERY
             if (step.id == 0x124AD && HoldCloneForCellExit(step)) return Result::Wait;
@@ -1061,12 +1002,7 @@ namespace Runtime
         const auto beforeFormChangeFlags = base->formChangeFlags;
         const auto beforeChangeFlags = base->changeFlags;
 #endif
-        try {
-            IDENTITY_TIME("engine.refresh", step.id, actor->RefreshAppearance(false, 0x28, false));
-        } catch (...) {
-            REX::WARN("[OverlayRuntime] refresh failed for ref=0x{:08X} attempt={}", binding.ref, step.attempt);
-            return Result::Retry;
-        }
+        IDENTITY_TIME("engine.refresh", step.id, actor->RefreshAppearance(false, 0x28, false));
         IDENTITY_DEBUG("[OverlayRuntime] refreshed actor ref=0x{:08X} base=0x{:08X} pack='{}' formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
             binding.ref, binding.base, assignment.packID, beforeFormChangeFlags, base->formChangeFlags,
             static_cast<std::uint32_t>(beforeChangeFlags), static_cast<std::uint32_t>(base->changeFlags));

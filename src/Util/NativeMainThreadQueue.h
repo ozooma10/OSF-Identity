@@ -8,16 +8,8 @@ namespace Util::NativeMainThreadQueue
         kUnavailable,   // unsafe to defer or refused, caller must retry
     };
 
-    struct QueueState
-    {
-        std::uintptr_t singleton{ 0 };
-        std::uint32_t currentThreadID{ 0 };
-        std::uint32_t drainOwnerThreadID{ 0 };
-        bool queueEnabled{ false };
-        bool insideDrain{ false };
-    };
-
-    QueueState SnapshotState();
+    // False while the engine would refuse the post or run it inline on this thread.
+    [[nodiscard]] bool CanPost() noexcept;
 
     PostResult Post(
         std::function<void()> a_task,

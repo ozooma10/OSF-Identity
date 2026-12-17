@@ -53,39 +53,26 @@ namespace Util::NativeMainThreadQueue
         }
     }
 
+    bool CanPost() noexcept
+    {
+        return RE::BSService::TaskQueue::GetSingleton() && RE::BSService::TaskQueue::IsQueueEnabled() && !InsideDrain();
+    }
+
     PostResult Post(std::function<void()> a_task, const std::string_view a_label, std::function<void()> a_onDrop)
     {
-
-        auto* queue = RE::BSService::TaskQueue::GetSingleton();
-        if (!queue || !RE::BSService::TaskQueue::IsQueueEnabled() || InsideDrain()) {
+        if (!CanPost()) {
             return PostResult::kUnavailable;
         }
 
         // QueueTask nulls ref when it enqueues (steals ownership basically)
         // if ref survives, it means the gate refused, so we just abort and dont run (since we only want to run on main thread).
         RE::BSService::QueuedDelegate* ref = new GuardedTask{std::move(a_task), a_label, std::move(a_onDrop)};
-        queue->QueueTask(ref);
+        RE::BSService::TaskQueue::GetSingleton()->QueueTask(ref);
 
         if(!ref) {
             return PostResult::kQueued;
         }
         delete ref;
         return PostResult::kUnavailable;
-    }
-
-    QueueState SnapshotState()
-    {
-        QueueState state{};
-
-        state.currentThreadID = REX::W32::GetCurrentThreadId();
-        state.drainOwnerThreadID = RE::BSService::TaskQueue::GetDrainOwnerThreadID();
-
-        auto* queue = RE::BSService::TaskQueue::GetSingleton();
-        state.singleton = reinterpret_cast<std::uintptr_t>(queue);
-        state.queueEnabled = queue != nullptr && RE::BSService::TaskQueue::IsQueueEnabled();
-
-        state.insideDrain = state.drainOwnerThreadID != 0 && state.currentThreadID == state.drainOwnerThreadID;
-
-        return state;
     }
 }
