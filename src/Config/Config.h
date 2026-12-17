@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-// Filesystem pack contract: discover <Pack>/<OwningPlugin>/<LocalFormID>.npc or .json assignments.
+// Filesystem pack contract: discover <Pack>/<OwningPlugin>/<LocalFormID>.npc, .json, or .ref assignments.
 namespace Config
 {
     struct Target
@@ -19,6 +19,8 @@ namespace Config
     {
         Target target;
         std::filesystem::path presetPath;
+        std::filesystem::path sourcePath{};
+        std::string referencedPreset{};
     };
 
     struct Pack
@@ -42,5 +44,7 @@ namespace Config
         std::vector<ConfigIssue> issues;
     };
 
-    [[nodiscard]] DiscoveryResult DiscoverPacks(const std::filesystem::path& a_packsRoot);
+    [[nodiscard]] DiscoveryResult DiscoverPacks(
+        const std::filesystem::path& a_packsRoot,
+        const std::filesystem::path& a_chargenPresetsRoot = {});
 }

@@ -16,7 +16,7 @@ namespace Config
         struct Candidate
         {
             RE::TESFormID baseFormID{ 0 };
-            std::filesystem::path presetPath;
+            std::string presetLabel;
             std::shared_ptr<const PreparedAssignment> assignment;
         };
 
@@ -25,7 +25,7 @@ namespace Config
             RE::TESFormID baseFormID{ 0 };
             Target target;
             std::string packID;
-            std::filesystem::path presetPath;
+            std::string presetLabel;
             std::size_t winnerIndex{ 0 };
         };
 
@@ -36,6 +36,17 @@ namespace Config
                 return a_path.filename().string();
             }
             return relative.string();
+        }
+
+        std::string AssignmentLogLabel(const Assignment& a_assignment, const std::filesystem::path& a_normalizedRoot)
+        {
+            const auto& sourcePath = a_assignment.sourcePath.empty() ? a_assignment.presetPath : a_assignment.sourcePath;
+            auto label = RelativeLogPath(sourcePath, a_normalizedRoot);
+            if (!a_assignment.referencedPreset.empty()) {
+                label += " -> ";
+                label += a_assignment.referencedPreset;
+            }
+            return label;
         }
 
         RE::TESNPC* ResolveTargetWithPlugin(const Target& a_target, const std::optional<LoadedPlugin>& a_plugin)
@@ -77,12 +88,17 @@ namespace Config
         return std::filesystem::path{ REX::FModule::GetExecutingModule().GetFileName() }.parent_path() / L"Data" / L"SFSE" / L"Plugins" / L"OSFIdentity" / L"Packs";
     }
 
+    std::filesystem::path DefaultChargenPresetsDirectory()
+    {
+        return std::filesystem::path{ REX::FModule::GetExecutingModule().GetFileName() }.parent_path() / L"Data" / L"SFSE" / L"Plugins" / L"Chargen" / L"Presets";
+    }
 
-    PreparedAssignmentMap RunScan(const std::filesystem::path& a_packsRoot)
+
+    PreparedAssignmentMap RunScan(const std::filesystem::path& a_packsRoot, const std::filesystem::path& a_chargenPresetsRoot)
     {
         IDENTITY_SCOPE("startup.scan", 0);
         const auto normalizedRoot = a_packsRoot.lexically_normal();
-        const auto discovery = IDENTITY_TIME("startup.discover", 0, DiscoverPacks(a_packsRoot));
+        const auto discovery = IDENTITY_TIME("startup.discover", 0, DiscoverPacks(a_packsRoot, a_chargenPresetsRoot));
 
         for (const auto& issue : discovery.issues) {
             REX::WARN("[PackScanner] discovery issue: {}:{}: {} ({})", RelativeLogPath(issue.path, normalizedRoot), issue.offset, issue.code, issue.message);
@@ -109,6 +125,7 @@ namespace Config
                 }
 
                 const auto baseFormID = npc->GetFormID();
+                const auto presetLabel = AssignmentLogLabel(assignment, normalizedRoot);
                 // DiscoverPacks returns packs in alphabetical priority order. Once an earlier
                 // pack produces a valid assignment for a base, later packs cannot win it.
                 if (const auto existing = winnerByBase.find(baseFormID); existing != winnerByBase.end()) {
@@ -116,7 +133,7 @@ namespace Config
                         .baseFormID = baseFormID,
                         .target = assignment.target,
                         .packID = pack.id,
-                        .presetPath = assignment.presetPath,
+                        .presetLabel = presetLabel,
                         .winnerIndex = existing->second
                     });
                     continue;
@@ -125,7 +142,10 @@ namespace Config
                 auto loaded = IDENTITY_TIME("startup.read_parse", 0, LoadPreset(assignment.presetPath));
                 if (!loaded.preset) {
                     for (const auto& issue : loaded.issues) {
-                        REX::WARN("[PackScanner] preset issue: {}:{}: {} ({})", RelativeLogPath(issue.path, normalizedRoot), issue.offset, issue.code, issue.message);
+                        const auto issueLabel = assignment.referencedPreset.empty()
+                            ? RelativeLogPath(issue.path, normalizedRoot)
+                            : presetLabel;
+                        REX::WARN("[PackScanner] preset issue: {}:{}: {} ({})", issueLabel, issue.offset, issue.code, issue.message);
                     }
                     continue;
                 }
@@ -134,7 +154,7 @@ namespace Config
                 if (!resolvedDependencies.Complete()) {
                     for (const auto& issue : resolvedDependencies.issues) {
                         REX::WARN("[PackScanner] preset rejected: preset='{}' unresolved dependency field='{}' value='{}' code='{}' detail='{}'",
-                            RelativeLogPath(assignment.presetPath, normalizedRoot), issue.field, issue.value, issue.code, issue.message);
+                            presetLabel, issue.field, issue.value, issue.code, issue.message);
                     }
                     continue;
                 }
@@ -147,7 +167,7 @@ namespace Config
                     .dependencies = std::move(resolvedDependencies)
                 });
                 winnerByBase.emplace(baseFormID, candidates.size());
-                candidates.push_back(Candidate{ baseFormID, assignment.presetPath, std::move(prepared) });
+                candidates.push_back(Candidate{ baseFormID, presetLabel, std::move(prepared) });
             }
         }
 
@@ -173,13 +193,13 @@ namespace Config
             const auto& winner = candidates[winnerIndex];
             selected.emplace(winner.baseFormID, winner.assignment);
             IDENTITY_DEBUG("[PackScanner] preset winner: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}'",
-                winner.baseFormID, winner.assignment->target.plugin, winner.assignment->target.localFormID, winner.assignment->packID, RelativeLogPath(winner.presetPath, normalizedRoot));
+                winner.baseFormID, winner.assignment->target.plugin, winner.assignment->target.localFormID, winner.assignment->packID, winner.presetLabel);
         }
         for (const auto& loser : shadowed) {
             const auto& winner = candidates[selection.winnerForCandidate[loser.winnerIndex]];
             REX::INFO("[PackScanner] preset loser: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}' is shadowed by alphabetically earlier pack='{}' preset='{}'",
-                loser.baseFormID, loser.target.plugin, loser.target.localFormID, loser.packID, RelativeLogPath(loser.presetPath, normalizedRoot),
-                winner.assignment->packID, RelativeLogPath(winner.presetPath, normalizedRoot));
+                loser.baseFormID, loser.target.plugin, loser.target.localFormID, loser.packID, loser.presetLabel,
+                winner.assignment->packID, winner.presetLabel);
         }
 
         return selected;

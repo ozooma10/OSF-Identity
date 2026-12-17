@@ -10,7 +10,7 @@ namespace
     void RunStartupScan()
     {
         IDENTITY_SCOPE("startup.total", 0);
-        auto assignments = Config::RunScan(Config::DefaultPacksDirectory());
+        auto assignments = Config::RunScan(Config::DefaultPacksDirectory(), Config::DefaultChargenPresetsDirectory());
         if (assignments.empty()) {
             REX::WARN("[PackScanner] startup scan found no valid assignments");
             return;

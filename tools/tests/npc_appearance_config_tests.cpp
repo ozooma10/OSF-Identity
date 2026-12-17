@@ -618,6 +618,79 @@ int main()
               FindPack(independent, "Pack B")->assignments.size() == 1,
           "duplicate-target isolation is per pack");
 
+    // Distribution pack .ref pointers resolving against Data/SFSE/Plugins/Chargen/Presets/
+    const auto distData = root / "dist-data" / "SFSE" / "Plugins";
+    const auto distPacks = distData / "OSFIdentity" / "Packs";
+    const auto distPresets = distData / "Chargen" / "Presets";
+    Write(distPresets / "Lovely Sarah.json", "{}");
+    Write(distPresets / "Subfolder" / "Lovely Andreja.npc", "{}");
+    Write(distPresets / "EmptyTarget.json", "");
+    Write(distPacks / "Lovely Dist" / "Starfield.esm" / "00005983.ref",
+          "\xEF\xBB\xBFLovely Sarah.json\r\n");
+    Write(distPacks / "Lovely Dist" / "Starfield.esm" / "000059A7.REF",
+          "Subfolder\\Lovely Andreja.npc\n");
+
+    const auto distDerived = Config::DiscoverPacks(distPacks);
+    const auto* distPack = FindPack(distDerived, "Lovely Dist");
+    Check(distDerived.issues.empty() && distPack &&
+              distPack->assignments.size() == 2 &&
+              distPack->assignments[0].target.localFormID == 0x5983u &&
+              distPack->assignments[0].presetPath.filename() == "Lovely Sarah.json" &&
+              distPack->assignments[0].sourcePath.filename() == "00005983.ref" &&
+              distPack->assignments[0].referencedPreset == "Lovely Sarah.json" &&
+              distPack->assignments[1].target.localFormID == 0x59A7u &&
+              distPack->assignments[1].presetPath.filename() == "Lovely Andreja.npc" &&
+              distPack->assignments[1].referencedPreset == "Subfolder/Lovely Andreja.npc",
+          "valid .ref files resolve relative to SFSE/Plugins/Chargen/Presets (including nested and BOM)");
+
+    const auto refIssuesPacks = root / "ref-issues-packs";
+    Write(refIssuesPacks / "Bad Refs" / "00005983.ref", "Lovely Sarah.json\n");
+    Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005983.ref",
+          "Missing Preset.json\n");
+    Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005984.ref",
+          "../OSFIdentity/Packs/other.json\n");
+    Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005985.ref",
+          "/Lovely Sarah.json\n");
+    Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005986.ref",
+          "C:\\Lovely Sarah.json\n");
+    Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005987.ref",
+          "Lovely Sarah.json\nExtraLine.json\n");
+    Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005988.ref",
+          "Chained.ref\n");
+    Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "00005989.ref",
+          "NotAPreset.txt\n");
+    Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "0000598A.ref",
+          "   \n");
+    Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "0000598B.ref",
+          "EmptyTarget.json\n");
+    Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "0000598C.ref",
+          "Lovely Sarah.json\n");
+    Write(refIssuesPacks / "Bad Refs" / "Starfield.esm" / "0000598C.json", "{}");
+    Write(refIssuesPacks / "Fallback Pack" / "Starfield.esm" / "00005983.json", "{}");
+
+    const auto refIssues = Config::DiscoverPacks(refIssuesPacks, distPresets);
+    const auto* badRefPack = FindPack(refIssues, "Bad Refs");
+    const auto* fallbackPack = FindPack(refIssues, "Fallback Pack");
+    Check(badRefPack && badRefPack->assignments.empty() &&
+              fallbackPack && fallbackPack->assignments.size() == 1,
+          "missing or invalid .ref files are skipped without blocking fallback packs");
+    Check(CountIssues(refIssues, "referenced_preset_missing") == 1 &&
+              CountIssues(refIssues, "invalid_reference") == 7 &&
+              CountIssues(refIssues, "invalid_preset") == 1 &&
+              CountIssues(refIssues, "duplicate_target") == 2 &&
+              CountIssues(refIssues, "invalid_convention_layout") == 1,
+          "missing targets, traversal, chaining, empty targets, root .ref, and .ref/.json duplicates are diagnosed");
+
+    const auto missingPresetsDirPacks = root / "missing-presets-dir-packs";
+    Write(missingPresetsDirPacks / "Dist Only" / "Starfield.esm" / "00005983.ref",
+          "Lovely Sarah.json\n");
+    const auto missingPresetsDir =
+        Config::DiscoverPacks(missingPresetsDirPacks, root / "no-such-chargen-dir");
+    Check(FindPack(missingPresetsDir, "Dist Only") &&
+              FindPack(missingPresetsDir, "Dist Only")->assignments.empty() &&
+              HasIssue(missingPresetsDir, "referenced_preset_missing"),
+          "missing Chargen/Presets directory diagnoses referenced_preset_missing");
+
     std::filesystem::remove_all(root, ec);
     std::cout << "RESULT failed=" << g_failed << '\n';
     return g_failed == 0 ? 0 : 1;
