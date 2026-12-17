@@ -400,7 +400,8 @@ namespace
         EXPECT(snap.previewNpcName == "Sarah Morgan");
         EXPECT(snap.previewLookName == "Frontier Sarah");
 
-        // Opening Sarah enters detail drawer with technical details hidden by default.
+        // Opening Sarah enters detail drawer with technical details hidden by default
+        // and reachable as the last selectable choice for gamepad/keyboard navigation.
         EXPECT(vm.HandleCommand("openRow", "1"));
         snap = vm.BuildSnapshot();
         EXPECT(snap.mode == UI::ViewMode::kDetail);
@@ -410,9 +411,21 @@ namespace
         EXPECT(!snap.showTechnical);
         EXPECT(snap.hasTechnical);
         EXPECT(!snap.technicalRows.empty());
-        EXPECT(snap.choices.size() == 3); // Frontier Sarah, Lovely Companions, Original look
+        EXPECT(snap.choices.size() == 4); // Frontier Sarah, Lovely Companions, Original look, Technical details
+        EXPECT(snap.choices[3].isTechnical);
 
-        // Toggle technical details open and closed.
+        // Navigate down with D-pad/arrows onto Technical details and press Accept to toggle it.
+        EXPECT(vm.HandleCommand("move", "3"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.choices[3].selected);
+        EXPECT(vm.HandleCommand("activate"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.showTechnical);
+        EXPECT(vm.HandleCommand("activate"));
+        snap = vm.BuildSnapshot();
+        EXPECT(!snap.showTechnical);
+
+        // Shortcut toggleTechnical also continues to work.
         EXPECT(vm.HandleCommand("toggleTechnical"));
         snap = vm.BuildSnapshot();
         EXPECT(snap.showTechnical);
@@ -427,7 +440,7 @@ namespace
         EXPECT(snap.pendingLiveChanges == 1);
         EXPECT(snap.choices[1].active);
         EXPECT(snap.previewLookName == "Lovely Companions");
-        EXPECT(snap.choices.size() == 4); // Automatic choice appears once manually overridden
+        EXPECT(snap.choices.size() == 5); // + Automatic + Technical details
 
         // Switch Sarah to Original look (choice 2).
         EXPECT(vm.HandleCommand("clickChoice", "2"));
@@ -482,12 +495,6 @@ namespace
         snap = vm.BuildSnapshot();
         EXPECT(snap.packFilter.empty());
         EXPECT(snap.selectableCount == 3);
-
-        // Search filters by name or pack name.
-        EXPECT(vm.HandleCommand("search", "amelia"));
-        snap = vm.BuildSnapshot();
-        EXPECT(snap.selectableCount == 1);
-        EXPECT(snap.rows[1].title == "Amelia Earhart");
     }
 }
 

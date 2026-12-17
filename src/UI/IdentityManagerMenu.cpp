@@ -266,7 +266,6 @@ namespace UI
 
                     out.SetMember("tab", Value(double(static_cast<std::uint8_t>(snap.tab))));
                     out.SetMember("mode", Value(double(static_cast<std::uint8_t>(snap.mode))));
-                    setText(out, "search", snap.searchQuery);
                     setText(out, "packFilter", snap.packFilter);
                     setText(out, "packFilterFriendly", snap.packFilterFriendly);
                     out.SetMember("pendingChanges", Value(double(snap.pendingLiveChanges)));
@@ -293,10 +292,9 @@ namespace UI
                         setText(item, "rightTag", r.rightTag);
                         item.SetMember("subtitleKind", Value(double(static_cast<std::uint8_t>(r.subtitleKind))));
                         item.SetMember("rightTagKind", Value(double(static_cast<std::uint8_t>(r.rightTagKind))));
-                        item.SetMember("avatar", Value(double(static_cast<std::uint8_t>(r.avatar))));
-                        item.SetMember("avatarHue", Value(double(r.avatarHue)));
                         item.SetMember("selected", Value(r.selected));
                         item.SetMember("active", Value(r.active));
+                        item.SetMember("needsAttention", Value(r.needsAttention));
                         rowsArr.PushBack(item);
                     }
                     out.SetMember("rows", rowsArr);
@@ -324,6 +322,7 @@ namespace UI
                         item.SetMember("active", Value(c.active));
                         item.SetMember("enabled", Value(c.enabled));
                         item.SetMember("selected", Value(c.selected));
+                        item.SetMember("isTechnical", Value(c.isTechnical));
                         choicesArr.PushBack(item);
                     }
                     out.SetMember("choices", choicesArr);

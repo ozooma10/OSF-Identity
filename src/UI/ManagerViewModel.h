@@ -37,15 +37,6 @@ namespace UI
         kInfo = 5
     };
 
-    enum class AvatarStyle : std::uint8_t
-    {
-        kNone = 0,
-        kFemale = 1,
-        kMale = 2,
-        kAttention = 3,
-        kPack = 4
-    };
-
     struct SidebarRow
     {
         bool isHeader{ false };
@@ -56,10 +47,9 @@ namespace UI
         std::string rightTag;
         StatusKind subtitleKind{ StatusKind::kMuted };
         StatusKind rightTagKind{ StatusKind::kInfo };
-        AvatarStyle avatar{ AvatarStyle::kNone };
-        std::uint8_t avatarHue{ 0 };
         bool selected{ false };
         bool active{ false };
+        bool needsAttention{ false };
     };
 
     struct DetailChoiceRow
@@ -74,6 +64,7 @@ namespace UI
         bool active{ false };
         bool enabled{ true };
         bool selected{ false };
+        bool isTechnical{ false };
     };
 
     struct TechDetailRow
@@ -86,7 +77,6 @@ namespace UI
     {
         ManagerTab tab{ ManagerTab::kPeople };
         ViewMode mode{ ViewMode::kList };
-        std::string searchQuery;
         std::string packFilter;
         std::string packFilterFriendly;
         std::size_t pendingLiveChanges{ 0 };
@@ -158,6 +148,7 @@ namespace UI
     public:
         static constexpr std::size_t kVisibleListRows = 12;
         static constexpr std::size_t kVisibleDetailChoices = 6;
+        static constexpr std::size_t kVisibleDetailChoicesExpanded = 4;
 
         explicit ManagerViewModel(ManagerCallbacks a_callbacks = {});
 
@@ -178,8 +169,11 @@ namespace UI
             std::uint8_t groupKind{ 0 }; // 0=attention, 1=nearby, 2=elsewhere
         };
 
+        [[nodiscard]] std::size_t VisibleDetailChoiceLimit() const noexcept
+        {
+            return m_showTechnical ? kVisibleDetailChoicesExpanded : kVisibleDetailChoices;
+        }
         [[nodiscard]] std::vector<FlatEntry> BuildPeopleFlatList() const;
-        [[nodiscard]] std::vector<std::size_t> FilteredPackIndices() const;
         [[nodiscard]] std::size_t SelectableListCount() const;
         [[nodiscard]] std::size_t SelectableIndexToFlat(const std::vector<FlatEntry>& a_flat, std::size_t a_sel) const;
 
@@ -193,7 +187,6 @@ namespace UI
         ManagerTab m_tab{ ManagerTab::kPeople };
         ViewMode m_mode{ ViewMode::kList };
         std::string m_packFilter;
-        std::string m_searchQuery;
 
         std::size_t m_selectedItem{ 0 };
         std::size_t m_flatOffset{ 0 };

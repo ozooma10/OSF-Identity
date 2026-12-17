@@ -11,23 +11,6 @@ namespace UI
 {
     namespace
     {
-        bool ContainsFolded(const std::string_view a_haystack, const std::string_view a_needle) noexcept
-        {
-            if (a_needle.empty()) return true;
-            if (a_needle.size() > a_haystack.size()) return false;
-            for (std::size_t i = 0; i + a_needle.size() <= a_haystack.size(); ++i) {
-                bool match = true;
-                for (std::size_t j = 0; j < a_needle.size(); ++j) {
-                    if (Util::ToLowerASCII(a_haystack[i + j]) != Util::ToLowerASCII(a_needle[j])) {
-                        match = false;
-                        break;
-                    }
-                }
-                if (match) return true;
-            }
-            return false;
-        }
-
         bool ParseInt(const std::string_view a_text, int& a_out) noexcept
         {
             if (a_text.empty()) return false;
@@ -35,16 +18,6 @@ namespace UI
             const auto* last = first + a_text.size();
             const auto [ptr, ec] = std::from_chars(first, last, a_out);
             return ec == std::errc{} && ptr == last;
-        }
-
-        std::uint8_t NameHueBucket(const std::string_view a_name) noexcept
-        {
-            std::uint32_t h = 2166136261u;
-            for (const char ch : a_name) {
-                h ^= static_cast<unsigned char>(Util::ToLowerASCII(ch));
-                h *= 16777619u;
-            }
-            return static_cast<std::uint8_t>(h % 6u);
         }
 
         bool NpcNeedsAttention(
@@ -92,6 +65,34 @@ namespace UI
                 }
             }
             return nullptr;
+        }
+
+        std::string SummarizeIssueValues(const Config::CatalogNpc& a_npc, const std::string_view a_code)
+        {
+            std::vector<std::string> unique;
+            for (const auto& cand : a_npc.candidates) {
+                for (const auto& issue : cand.issues) {
+                    if (issue.code == a_code && !issue.value.empty()) {
+                        if (std::ranges::find(unique, issue.value) == unique.end()) {
+                            unique.push_back(issue.value);
+                        }
+                    }
+                }
+            }
+            if (unique.empty()) {
+                return {};
+            }
+            constexpr std::size_t kMaxShown = 6;
+            std::string out;
+            const std::size_t count = std::min(unique.size(), kMaxShown);
+            for (std::size_t i = 0; i < count; ++i) {
+                if (i > 0) out += ", ";
+                out += unique[i];
+            }
+            if (unique.size() > kMaxShown) {
+                out += std::format(" (+{} more)", unique.size() - kMaxShown);
+            }
+            return out;
         }
 
         std::string FriendlyPresetSublabel(const Config::CatalogCandidate& a_cand)
@@ -284,23 +285,6 @@ namespace UI
                 if (!inPack) continue;
             }
 
-            if (!m_searchQuery.empty()) {
-                bool match = ContainsFolded(npc.displayName, m_searchQuery) ||
-                             ContainsFolded(npc.canonicalKey, m_searchQuery) ||
-                             ContainsFolded(npc.editorID, m_searchQuery);
-                if (!match) {
-                    for (const auto& cand : npc.candidates) {
-                        if (ContainsFolded(cand.packID, m_searchQuery) ||
-                            ContainsFolded(FriendlyDisplayName(cand.packID), m_searchQuery) ||
-                            ContainsFolded(cand.referencedPreset, m_searchQuery)) {
-                            match = true;
-                            break;
-                        }
-                    }
-                }
-                if (!match) continue;
-            }
-
             if (NpcNeedsAttention(npc, m_data.runtimeStages)) {
                 attention.push_back(i);
             } else if (npc.targetResolved && m_data.nearbyBases.contains(npc.runtimeFormID)) {
@@ -326,22 +310,6 @@ namespace UI
         return flat;
     }
 
-    std::vector<std::size_t> ManagerViewModel::FilteredPackIndices() const
-    {
-        std::vector<std::size_t> out;
-        out.reserve(m_data.catalog.packs.size());
-        for (std::size_t i = 0; i < m_data.catalog.packs.size(); ++i) {
-            const auto& p = m_data.catalog.packs[i];
-            if (!m_searchQuery.empty() &&
-                !ContainsFolded(p.id, m_searchQuery) &&
-                !ContainsFolded(FriendlyDisplayName(p.id), m_searchQuery)) {
-                continue;
-            }
-            out.push_back(i);
-        }
-        return out;
-    }
-
     std::size_t ManagerViewModel::SelectableListCount() const
     {
         if (m_tab == ManagerTab::kPeople) {
@@ -352,7 +320,7 @@ namespace UI
             }
             return count;
         }
-        return FilteredPackIndices().size();
+        return m_data.catalog.packs.size();
     }
 
     std::size_t ManagerViewModel::SelectableIndexToFlat(const std::vector<FlatEntry>& a_flat, const std::size_t a_sel) const
@@ -417,15 +385,16 @@ namespace UI
             m_choiceOffset = 0;
             return;
         }
+        const auto visible = VisibleDetailChoiceLimit();
         if (m_choiceSelected >= total) {
             m_choiceSelected = total - 1;
         }
         if (m_choiceSelected < m_choiceOffset) {
             m_choiceOffset = m_choiceSelected;
-        } else if (m_choiceSelected >= m_choiceOffset + kVisibleDetailChoices) {
-            m_choiceOffset = m_choiceSelected - kVisibleDetailChoices + 1;
+        } else if (m_choiceSelected >= m_choiceOffset + visible) {
+            m_choiceOffset = m_choiceSelected - visible + 1;
         }
-        const auto maxOff = total > kVisibleDetailChoices ? (total - kVisibleDetailChoices) : 0;
+        const auto maxOff = total > visible ? (total - visible) : 0;
         if (m_choiceOffset > maxOff) {
             m_choiceOffset = maxOff;
         }
@@ -445,6 +414,13 @@ namespace UI
         if (!found->enabled) {
             SetFeedback(found->sublabel.empty() ? "That option isn't available." : found->sublabel, true);
             return false;
+        }
+
+        if (found->command == "toggleTechnical") {
+            m_showTechnical = !m_showTechnical;
+            ClampChoiceWindow();
+            m_changed = true;
+            return true;
         }
 
         std::string feedback;
@@ -568,14 +544,6 @@ namespace UI
                 m_changed = true;
                 return true;
             }
-            if (!m_searchQuery.empty()) {
-                m_searchQuery.clear();
-                m_selectedItem = 0;
-                m_flatOffset = 0;
-                ClampListWindow();
-                m_changed = true;
-                return true;
-            }
             return false; // signals caller to close the menu
         }
 
@@ -590,21 +558,10 @@ namespace UI
             return true;
         }
 
-        if (a_command == "search") {
-            if (m_searchQuery != a_arg) {
-                m_searchQuery = std::string(a_arg.substr(0, 48));
-                m_mode = ViewMode::kList;
-                m_selectedItem = 0;
-                m_flatOffset = 0;
-                ClampListWindow();
-                m_changed = true;
-            }
-            return true;
-        }
-
         if (a_command == "toggleTechnical") {
             if (m_mode == ViewMode::kDetail) {
                 m_showTechnical = !m_showTechnical;
+                ClampChoiceWindow();
                 m_changed = true;
                 return true;
             }
@@ -643,7 +600,7 @@ namespace UI
             if (m_mode == ViewMode::kList) {
                 const std::size_t flatTotal = (m_tab == ManagerTab::kPeople)
                     ? BuildPeopleFlatList().size()
-                    : FilteredPackIndices().size();
+                    : m_data.catalog.packs.size();
                 if (flatTotal <= kVisibleListRows) return false;
                 const auto maxOff = flatTotal - kVisibleListRows;
                 const auto next = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
@@ -656,9 +613,10 @@ namespace UI
                     return true;
                 }
             } else {
+                const auto visible = VisibleDetailChoiceLimit();
                 const auto total = BuildSnapshot().choiceTotal;
-                if (total <= kVisibleDetailChoices) return false;
-                const auto maxOff = total - kVisibleDetailChoices;
+                if (total <= visible) return false;
+                const auto maxOff = total - visible;
                 const auto next = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
                     static_cast<std::ptrdiff_t>(m_choiceOffset) + delta,
                     0,
@@ -723,9 +681,8 @@ namespace UI
                         return true;
                     }
                 } else {
-                    const auto packs = FilteredPackIndices();
-                    if (m_selectedItem < packs.size()) {
-                        m_detailPackID = m_data.catalog.packs[packs[m_selectedItem]].id;
+                    if (m_selectedItem < m_data.catalog.packs.size()) {
+                        m_detailPackID = m_data.catalog.packs[m_selectedItem].id;
                         m_mode = ViewMode::kDetail;
                         m_choiceSelected = 0;
                         m_choiceOffset = 0;
@@ -759,7 +716,6 @@ namespace UI
         ManagerViewSnapshot snap{};
         snap.tab = m_tab;
         snap.mode = m_mode;
-        snap.searchQuery = m_searchQuery;
         snap.packFilter = m_packFilter;
         snap.packFilterFriendly = FriendlyDisplayName(m_packFilter);
         snap.pendingLiveChanges = m_data.pendingLiveChanges;
@@ -813,10 +769,10 @@ namespace UI
                 snap.selectedItem = selCount > 0 ? std::min(m_selectedItem, selCount - 1) : 0;
 
                 if (selCount == 0) {
-                    snap.emptyTitle = m_data.catalog.npcs.empty() ? "No appearance packs installed" : "No matching people";
+                    snap.emptyTitle = m_data.catalog.npcs.empty() ? "No appearance packs installed" : "No people in this pack";
                     snap.emptySubtitle = m_data.catalog.npcs.empty()
                         ? "Install an appearance pack in your mod manager and restart Starfield."
-                        : "Try clearing the search or filter.";
+                        : "Clear the pack filter to view everyone.";
                 } else {
                     const auto selFlat = SelectableIndexToFlat(flat, snap.selectedItem);
                     if (selFlat < flat.size() && !flat[selFlat].isHeader) {
@@ -853,10 +809,7 @@ namespace UI
                     row.itemIndex = thisItemIdx;
                     row.title = npc.displayName;
                     row.selected = (thisItemIdx == snap.selectedItem);
-                    row.avatarHue = NameHueBucket(npc.displayName);
-                    row.avatar = attention
-                        ? AvatarStyle::kAttention
-                        : (npc.sex == "Female" ? AvatarStyle::kFemale : AvatarStyle::kMale);
+                    row.needsAttention = attention;
 
                     if (attention) {
                         const auto failedPack = FirstFailedPackLabel(npc);
@@ -884,17 +837,17 @@ namespace UI
                     snap.rows.push_back(std::move(row));
                 }
             } else {
-                const auto packIndices = FilteredPackIndices();
-                snap.flatTotal = packIndices.size();
-                snap.flatOffset = std::min(m_flatOffset, packIndices.size());
-                snap.selectableCount = packIndices.size();
-                snap.selectedItem = packIndices.empty() ? 0 : std::min(m_selectedItem, packIndices.size() - 1);
+                const auto packCount = m_data.catalog.packs.size();
+                snap.flatTotal = packCount;
+                snap.flatOffset = std::min(m_flatOffset, packCount);
+                snap.selectableCount = packCount;
+                snap.selectedItem = packCount == 0 ? 0 : std::min(m_selectedItem, packCount - 1);
 
-                if (packIndices.empty()) {
-                    snap.emptyTitle = m_data.catalog.packs.empty() ? "No packs installed" : "No matching packs";
+                if (packCount == 0) {
+                    snap.emptyTitle = "No packs installed";
                     snap.emptySubtitle = "Add packs under Data/SFSE/Plugins/OSFIdentity/Packs/ and restart.";
                 } else {
-                    const auto& selectedPack = m_data.catalog.packs[packIndices[snap.selectedItem]];
+                    const auto& selectedPack = m_data.catalog.packs[snap.selectedItem];
                     if (const auto featID = FeaturedNpcForPack(m_data.catalog, selectedPack.id); featID != 0) {
                         for (const auto& npc : m_data.catalog.npcs) {
                             if (npc.runtimeFormID == featID) {
@@ -905,9 +858,9 @@ namespace UI
                     }
                 }
 
-                const auto end = std::min(packIndices.size(), snap.flatOffset + kVisibleListRows);
+                const auto end = std::min(packCount, snap.flatOffset + kVisibleListRows);
                 for (std::size_t pos = snap.flatOffset; pos < end; ++pos) {
-                    const auto& pack = m_data.catalog.packs[packIndices[pos]];
+                    const auto& pack = m_data.catalog.packs[pos];
                     SidebarRow row{};
                     row.isHeader = false;
                     row.flatIndex = pos;
@@ -915,8 +868,7 @@ namespace UI
                     row.title = FriendlyDisplayName(pack.id);
                     row.selected = (pos == snap.selectedItem);
                     row.active = pack.enabled;
-                    row.avatar = AvatarStyle::kPack;
-                    row.avatarHue = NameHueBucket(pack.id);
+                    row.needsAttention = pack.enabled && (pack.failedCount > 0 || pack.issueCount > 0);
 
                     if (!pack.enabled) {
                         row.subtitle = "Turned off";
@@ -1037,6 +989,22 @@ namespace UI
                 }
             }
 
+            // Selectable Technical details toggle (gamepad/keyboard/mouse reachable).
+            if (snap.choicesHeading.empty()) {
+                snap.choicesHeading = "DETAILS";
+            }
+            snap.choices.push_back(DetailChoiceRow{
+                .command = "toggleTechnical",
+                .arg = {},
+                .label = m_showTechnical ? "Hide technical details" : "Technical details",
+                .sublabel = m_showTechnical ? "Collapse IDs and diagnostics" : "Form ID, preset path, and diagnostics",
+                .rightTag = m_showTechnical ? "HIDE" : "SHOW",
+                .kind = StatusKind::kInfo,
+                .active = m_showTechnical,
+                .enabled = true,
+                .isTechnical = true
+            });
+
             // Hidden technical details (only rendered when user expands "Technical details").
             snap.hasTechnical = true;
             snap.technicalRows.push_back({ "Form ID", npc.targetResolved
@@ -1063,7 +1031,13 @@ namespace UI
             }
             if (const auto* issue = FirstNpcIssue(npc)) {
                 snap.technicalRows.push_back({ "Error code", issue->code });
-                if (!issue->value.empty()) snap.technicalRows.push_back({ "Missing item", issue->value });
+                const auto valuesSummary = SummarizeIssueValues(npc, issue->code);
+                if (!valuesSummary.empty()) {
+                    snap.technicalRows.push_back({
+                        issue->code == "bone_slider_not_found" ? "Missing IDs" : "Missing item",
+                        valuesSummary
+                    });
+                }
                 snap.technicalRows.push_back({ "Detail", issue->message });
             }
         } else {
@@ -1151,6 +1125,18 @@ namespace UI
                 });
             }
 
+            snap.choices.push_back(DetailChoiceRow{
+                .command = "toggleTechnical",
+                .arg = {},
+                .label = m_showTechnical ? "Hide technical details" : "Technical details",
+                .sublabel = m_showTechnical ? "Collapse folder info and errors" : "Folder name, counts, and error codes",
+                .rightTag = m_showTechnical ? "HIDE" : "SHOW",
+                .kind = StatusKind::kInfo,
+                .active = m_showTechnical,
+                .enabled = true,
+                .isTechnical = true
+            });
+
             snap.hasTechnical = true;
             snap.technicalRows.push_back({ "Folder name", pack.id });
             snap.technicalRows.push_back({ "Entries", std::format("{} total  ·  {} active  ·  {} shadowed  ·  {} failed",
@@ -1163,19 +1149,20 @@ namespace UI
             }
         }
 
+        const auto visibleLimit = VisibleDetailChoiceLimit();
         snap.choiceTotal = snap.choices.size();
         const auto selIdx = snap.choices.empty() ? 0 : std::min(m_choiceSelected, snap.choices.size() - 1);
         for (std::size_t i = 0; i < snap.choices.size(); ++i) {
             snap.choices[i].index = i;
             snap.choices[i].selected = (i == selIdx);
         }
-        if (snap.choices.size() > kVisibleDetailChoices) {
-            const auto maxOff = snap.choices.size() - kVisibleDetailChoices;
+        if (snap.choices.size() > visibleLimit) {
+            const auto maxOff = snap.choices.size() - visibleLimit;
             const auto off = std::min(m_choiceOffset, maxOff);
             snap.choiceOffset = off;
             snap.choices = std::vector<DetailChoiceRow>(
                 std::make_move_iterator(snap.choices.begin() + static_cast<std::ptrdiff_t>(off)),
-                std::make_move_iterator(snap.choices.begin() + static_cast<std::ptrdiff_t>(std::min(snap.choices.size(), off + kVisibleDetailChoices))));
+                std::make_move_iterator(snap.choices.begin() + static_cast<std::ptrdiff_t>(std::min(snap.choices.size(), off + visibleLimit))));
         }
 
         return snap;
