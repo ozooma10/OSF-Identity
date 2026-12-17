@@ -536,7 +536,7 @@ as OSF-Identity-$version-Source.zip.
     })
 
     # -------------------------------------------------------------------------
-    # 2. Optional Pack Maker Archive (MO2-installable mod under Tools/)
+    # 2. Optional Pack Maker Archive (MO2- and Vortex-installable under Tools/)
     # -------------------------------------------------------------------------
     $packMakerZipPath = Join-Path $outRoot "OSF-Identity-$version-Pack-Maker.zip"
     if (-not $SkipPackMaker) {

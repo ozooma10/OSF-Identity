@@ -53,23 +53,30 @@ In Pack Maker, click **Release** and choose **Reference presets from other mods*
 
 ### Using Pack Maker (recommended)
 
-Pack Maker is a Windows app that runs from Mod Organizer 2. It's in the optional Pack Maker ZIP.
+Pack Maker is a Windows app that works with Mod Organizer 2 and Vortex. It's in the optional Pack Maker ZIP.
+
+**Mod Organizer 2:**
 
 1. Install the ZIP as a mod in MO2 and enable it.
 2. In MO2's right pane, open the **Data** tab and expand `Tools` → `OSF Identity Pack Maker`.
 3. Right-click `OSF Identity Pack Maker.exe` and choose **Add as executable**.
 4. Click **OK**, choose it in the launch dropdown, and click **Run**.
 
+**Vortex:**
+
+1. Install the ZIP in Vortex and click **Deploy Mods**.
+2. Run `Tools\OSF Identity Pack Maker\OSF Identity Pack Maker.exe` from your Starfield folder, or add it as a tool on Vortex's **Dashboard**.
+
 In Pack Maker:
 
 - **Add looks** lists the CharGenMenu presets in your active profile and guesses who each one is for. You can also open or drop in preset files. For an NPC that isn't in the list, type its plugin and FormID, such as `Starfield.esm|5983`.
 - Each person shows which mods players need for that look, and anything to fix. Pack Maker also corrects mistakes that Identity would reject, such as missing `Dependencies`.
-- **Save to MO2** makes the pack its own mod. The first time, close Pack Maker, press **F5** in MO2, and tick the new mod.
+- **Save to MO2** makes the pack its own MO2 mod (the first time, close Pack Maker, press **F5** in MO2, and tick the new mod). **Save to Starfield** in Vortex writes the pack straight to `Data/SFSE/Plugins/OSF/Identity/Packs/`.
 - **Release** makes a ZIP in `Documents\Identity Packs`, with an installer that lets players choose who to change, and a Nexus description you can paste.
 
 ### Web version
 
-The [web version](https://ozooma10.github.io/OSF-Identity/) runs in your browser and doesn't connect to your mod manager. Use it if you have Vortex. Everything runs locally on your PC. Download the pack and install the ZIP like any other mod.
+The [web version](https://ozooma10.github.io/OSF-Identity/) runs in your browser and doesn't connect to your mod manager. Everything runs locally on your PC. Download the pack and install the ZIP like any other mod.
 
 Its main features:
 

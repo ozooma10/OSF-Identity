@@ -39,24 +39,31 @@ Pack Maker creates these folders and file names for you. See the [Author Guide](
 
 ## Make a pack
 
-Pack Maker turns CharGenMenu (`.json`) and Creation Kit (`.npc`) presets into a pack. It's a Windows app that runs from MO2 and works with the presets in your mod list.
+Pack Maker turns CharGenMenu (`.json`) and Creation Kit (`.npc`) presets into a pack. It's a Windows app that works with Mod Organizer 2 and Vortex and reads the presets in your mod list.
 
-If you use Vortex, use the [web version](https://ozooma10.github.io/OSF-Identity/) and install the ZIP it makes.
+There is also a [web version](https://ozooma10.github.io/OSF-Identity/) if you prefer working in a browser without connecting to a mod manager.
 
-### 1. Install Pack Maker in MO2
+### 1. Install Pack Maker
+
+**Mod Organizer 2:**
 
 1. Install the Pack Maker ZIP as a mod in MO2 and enable it.
 2. In MO2's right pane, open the **Data** tab and expand `Tools` → `OSF Identity Pack Maker`.
 3. Right-click `OSF Identity Pack Maker.exe` and choose **Add as executable**.
 4. Click **OK**. Pack Maker is now in the same dropdown as SFSE.
 
+**Vortex:**
+
+1. Install the Pack Maker ZIP in Vortex and click **Deploy Mods**.
+2. Run `Tools\OSF Identity Pack Maker\OSF Identity Pack Maker.exe` from your Starfield folder, or add it as a tool on Vortex's **Dashboard**.
+
 ### 2. Make the pack
 
 1. Save your looks as presets in CharGenMenu.
-2. Run Pack Maker from MO2. Click **New pack**, then **Add looks**.
+2. Start Pack Maker. Click **New pack**, then **Add looks**.
 3. Check who each preset is for. Pack Maker guesses from the preset's name.
-4. Click **Save to MO2**. The pack becomes its own mod.
-5. The first time, close Pack Maker, press **F5** in MO2, and tick the new mod.
+4. Click **Save to MO2** (or **Save to Starfield** in Vortex).
+5. In MO2, the first time, close Pack Maker, press **F5**, and tick the new mod. In Vortex, the pack is saved directly to Starfield's `Data` folder and is ready on next launch.
 
 To share the pack, click **Release**. It makes a ZIP for Nexus and a description that lists the mods players need.
 
