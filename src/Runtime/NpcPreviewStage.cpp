@@ -1,5 +1,7 @@
 #include "NpcPreviewStage.h"
 
+#include "Util/Log.h"
+
 #include "RE/EntryPoints.h"
 #include "RE/A/Actor.h"
 #include "RE/A/ActorEquipManager.h"
@@ -32,13 +34,11 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <cmath>
-#include <cstddef>
 #include <new>
 #include <numbers>
+#include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace Runtime
@@ -63,7 +63,6 @@ namespace Runtime
         using namespace std::chrono_literals;
         constexpr auto kReadyNudge = 100ms;
         constexpr auto kFallbackNudge = 300ms;
-        constexpr auto kHairCheckDelay = 300ms;
         constexpr auto kCameraWriteSettle = 100ms;
         constexpr auto kCameraAnchorSettle = 175ms;
         constexpr auto kSwitchDebounce = 70ms;
@@ -118,78 +117,28 @@ namespace Runtime
             return *loaded ? (*loaded)->data3D : RE::NiPointer<RE::NiAVObject>{};
         }
 
-        [[nodiscard]] bool ContainsASCIIFolded(const std::string_view haystack, const std::string_view needle) noexcept
+        bool NeedsHairRecovery(RE::TESNPC& npc, RE::NiAVObject& root)
         {
-            if (needle.empty() || needle.size() > haystack.size()) return false;
-            for (std::size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
-                bool match = true;
-                for (std::size_t j = 0; j < needle.size(); ++j) {
-                    const auto a = static_cast<unsigned char>(haystack[i + j]);
-                    const auto b = static_cast<unsigned char>(needle[j]);
-                    if (std::tolower(a) != std::tolower(b)) {
-                        match = false;
-                        break;
-                    }
-                }
-                if (match) return true;
-            }
-            return false;
-        }
-
-        [[nodiscard]] std::vector<std::string> CollectExpectedHairNames(RE::TESNPC* npc, bool& expectsHair)
-        {
-            expectsHair = false;
-            std::vector<std::string> expected;
-            if (!npc) return expected;
-            auto parts = npc->headParts.Lock();
-            for (const auto* part : *parts) {
-                if (part &&
-                    part->type.get() == RE::BGSHeadPart::HeadPartType::kHair &&
-                    !part->model.empty()) {
+            // A modeled hair part can lack an editor ID. In that case use the geometry name.
+            bool expectsHair = false;
+            std::vector<std::string> editorIDs;
+            {
+                const auto parts = npc.headParts.Lock();
+                for (const auto* part : *parts) {
+                    if (!part || part->type.get() != RE::BGSHeadPart::HeadPartType::kHair || part->model.empty()) continue;
                     expectsHair = true;
-                    if (!part->formEditorID.empty()) {
-                        if (const char* edid = part->formEditorID.c_str(); edid && *edid) {
-                            expected.emplace_back(edid);
-                        }
-                    }
+                    if (!part->formEditorID.empty()) editorIDs.emplace_back(part->formEditorID);
                 }
             }
-            return expected;
-        }
+            if (!expectsHair) return false;
 
-        [[nodiscard]] bool FaceGenNodeHasHairGeometry(
-            RE::NiAVObject* root,
-            const std::vector<std::string>& expectedHairNames,
-            std::string& outSummary)
-        {
-            outSummary.clear();
-            if (!root) {
-                return false;
+            auto* face = root.GetObjectByName(RE::BSFixedString("BSFaceGenNiNodeSkinned"));
+            auto* node = face ? face->GetAsNiNode() : nullptr;
+            if (!node || !node->children) return true;
+            for (const auto* child : std::span{ node->children, node->childrenSize }) {
+                if (child && Portrait::IsHairGeometry(child->name, editorIDs)) return false;
             }
-            auto* fgObj = root->GetObjectByName(RE::BSFixedString("BSFaceGenNiNodeSkinned"));
-            auto* fgNode = fgObj ? fgObj->GetAsNiNode() : nullptr;
-            if (!fgNode || !fgNode->children) {
-                return false;
-            }
-            bool hasHair = false;
-            for (std::uint16_t i = 0; i < fgNode->childrenSize; ++i) {
-                const auto* child = fgNode->children[i];
-                if (!child) continue;
-                const char* raw = child->name.c_str();
-                const std::string_view name = raw ? std::string_view{ raw } : std::string_view{};
-                if (!name.empty()) {
-                    if (!outSummary.empty()) outSummary += ", ";
-                    outSummary += name;
-                    const bool matchedEditorID = std::ranges::any_of(expectedHairNames, [&](const std::string& edid) {
-                        return ContainsASCIIFolded(name, edid);
-                    });
-                    if (matchedEditorID ||
-                        (ContainsASCIIFolded(name, "hair") && !ContainsASCIIFolded(name, "facialhair"))) {
-                        hasHair = true;
-                    }
-                }
-            }
-            return hasHair;
+            return true;
         }
 
         struct CreateMenuActor
@@ -737,23 +686,15 @@ namespace Runtime
 
         auto* menuActor = doll->state == 3 ? doll->menuActor : nullptr;
         auto data3D = GetRefData3D(menuActor);
-        if (data3D && m_portrait.attachedAt && !m_portrait.hairRecoveryAttempted &&
-            now - *m_portrait.attachedAt >= kHairCheckDelay) {
-            m_portrait.hairRecoveryAttempted = true;
+        if (data3D && m_portrait.BeginHairCheck(now)) {
             auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(m_spawnedFormID);
-            bool expectsHair = false;
-            const auto expectedHairNames = CollectExpectedHairNames(npc, expectsHair);
-            if (expectsHair) {
-                std::string fgChildren;
-                if (!FaceGenNodeHasHairGeometry(data3D.get(), expectedHairNames, fgChildren)) {
-                    REX::INFO("[NpcPreviewStage] hair missing on MenuActor for npc=0x{:08X} (facegen=[{}]); requesting UpdateAppearance rebuild",
-                        m_spawnedFormID, fgChildren);
-                    if (auto* proc = menuActor->currentProcess; proc && proc->middleHigh) {
-                        proc->middleHigh->appearanceDirtyFlags |= 4u;
-                    }
-                    menuActor->UpdateAppearance(false, 0, true);
-                    data3D = GetRefData3D(menuActor);
+            if (npc && NeedsHairRecovery(*npc, *data3D)) {
+                IDENTITY_DEBUG("[NpcPreviewStage] rebuilding missing hair for npc=0x{:08X}", m_spawnedFormID);
+                if (auto* proc = menuActor->currentProcess; proc && proc->middleHigh) {
+                    proc->middleHigh->appearanceDirtyFlags |= 4u;
                 }
+                menuActor->UpdateAppearance(false, 0, true);
+                data3D = GetRefData3D(menuActor);
             }
         }
 

@@ -6,8 +6,12 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <span>
+#include <string>
+#include <string_view>
 
 #include "RE/N/NiBound.h"
+#include "Util/String.h"
 
 namespace Runtime
 {
@@ -35,7 +39,6 @@ namespace Runtime
         std::optional<Clock::time_point> data3DSeenAt;
         std::optional<Clock::time_point> attachedAt;
         bool nudgedLoadState{};
-        bool hairRecoveryAttempted{};
 
         std::optional<BodyAnchor> anchor;
         RE::NiPoint3 forward;
@@ -62,6 +65,23 @@ namespace Runtime
             }
             m_deadline.reset();
             return kReady;
+        }
+
+        [[nodiscard]] bool BeginHairCheck(Clock::time_point now) noexcept
+        {
+            using namespace std::chrono_literals;
+            if (m_hairChecked || !attachedAt || now - *attachedAt < 300ms) return false;
+            m_hairChecked = true;
+            return true;
+        }
+
+        static bool IsHairGeometry(std::string_view name, std::span<const std::string> editorIDs)
+        {
+            const auto contains = [name](std::string_view part) {
+                return !part.empty() && std::ranges::contains_subrange(
+                    name, part, {}, Util::ToLowerASCII, Util::ToLowerASCII);
+            };
+            return std::ranges::any_of(editorIDs, contains) || (contains("hair") && !contains("facialhair"));
         }
 
         void CaptureBasis(const RE::NiPoint4& defaultForward, const RE::NiPoint4& defaultRight) noexcept
@@ -115,6 +135,7 @@ namespace Runtime
             return vector * (1.0f / std::sqrt(squared));
         }
 
+        bool m_hairChecked{};
         RE::NiPoint3 m_horizontal;
         std::uint8_t m_furthestPhase{};
         std::optional<Clock::time_point> m_deadline;

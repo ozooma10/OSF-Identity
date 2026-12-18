@@ -2,9 +2,10 @@
 
 `tools/verify.ps1` builds the debug framework and private test DLLs and redirects installation into
 `build/verify-mods`. It runs the offline tests including a simulated harness
-with temporary saves, synthetic logs and a mock observer. The portrait tests
-advance a synthetic clock through stalls, delayed 3D, selection changes
-and the separate apparel wait. The separate
+with temporary saves, synthetic logs and a mock observer. The native portrait
+tests advance a synthetic clock through loading, apparel and one-shot hair
+recovery. They exercise framing, invalid transforms and name matching with
+the pinned CommonLibSF types. The separate
 `OSFIdentityObserver.dll` reads appearances and engine events. The optional
 `OSFIdentityMenuLoad.dll` can request one fixed alternate fixture at the main
 menu. Neither has an install rule. The framework DLL is the only plugin in the release archive.

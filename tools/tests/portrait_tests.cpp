@@ -52,6 +52,7 @@ namespace
         Check(portrait.CheckReadiness(3, true, false, start + 6399ms) == kLoading, "apparel wait cut short");
         Check(portrait.CheckReadiness(3, true, false, start + 6400ms) == kReady, "apparel wait must be bounded");
     }
+
     void TestBodyFraming()
     {
         Portrait portrait;
@@ -93,6 +94,26 @@ namespace
                 std::abs(portrait.forward.Dot(portrait.up)) < 1e-5f &&
                 std::abs(portrait.up.SqrLength() - 1.0f) < 1e-5f, "pitched camera basis");
     }
+
+    void TestHairRecovery()
+    {
+        const Portrait::Clock::time_point start{};
+        Portrait portrait;
+        Check(!portrait.BeginHairCheck(start + 1s), "unattached portrait consumed recovery");
+        portrait.attachedAt = start + 2s;
+        Check(!portrait.BeginHairCheck(start + 2299ms), "hair check fired too early");
+        Check(portrait.BeginHairCheck(start + 2300ms), "missing delayed hair check");
+        Check(!portrait.BeginHairCheck(start + 4s), "repeated hair check on same doll");
+        portrait = {};
+        portrait.attachedAt = start + 5s;
+        Check(portrait.BeginHairCheck(start + 6s), "new doll inherited old hair check");
+
+        const std::string editorIDs[]{ "Cap", "CustomBraid" };
+        Check(Portrait::IsHairGeometry("Head_CustomBRAID:01", editorIDs), "missing custom editor ID");
+        Check(Portrait::IsHairGeometry("LongHAIR_03", {}), "unnamed hair model");
+        Check(!Portrait::IsHairGeometry("FacialHair_02", editorIDs), "beard hid missing hair");
+        Check(!Portrait::IsHairGeometry("Brows", editorIDs), "unrelated node hid missing hair");
+    }
 }
 
 int main()
@@ -101,5 +122,6 @@ int main()
     TestApparelWait();
     TestBodyFraming();
     TestCameraBasis();
+    TestHairRecovery();
     std::cout << "[identity-portrait-tests] all checks passed\n";
 }
