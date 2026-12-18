@@ -25,6 +25,15 @@ namespace Config::ManagerSchema
         std::optional<std::int64_t> schemaVersion;
     };
 
+    struct ManagerInput
+    {
+        std::vector<std::string> packOrder;
+        std::vector<std::string> disabledPacks;
+        // Keep duplicate spellings visible and decode each choice independently.
+        std::vector<std::pair<std::string, glz::raw_json_view>> npcOverrides;
+        std::int64_t schemaVersion{ kManagerConfigSchemaVersion };
+    };
+
     struct SerializedNpcOverride
     {
         std::string mode;
@@ -76,23 +85,9 @@ namespace Config
             items = std::move(unique);
         }
 
-        consteval glz::opts MakeReadOpts()
-        {
-            glz::opts opts{};
-            opts.error_on_unknown_keys = false;
-            opts.null_terminated = false;
-            return opts;
-        }
-
-        consteval glz::opts MakeWriteOpts()
-        {
-            glz::opts opts{};
-            opts.prettify = true;
-            return opts;
-        }
-
-        inline constexpr auto kReadOpts = MakeReadOpts();
-        inline constexpr auto kWriteOpts = MakeWriteOpts();
+        constexpr glz::opts_validate kProbeOpts{ { .null_terminated = false, .error_on_unknown_keys = false } };
+        constexpr glz::opts kReadOpts{ .null_terminated = false };
+        constexpr glz::opts kWriteOpts{ .prettify = true };
 
         std::atomic<std::uint64_t> g_tempCounter{ 0 };
 
@@ -320,35 +315,55 @@ namespace Config
         {
             // A future version can change the types of fields we know.
             SchemaVersionProbe probe{};
-            if (!glz::read<kReadOpts>(probe, json) && probe.schemaVersion && *probe.schemaVersion != kManagerConfigSchemaVersion) {
+            if (const auto ec = glz::read<kProbeOpts>(probe, json)) {
+                return { .error = std::format("Invalid manager.json at byte {}.", ec.count) };
+            }
+            if (probe.schemaVersion && *probe.schemaVersion != kManagerConfigSchemaVersion) {
                 return { .unsupportedVersion = true, .error = std::format("Unsupported manager.json schemaVersion {}.", *probe.schemaVersion) };
             }
 
-            SerializedManagerConfig raw{};
+            ManagerSchema::ManagerInput raw{};
             if (const auto ec = glz::read<kReadOpts>(raw, json)) {
-                return { .error = std::format("Invalid manager.json at byte {}.", ec.count) };
+                return { .error = std::format("Invalid manager.json field at byte {}.", ec.count) };
             }
 
-            ManagerConfig parsed{};
-            parsed.packOrder = std::move(raw.packOrder);
-            DeduplicateStrings(parsed.packOrder);
+            ManagerConfigLoadResult result;
+            auto& config = result.config;
+            config.packOrder = std::move(raw.packOrder);
+            config.disabledPacks = std::move(raw.disabledPacks);
+            DeduplicateStrings(config.packOrder);
+            DeduplicateStrings(config.disabledPacks);
 
-            parsed.disabledPacks = std::move(raw.disabledPacks);
-            DeduplicateStrings(parsed.disabledPacks);
-
-            for (const auto& [key, entry] : raw.npcOverrides) {
-                Target target{};
+            using enum NpcOverrideMode;
+            for (const auto& [key, value] : raw.npcOverrides) {
+                Target target;
                 if (!ParseCanonicalTargetKey(key, target)) {
+                    result.error = "Invalid target key in npcOverrides.";
                     continue;
                 }
-                if (Util::EqualsASCIIFolded(entry.mode, "vanilla")) {
-                    parsed.npcOverrides.insert_or_assign(CanonicalTargetKey(target), NpcOverride{ NpcOverrideMode::kVanilla, {} });
+                // Keep rejected keys until the end so a third alias cannot restore a conflict.
+                const auto [it, inserted] = config.npcOverrides.try_emplace(CanonicalTargetKey(target));
+                if (!inserted) {
+                    it->second = {};
+                    result.error = std::format("Duplicate override for {}.", it->first);
+                    continue;
+                }
+
+                SerializedNpcOverride entry;
+                if (glz::read<kReadOpts>(entry, value.str)) {
+                    result.error = std::format("Invalid override for {}.", it->first);
+                } else if (Util::EqualsASCIIFolded(entry.mode, "vanilla") && !entry.pack) {
+                    it->second.mode = kVanilla;
                 } else if (Util::EqualsASCIIFolded(entry.mode, "pack") && entry.pack && !entry.pack->empty()) {
-                    parsed.npcOverrides.insert_or_assign(CanonicalTargetKey(target), NpcOverride{ NpcOverrideMode::kPack, *entry.pack });
+                    it->second = { kPack, std::move(*entry.pack) };
+                } else {
+                    result.error = std::format("Invalid mode or pack for {}.", it->first);
                 }
             }
-
-            return { .config = std::move(parsed) };
+            if (!result.CanSave()) {
+                std::erase_if(config.npcOverrides, [](const auto& item) { return item.second.mode == kAuto; });
+            }
+            return result;
         }
 
         bool SerializeManagerConfigChecked(const ManagerConfig& config, std::string& out, std::string& error)

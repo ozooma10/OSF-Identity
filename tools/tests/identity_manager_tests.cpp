@@ -77,6 +77,46 @@ namespace
         EXPECT(config.GetNpcOverride("OTHER.esm:59a7").mode == kVanilla);
     }
 
+    void TestManagerConfigParsing()
+    {
+        using enum Config::NpcOverrideMode;
+        const auto dir = MakeTempDir("parsing");
+        const auto path = dir / "manager.json";
+        const auto load = [&](const std::string_view json) {
+            std::ofstream{ path, std::ios::binary } << json;
+            return Config::LoadManagerConfig(path);
+        };
+        EXPECT(load("\xEF\xBB\xBF{\"schemaVersion\":1} \r\n").CanSave());
+        EXPECT(!load(R"({"schemaVersion":1} {"packOrder":["Keep"]})").CanSave());
+        EXPECT(!load(R"({"npcOverrides":{"Starfield.esm:5983":{"mode":"vanilla"},}})").CanSave());
+        EXPECT(!load(R"({"disabledPacks":[],"unknown":true})").CanSave());
+
+        for (const auto* entries : {
+                 R"("Starfield.esm:5983":{"mode":"vanilla"},"starfield.esm:00005983":{"mode":"pack","pack":"B"})",
+                 R"("starfield.esm:00005983":{"mode":"pack","pack":"B"},"Starfield.esm:5983":{"mode":"vanilla"})",
+                 R"("Starfield.esm:5983":{"mode":"vanilla"},"Starfield.esm:5983":{"mode":"pack","pack":"B"})",
+                 R"("Starfield.esm:5983":{"mode":"vanilla"},"STARFIELD.ESM:5983":{},"Starfield.esm:05983":{"mode":"vanilla"})" }) {
+            const auto result = load(std::string{ R"({"npcOverrides":{)" } + entries + "}}");
+            EXPECT(!result.CanSave() && result.error.contains("00005983"));
+            EXPECT(result.config.GetNpcOverride("Starfield.esm:5983").mode == kAuto);
+            EXPECT(result.config.npcOverrides.empty());
+        }
+        for (const auto* bad : { R"({"mode":"pack"})", R"({"mode":"pack","pack":""})", R"({"mode":"bad"})",
+                                 R"({"mode":"vanilla","pack":"A"})", R"({"mode":42})", "false" }) {
+            const auto result = load(std::string{ R"({"packOrder":["A"],"disabledPacks":["B"],"npcOverrides":{
+                "Absent.esm:123":{"mode":"pack","pack":"Uninstalled"},"Starfield.esm:5983":)" } + bad + "}}");
+            EXPECT(!result.CanSave() && result.error.contains("00005983"));
+            EXPECT(result.config.npcOverrides.size() == 1);
+            EXPECT(result.config.GetNpcOverride("Absent.esm:123").pack == "Uninstalled");
+            EXPECT(result.config.IsPackDisabled("B") && result.config.PackPriorityRank("A") == 0);
+        }
+        const auto invalid = load(R"({"npcOverrides":{"bad":{"mode":"vanilla"}}})");
+        EXPECT(!invalid.CanSave() && invalid.error.contains("npcOverrides"));
+        const auto missing = load(R"({"npcOverrides":{"Absent.esm:123":{"mode":"pack","pack":"Uninstalled"}}})");
+        EXPECT(missing.CanSave() && missing.config.GetNpcOverride("Absent.esm:123").pack == "Uninstalled");
+        std::filesystem::remove_all(dir);
+    }
+
     void TestManagerConfigPersistence()
     {
         const auto dir = MakeTempDir("persistence");
@@ -877,6 +917,7 @@ int main()
 {
     TestCanonicalTargetKey();
     TestNpcOverrideKeys();
+    TestManagerConfigParsing();
     TestManagerConfigPersistence();
     TestPriorityAndSelection();
     TestOverlayPlanLiveTransitionsAndMenuSuspend();
