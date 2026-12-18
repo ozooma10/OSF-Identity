@@ -91,6 +91,15 @@ namespace
         EXPECT(!load(R"({"npcOverrides":{"Starfield.esm:5983":{"mode":"vanilla"},}})").CanSave());
         EXPECT(!load(R"({"disabledPacks":[],"unknown":true})").CanSave());
 
+        EXPECT(!load(R"({"schemaVersion":99,"schemaVersion":1})").CanSave());
+        const auto sections = load(R"({"disabledPacks":["B"],"npcOverrides":{"A.esm:1":{"mode":"vanilla"}},"npcOverrides":{}})");
+        EXPECT(!sections.CanSave() && sections.error.contains("npcOverrides"));
+        EXPECT(sections.config.IsPackDisabled("B") && sections.config.npcOverrides.empty());
+        const auto partial = load(R"({"packOrder":["A",42],"npcOverrides":{"A.esm:1":{"mode":"vanilla"}}})");
+        EXPECT(!partial.CanSave() && partial.error.contains("packOrder"));
+        EXPECT(partial.config.packOrder.empty() && partial.config.GetNpcOverride("A.esm:1").mode == kVanilla);
+        EXPECT(!load(R"({"disabledPacks":[""]})").CanSave());
+
         for (const auto* entries : {
                  R"("Starfield.esm:5983":{"mode":"vanilla"},"starfield.esm:00005983":{"mode":"pack","pack":"B"})",
                  R"("starfield.esm:00005983":{"mode":"pack","pack":"B"},"Starfield.esm:5983":{"mode":"vanilla"})",
@@ -102,7 +111,8 @@ namespace
             EXPECT(result.config.npcOverrides.empty());
         }
         for (const auto* bad : { R"({"mode":"pack"})", R"({"mode":"pack","pack":""})", R"({"mode":"bad"})",
-                                 R"({"mode":"vanilla","pack":"A"})", R"({"mode":42})", "false" }) {
+                                 R"({"mode":"vanilla","pack":"A"})", R"({"mode":42})", "false",
+                                 R"({"mode":"pack","mode":"vanilla"})", R"({"mode":"pack","pack":"A","pack":"B"})" }) {
             const auto result = load(std::string{ R"({"packOrder":["A"],"disabledPacks":["B"],"npcOverrides":{
                 "Absent.esm:123":{"mode":"pack","pack":"Uninstalled"},"Starfield.esm:5983":)" } + bad + "}}");
             EXPECT(!result.CanSave() && result.error.contains("00005983"));

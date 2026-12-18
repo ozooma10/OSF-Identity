@@ -22,22 +22,13 @@ namespace Config::ManagerSchema
 {
     struct SchemaVersionProbe
     {
-        std::optional<std::int64_t> schemaVersion;
-    };
-
-    struct ManagerInput
-    {
-        std::vector<std::string> packOrder;
-        std::vector<std::string> disabledPacks;
-        // Keep duplicate spellings visible and decode each choice independently.
-        std::vector<std::pair<std::string, glz::raw_json_view>> npcOverrides;
         std::int64_t schemaVersion{ kManagerConfigSchemaVersion };
     };
 
     struct SerializedNpcOverride
     {
-        std::string mode;
-        std::optional<std::string> pack;
+        std::string_view mode;
+        std::optional<std::string_view> pack;
     };
 
     struct SerializedManagerConfig
@@ -311,31 +302,38 @@ namespace Config
 
     namespace
     {
-        ManagerConfigLoadResult ParseManagerConfig(const std::string_view json)
+        // Reading objects into maps or structs would lose repeated fields before we can reject them.
+        using JsonField = std::pair<std::string, glz::raw_json_view>;
+        using JsonFields = std::vector<JsonField>;
+
+        std::optional<NpcOverride> ParseOverride(const std::string_view json)
         {
-            // A future version can change the types of fields we know.
-            SchemaVersionProbe probe{};
-            if (const auto ec = glz::read<kProbeOpts>(probe, json)) {
-                return { .error = std::format("Invalid manager.json at byte {}.", ec.count) };
-            }
-            if (probe.schemaVersion && *probe.schemaVersion != kManagerConfigSchemaVersion) {
-                return { .unsupportedVersion = true, .error = std::format("Unsupported manager.json schemaVersion {}.", *probe.schemaVersion) };
-            }
+            using Field = std::pair<std::string, std::string>;
+            std::vector<Field> fields;
+            if (glz::read<kReadOpts>(fields, json)) return std::nullopt;
 
-            ManagerSchema::ManagerInput raw{};
-            if (const auto ec = glz::read<kReadOpts>(raw, json)) {
-                return { .error = std::format("Invalid manager.json field at byte {}.", ec.count) };
+            const auto mode = std::ranges::find(fields, "mode", &Field::first);
+            if (mode == fields.end()) return std::nullopt;
+            if (fields.size() == 1 && Util::EqualsASCIIFolded(mode->second, "vanilla")) {
+                return NpcOverride{ NpcOverrideMode::kVanilla };
             }
+            const auto pack = std::ranges::find(fields, "pack", &Field::first);
+            if (fields.size() == 2 && Util::EqualsASCIIFolded(mode->second, "pack") &&
+                pack != fields.end() && !pack->second.empty()) {
+                return NpcOverride{ NpcOverrideMode::kPack, std::move(pack->second) };
+            }
+            return std::nullopt;
+        }
 
-            ManagerConfigLoadResult result;
+        void ReadOverrides(const std::string_view json, ManagerConfigLoadResult& result)
+        {
+            JsonFields overrides;
+            if (glz::read<kReadOpts>(overrides, json)) {
+                result.error = "Invalid npcOverrides in manager.json.";
+                return;
+            }
             auto& config = result.config;
-            config.packOrder = std::move(raw.packOrder);
-            config.disabledPacks = std::move(raw.disabledPacks);
-            DeduplicateStrings(config.packOrder);
-            DeduplicateStrings(config.disabledPacks);
-
-            using enum NpcOverrideMode;
-            for (const auto& [key, value] : raw.npcOverrides) {
+            for (const auto& [key, value] : overrides) {
                 Target target;
                 if (!ParseCanonicalTargetKey(key, target)) {
                     result.error = "Invalid target key in npcOverrides.";
@@ -349,19 +347,61 @@ namespace Config
                     continue;
                 }
 
-                SerializedNpcOverride entry;
-                if (glz::read<kReadOpts>(entry, value.str)) {
-                    result.error = std::format("Invalid override for {}.", it->first);
-                } else if (Util::EqualsASCIIFolded(entry.mode, "vanilla") && !entry.pack) {
-                    it->second.mode = kVanilla;
-                } else if (Util::EqualsASCIIFolded(entry.mode, "pack") && entry.pack && !entry.pack->empty()) {
-                    it->second = { kPack, std::move(*entry.pack) };
+                if (auto choice = ParseOverride(value.str)) {
+                    it->second = std::move(*choice);
                 } else {
                     result.error = std::format("Invalid mode or pack for {}.", it->first);
                 }
             }
             if (!result.CanSave()) {
-                std::erase_if(config.npcOverrides, [](const auto& item) { return item.second.mode == kAuto; });
+                std::erase_if(config.npcOverrides, [](const auto& item) { return item.second.mode == NpcOverrideMode::kAuto; });
+            }
+        }
+
+        ManagerConfigLoadResult ParseManagerConfig(const std::string_view json)
+        {
+            // Validate the entire document before interpreting version-specific fields.
+            SchemaVersionProbe probe{};
+            if (const auto ec = glz::read<kProbeOpts>(probe, json)) {
+                return { .error = std::format("Invalid manager.json at byte {}.", ec.count) };
+            }
+            if (probe.schemaVersion != kManagerConfigSchemaVersion) {
+                return { .unsupportedVersion = true, .error = std::format("Unsupported manager.json schemaVersion {}.", probe.schemaVersion) };
+            }
+
+            JsonFields fields;
+            if (const auto ec = glz::read<kReadOpts>(fields, json)) {
+                return { .error = std::format("Invalid manager.json field at byte {}.", ec.count) };
+            }
+
+            ManagerConfigLoadResult result;
+            std::size_t recognized = 0;
+            for (const std::string_view key : { "schemaVersion", "packOrder", "disabledPacks", "npcOverrides" }) {
+                const auto count = std::ranges::count(fields, key, &JsonField::first);
+                if (count == 0) continue;
+                recognized += count;
+                if (count > 1) {
+                    result.error = std::format("Duplicate {} in manager.json.", key);
+                    if (key == "schemaVersion") return result;
+                    continue;
+                }
+                if (key == "schemaVersion") continue;
+
+                const auto value = std::ranges::find(fields, key, &JsonField::first)->second.str;
+                if (key == "npcOverrides") {
+                    ReadOverrides(value, result);
+                    continue;
+                }
+                auto& packs = key == "packOrder" ? result.config.packOrder : result.config.disabledPacks;
+                if (glz::read<kReadOpts>(packs, value) || std::ranges::contains(packs, "")) {
+                    packs.clear();
+                    result.error = std::format("Invalid {} in manager.json.", key);
+                    continue;
+                }
+                DeduplicateStrings(packs);
+            }
+            if (recognized != fields.size() && result.CanSave()) {
+                result.error = "Unknown field in manager.json.";
             }
             return result;
         }
