@@ -184,26 +184,29 @@ namespace Config
             return true;
         }
 
-        bool ReadBoneRegions(std::vector<Schema::BoneRegion>&& a_items, std::vector<PresetBoneRegion>& a_out, Validator& a_validator)
+        bool ReadBoneRegions(std::vector<Schema::BoneRegion>&& items, std::vector<PresetBoneRegion>& out, Validator& validator)
         {
-            a_out.reserve(a_items.size());
-            for (auto& item : a_items) {
-                if (!a_validator.RuntimeID(item.RegionID, "RegionID")) {
+            out.reserve(items.size());
+            for (auto& item : items) {
+                if (!validator.RuntimeID(item.RegionID, "RegionID")) {
                     return false;
                 }
                 PresetBoneRegion decoded;
                 decoded.regionID = DecodeRuntimeID(item.RegionID);
                 decoded.sliders.reserve(item.SlidersA.size());
                 for (auto& slider : item.SlidersA) {
-                    if (!a_validator.Str(slider.GroupName, "slider group") || !a_validator.RuntimeID(slider.ID, "slider ID") || !a_validator.Bounded(slider.Value, -1.0, 1.0, "bone slider value")) {
+                    if (!validator.Str(slider.GroupName, "slider group") || !validator.RuntimeID(slider.ID, "slider ID") || !validator.Bounded(slider.Value, -1.0, 1.0, "bone slider value")) {
                         return false;
+                    }
+                    if (slider.ID == 0 && slider.GroupName.empty()) {
+                        return validator.Fail("missing_slider_group", std::format("Region {} has a slider with ID 0 and no GroupName", decoded.regionID));
                     }
                     decoded.sliders.push_back(PresetBoneSlider{
                         .groupName = std::move(slider.GroupName),
                         .id = DecodeRuntimeID(slider.ID),
                         .value = slider.Value });
                 }
-                a_out.push_back(std::move(decoded));
+                out.push_back(std::move(decoded));
             }
             return true;
         }

@@ -445,6 +445,14 @@ int main(const int a_argc, char* a_argv[])
           "out-of-range bone slider rejected");
 
     modified = baselineJson;
+    Check(ReplaceOnce(modified, R"("GroupName" : "Chin")", R"("GroupName" : "")") && Rejects(modified),
+          "a CK slider with no group and no direct ID is rejected");
+    Check(ReplaceOnce(modified, R"("ID" : 0)", R"("ID" : -7)") && Accepts(modified),
+          "a CK direct slider needs no group name");
+    Check(ReplaceOnce(modified, R"("GroupName" : "")", R"("GroupName" : "Chin")") && Accepts(modified),
+          "a CK direct slider may retain its group name");
+
+    modified = baselineJson;
     Check(ReplaceOnce(modified, R"("Name" : "female_af_md1_Forehead")",
                       R"("Name" : "female_af_md1_Ears")") && Accepts(modified),
           "duplicate facial morph name accepted");

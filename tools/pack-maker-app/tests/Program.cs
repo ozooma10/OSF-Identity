@@ -157,6 +157,9 @@ namespace PackMaker.Tests
             Equal("unknown_key", Code("a.json", J("", "1")), "empty unknown key");
             Equal("unsupported_value", Code("a.json", J("Gender", "\"female\"")), "sex spelling");
             Equal("invalid_integer", Code("a.json", J("SkinTone", "256")), "skin tone range");
+            var missingGroup = SampleNpc();
+            missingGroup["FacialBoneRegionDataA"]!.Items[0]["SlidersA"]!.Items[0].Set("ID", JsonNode.Number(0));
+            Equal("missing_slider_group", Code("a.npc", Bytes(missingGroup)), "zero ID needs a group");
             Equal("invalid_integer", Code("a.json", J("AdditionalSliders", "{\"0\": 0}")), "slider 0");
             Equal("number_out_of_range", Code("a.json", J("Weight", "{\"Heavy\": 2, \"Muscular\": 0, \"Thin\": 0}")), "weight range");
             Equal("number_out_of_range", Code("a.json", J("Weight", "{\"Heavy\": 1e400, \"Muscular\": 0, \"Thin\": 0}")), "overflow float");

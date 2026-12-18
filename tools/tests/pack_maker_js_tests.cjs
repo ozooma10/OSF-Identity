@@ -135,6 +135,10 @@ async function run() {
   assert.ok(ckVanilla.faceSliderIds.some(id => id !== 0));
   assert.deepEqual(ckVanilla.extraFaceSliders, [], "real CK export needs no slider mod");
   assert.doesNotMatch(validator.buildPackReadme("Ozooma_Ck", [{ ...sliderEntry, meta: ckVanilla }], {}), /face slider mod/);
+  const missingGroup = structuredClone(ckSliderObj);
+  missingGroup.FacialBoneRegionDataA[0].SlidersA.push({ GroupName: "", ID: 0, Value: 0.1 });
+  const badGroup = validator.validatePresetFile("Ck.npc", Buffer.from(JSON.stringify(missingGroup)), catalog);
+  assert.equal(badGroup.issues[0]?.code, "missing_slider_group");
   ckSliderObj.FacialBoneRegionDataA[0].SlidersA.push({ GroupName: "", ID: 95, Value: 0.1 }, { GroupName: "", ID: -1, Value: 0.1 });
   assert.deepEqual(validator.validatePresetFile("Ck.npc", Buffer.from(JSON.stringify(ckSliderObj)), catalog).meta.extraFaceSliders, [95, 4294967295]);
   console.log("PASS extra face slider detection, pack README and Nexus BBCode");

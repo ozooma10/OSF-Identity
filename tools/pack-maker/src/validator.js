@@ -602,6 +602,10 @@
           issues.push({ code: "number_out_of_range", message: `FacialBoneRegionDataA[${i}].SlidersA[${j}] has an invalid value.` });
           return null;
         }
+        if (s.ID === 0 && !s.GroupName) {
+          issues.push({ code: "missing_slider_group", message: `FacialBoneRegionDataA[${i}].SlidersA[${j}] needs a GroupName when ID is 0.` });
+          return null;
+        }
       }
     }
 

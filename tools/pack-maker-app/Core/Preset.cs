@@ -275,8 +275,10 @@ namespace PackMaker.Core
                 foreach (var s in Arr(r, "SlidersA"))
                 {
                     Keys(s, "A face slider", "GroupName ID Value");
-                    Str(s, "GroupName");
-                    p.AddSlider(SliderId(s), Num(s["Value"], "Value", -1, 1));
+                    string group = Str(s, "GroupName");
+                    uint id = SliderId(s);
+                    if (id == 0 && group.Length == 0) throw Fail("missing_slider_group", "A face slider with ID 0 needs a GroupName.");
+                    p.AddSlider(id, Num(s["Value"], "Value", -1, 1));
                 }
             }
             foreach (var layer in Arr(Keys(doc["PostBlendFaceCustomization"], "PostBlendFaceCustomization", "LayersA"), "LayersA"))
