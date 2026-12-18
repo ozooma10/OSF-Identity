@@ -52,7 +52,9 @@ commits. `Healthy` also checks that an uninstalled pack keeps its pin.
 `Truncated`, `Future`, `Locked`, `Partial` and `Conflict` require a specific
 session-only warning and unchanged file hashes through both edits and reopen.
 `Locked` releases the startup lock before the first edit. `Partial` also
-requires the valid pack order to decide Sarah's fallback.
+requires the valid pack order to decide Sarah's fallback. `Limit` starts
+with a valid 4 MiB file and checks for a save error after reopening, with
+the original file intact.
 
 | Fresh session | Save loaded | Expected observation |
 | --- | --- | --- |

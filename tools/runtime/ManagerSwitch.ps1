@@ -34,6 +34,12 @@ function New-IdentityManagerFixture([string]$Case) {
     $json = switch ($Case) {
         Missing   { return $fixture }
         Healthy   { '{"schemaVersion":1,"disabledPacks":["KeepMe"],"npcOverrides":{"Absent.esm:123":{"mode":"pack","pack":"Uninstalled"}}}' }
+        Limit {
+            # Exactly 4 MiB of valid ASCII JSON before the first edit adds an override.
+            $prefix = '{"schemaVersion":1,"disabledPacks":["'
+            $suffix = '"]}'
+            $prefix + ('X' * (4MB - $prefix.Length - $suffix.Length)) + $suffix
+        }
         Truncated {
             $fixture.warning = 'Invalid manager.json at byte'
             '{"schemaVersion":1,"packOrder":['
@@ -75,7 +81,7 @@ function Invoke-IdentityManagerSwitch($Fixture) {
     if ($Fixture.case -eq 'Truncated') { $feedback += ' \d+\.' }
     function Assert-ManagerFile([string]$Mode) {
         $hash = (Get-FileHash -LiteralPath $Fixture.path).Hash
-        if ($Fixture.warning) {
+        if ($Fixture.warning -or $Fixture.case -eq 'Limit') {
             Assert-Test ($hash -ceq $Fixture.hash) "Preserved $($Fixture.case) manager.json after $Mode" $hash
             return
         }
@@ -154,6 +160,11 @@ function Invoke-IdentityManagerSwitch($Fixture) {
         $off = (Get-ProbeText).Length
         $target = Test-PortraitFrame $Step
         $fresh = (Get-ProbeText).Substring($off)
+        if ($Fixture.case -eq 'Limit' -and $Step -ne 'active') {
+            $feedback = [regex]::Escape("Couldn't save manager.json: Settings exceed 4 MiB. Reduce the number of saved choices.")
+            # The async error may first appear on the next refresh. Close always flushes.
+            if ($Step -in 'vanilla','undo','vanilla-repeat') { $feedback = "(?:$feedback)?" }
+        }
         Assert-Test ($target -eq $firstName -and $fresh -match "look=\[$Look\] pending=$Pending feedback=\[$feedback\]") "Live selection $Step" $fresh
         $observed = [regex]::Matches($fresh,'Base [0-9A-F]{8} morph=[^\n\r]+') | ForEach-Object Value | Select-Object -Last 2
         Assert-Test (@($observed).Count -eq 2) 'Both NPC bases observed' $fresh

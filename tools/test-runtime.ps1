@@ -9,7 +9,7 @@ param(
     [string]$PackPortraits,
     [switch]$LodgePortraits,
     [switch]$ManagerSwitch,
-    [ValidateSet('Missing','Healthy','Truncated','Locked','Future','Partial','Conflict')][string]$ManagerConfigCase = 'Missing',
+    [ValidateSet('Missing','Healthy','Limit','Truncated','Locked','Future','Partial','Conflict')][string]$ManagerConfigCase = 'Missing',
     [ValidateSet('Off','Empty','Vanilla','On','ScaleEmpty','ScaleActive','ScaleTrace', IgnoreCase=$false)][string]$CityFrames,
     [string]$CityBaseline,
     [ValidatePattern('^[0-9A-F]{64}$')][string]$FrameHash,
