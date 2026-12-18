@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <type_traits>
 
@@ -33,6 +34,7 @@ namespace UI
                 .catalog = std::move(snap.catalog),
                 .config = std::move(snap.config),
                 .runtimeStages = std::move(snap.runtimeStages),
+                .failures = std::move(snap.failures),
                 .nearbyBases = std::move(snap.nearbyBases),
                 .pendingReconcileBases = std::move(snap.pendingReconcileBases),
                 .pendingLiveChanges = snap.pendingLiveChanges,
@@ -58,11 +60,6 @@ namespace UI
                 },
                 .setNpcOverride = [](std::string_view a_key, const Config::NpcOverride& a_override) {
                     return Runtime::GetIdentityService().SetNpcOverride(a_key, a_override);
-                },
-                .onPreviewAppearanceChanged = [](std::uint32_t a_baseFormID) {
-                    if (a_baseFormID != 0 && Runtime::GetIdentityService().SyncLivePreviewForBase(a_baseFormID)) {
-                        Runtime::NpcPreviewStage::Get().SelectNpc(a_baseFormID, true);
-                    }
                 },
                 .refreshData = []() {
                     return CaptureDataSource();
@@ -177,6 +174,7 @@ namespace UI
                     return;
                 }
                 try {
+                    if (m_retryPreview) SyncAndSelectPreview(m_retryPreview);
                     const auto now = std::chrono::steady_clock::now();
                     float dt = 1.0f / 60.0f;
                     if (m_hasLastTick) {
@@ -293,13 +291,18 @@ namespace UI
                             ? a_params.args[1].GetString()
                             : "";
                         bool handled = false;
-                        std::uint32_t previewID = 0;
+                        std::optional<std::uint32_t> previewID;
                         {
                             const std::scoped_lock lock{ m_lock };
+                            const auto revision = m_viewModel.DataRevision();
                             handled = m_viewModel.HandleCommand(cmd ? cmd : "", arg ? arg : "");
-                            previewID = m_viewModel.PreviewNpcFormID();
+                            const auto selected = m_viewModel.PreviewNpcFormID();
+                            if (selected != (m_retryPreview ? m_retryPreview : m_lastSelectedPreviewID) ||
+                                revision != m_viewModel.DataRevision()) {
+                                previewID = selected;
+                            }
                         }
-                        SyncAndSelectPreview(previewID);
+                        if (previewID) SyncAndSelectPreview(*previewID);
                         *a_params.ret = Value(handled);
                         return;
                     }
@@ -335,10 +338,6 @@ namespace UI
                     out.SetMember("gamepad", Value(m_gamepad.load(std::memory_order_acquire)));
                     if (!dirty) {
                         return;
-                    }
-
-                    if (IsSessionWorldCurrent()) {
-                        SyncAndSelectPreview(snap.previewNpcFormID);
                     }
 
                     const auto setText = [](Value& a_obj, const char* a_key, const std::string& a_val) {
@@ -441,16 +440,30 @@ namespace UI
             [[nodiscard]] bool IsSessionWorldCurrent() const noexcept
             {
                 return m_sessionActive.load(std::memory_order_acquire) &&
-                    Runtime::GetIdentityService().WorldGeneration() == m_sessionWorldGen.load(std::memory_order_acquire);
+                    Runtime::GetOverlayRuntime().WorldGeneration() == m_sessionWorldGen.load(std::memory_order_acquire);
             }
 
-            void SyncAndSelectPreview(const std::uint32_t a_previewID)
+            void SyncAndSelectPreview(std::uint32_t id)
             {
-                const bool mutated = a_previewID != 0 &&
-                    Runtime::GetIdentityService().SyncLivePreviewForBase(a_previewID);
-                if (a_previewID != m_lastSelectedPreviewID || mutated) {
-                    m_lastSelectedPreviewID = a_previewID;
-                    Runtime::NpcPreviewStage::Get().SelectNpc(a_previewID, mutated);
+                m_retryPreview = 0;
+                bool mutated = false;
+                if (id) {
+                    const auto result = Runtime::GetIdentityService().SyncLivePreviewForBase(m_sessionWorldGen.load(), id);
+                    if (!IsSessionWorldCurrent()) return;
+                    if (!result && result.error() == Runtime::AppearanceError::kRetryLater) {
+                        m_retryPreview = id;
+                        return;
+                    }
+                    mutated = result.value_or(false);
+                    if (!result || mutated) {
+                        const std::scoped_lock lock{ m_lock };
+                        if (!result) m_viewModel.PreviewFailed(id, result.error());
+                        else m_viewModel.Refresh();
+                    }
+                }
+                if (id != m_lastSelectedPreviewID || mutated) {
+                    Runtime::NpcPreviewStage::Get().SelectNpc(id, mutated && id == m_lastSelectedPreviewID);
+                    m_lastSelectedPreviewID = id;
                 }
             }
 
@@ -460,7 +473,7 @@ namespace UI
                     return;
                 }
                 m_resetHideRequested.store(false, std::memory_order_release);
-                m_sessionWorldGen.store(Runtime::GetIdentityService().WorldGeneration(), std::memory_order_release);
+                m_sessionWorldGen.store(Runtime::GetOverlayRuntime().WorldGeneration(), std::memory_order_release);
                 m_lastSelectedPreviewID = 0;
                 m_hasLastTick = false;
                 Runtime::GetOverlayRuntime().SetMenuSuspended(true);
@@ -487,15 +500,10 @@ namespace UI
                 m_stickPitch.store(0.0f, std::memory_order_relaxed);
                 m_hasLastTick = false;
                 Runtime::NpcPreviewStage::Get().DetachAndClear(this);
-                if (Runtime::GetIdentityService().WorldGeneration() == m_sessionWorldGen.load(std::memory_order_acquire)) {
-                    try {
-                        const auto changed = Runtime::GetIdentityService().CommitPendingLiveChanges();
-                        if (changed > 0) {
-                            REX::INFO("[IdentityManagerMenu] closed with {} live NPC change(s) queued", changed);
-                        }
-                    } catch (...) {
-                        REX::ERROR("[IdentityManagerMenu] failed to commit live changes on close");
-                    }
+                try {
+                    Runtime::GetIdentityService().CommitPendingLiveChanges(m_sessionWorldGen.load());
+                } catch (const std::exception& e) {
+                    REX::ERROR("[IdentityManagerMenu] failed to commit live changes: {}", e.what());
                 }
                 try {
                     Runtime::GetIdentityService().FlushConfig();
@@ -508,6 +516,7 @@ namespace UI
             std::mutex m_lock;
             ManagerViewModel m_viewModel;
             ShortcutKeyNames m_keyNames;
+            std::uint32_t m_retryPreview{};
             std::uint32_t m_lastSelectedPreviewID{ 0 };
             std::chrono::steady_clock::time_point m_lastTick{};
             bool m_hasLastTick{ false };

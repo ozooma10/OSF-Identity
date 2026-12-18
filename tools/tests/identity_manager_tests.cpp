@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace
@@ -263,6 +264,127 @@ namespace
         EXPECT(rebindCount == 2);
     }
 
+    void TestFailedAppearanceChanges()
+    {
+        using Plan = Runtime::OverlayPlan;
+        using enum Runtime::AppearanceError;
+        Plan plan;
+        const Plan::Binding actor{ 0x100, 1, 1, 0xAAAA, 0x1111 };
+        plan.Add(1, actor.baseToken, 2);
+        EXPECT(plan.Observe(actor, true));
+        const auto submit = plan.TakeReady(Plan::Clock::now());
+        EXPECT(submit && plan.Finish(*submit, Plan::Result::Submitted));
+
+        // A rejection before writing must not retire the old composition.
+        EXPECT(!plan.FailChange(1, kMissingOriginal, false));
+        EXPECT(plan.StageOf(1) == Plan::Stage::Compose);
+        const auto compose = plan.TakeReady(Plan::Clock::now());
+        EXPECT(compose && compose->stage == Plan::Stage::Compose);
+
+        // A preview has changed the same base. No late publication may bind the old face.
+        EXPECT(plan.FailChange(1, kRejected, true));
+        EXPECT(!plan.StageOf(1));
+        EXPECT(compose && !plan.Finish(*compose, Plan::Result::Finalized));
+        EXPECT(!plan.Observe(actor, true));
+
+        struct Look
+        {
+            std::string packID;
+            std::string presetLabel;
+            int preset;
+        };
+        const Look a{ "A", "one", 1 };
+        const Look b{ "B", "two", 2 };
+        using Looks = std::unordered_map<std::uint32_t, const Look*>;
+        const Looks applied{ { 1, &a }, { 2, &a }, { 3, &a } };
+        const Looks previews{ { 1, &b }, { 4, nullptr }, { 5, &b } };
+        Looks desired{ { 1, &a }, { 2, &b }, { 6, &b } };
+
+        plan.Add(2, 0x2222, 0);
+        EXPECT(!plan.FailChange(2, kIncomplete, false));
+        EXPECT(!plan.FailChange(2, kRejected, false));
+        EXPECT(plan.Blocked(2));
+        EXPECT(!plan.TransitionWorld(Plan::Transition::BeginLoad));
+        EXPECT(!plan.TransitionWorld(Plan::Transition::Refused));
+        EXPECT(plan.Blocked(2));
+        plan.CollectChanges(applied, previews, desired);
+        EXPECT(desired == Looks({ { 1, &a }, { 3, nullptr }, { 4, nullptr }, { 5, nullptr }, { 6, &b } }));
+        EXPECT(!plan.StageOf(2));
+        plan.ReplaceSlot(1, actor.baseToken, 2);
+        EXPECT(!plan.Failures().contains(1));
+        EXPECT(plan.StageOf(1) == Plan::Stage::Dormant);
+
+        // With no previews left, undoing a selection before dispatch is a no-op.
+        auto undo = applied;
+        plan.CollectChanges(applied, Looks{}, undo);
+        EXPECT(undo.empty());
+        Looks vanilla;
+        plan.CollectChanges(applied, Looks{}, vanilla);
+        EXPECT(vanilla == Looks({ { 1, nullptr }, { 3, nullptr } }));
+        EXPECT(plan.TransitionWorld(Plan::Transition::Reset));
+        EXPECT(plan.Failures().empty());
+
+        plan.ResetSlotsForWorldReset({ { 1, 2 }, { 3, 0 } });
+        plan.TransitionWorld(Plan::Transition::BeginLoad);
+        plan.TransitionWorld(Plan::Transition::Loaded);
+        const auto rebind = plan.TakeReady(Plan::Clock::now());
+        EXPECT(rebind && rebind->stage == Plan::Stage::Rebind);
+        if (!rebind) return;
+        EXPECT(!plan.FailChange(rebind->id, kIncomplete, false));
+        EXPECT(plan.Finish(*rebind, Plan::Result::Disable));
+        EXPECT(plan.Blocked(rebind->id));
+        const auto remaining = plan.TakeReady(Plan::Clock::now());
+        EXPECT(remaining && remaining->id != rebind->id);
+    }
+
+    void TestUnavailableLookIsNotVanilla()
+    {
+        Config::ManagerConfig config;
+        Config::IdentityCatalog catalog;
+        auto& npc = catalog.npcs.emplace_back();
+        npc.canonicalKey = "Starfield.esm:00005983";
+        npc.targetResolved = true;
+        npc.runtimeFormID = 0x5983;
+        npc.displayName = "Sarah";
+        npc.candidates.push_back({ .packID = "A", .status = Config::CandidateStatus::kDependencyFailed });
+        Config::RecomputeCatalogState(catalog, config);
+        EXPECT(npc.SelectionFailed(config));
+        config.SetPackDisabled("A", true);
+        Config::RecomputeCatalogState(catalog, config);
+        EXPECT(!npc.SelectionFailed(config));
+        config.SetPackDisabled("A", false);
+        config.SetNpcOverride(npc.canonicalKey, { Config::NpcOverrideMode::kVanilla, {} });
+        Config::RecomputeCatalogState(catalog, config);
+        EXPECT(!npc.SelectionFailed(config));
+
+        config.ResetAll();
+        npc.candidates.push_back({ .packID = "B", .avmLayerCount = 2 });
+        Config::RecomputeCatalogState(catalog, config);
+        EXPECT(!npc.SelectionFailed(config));
+        EXPECT(npc.activeCandidateIndex && npc.candidates[*npc.activeCandidateIndex].packID == "B");
+
+        UI::ManagerViewModel vm;
+        UI::ManagerDataSource data;
+        data.catalog = catalog;
+        data.pendingReconcileBases.insert(npc.runtimeFormID);
+        vm.SetData(data);
+        EXPECT(vm.BuildSnapshot().previewHasAvmPending);
+        vm.PreviewFailed(npc.runtimeFormID, Runtime::AppearanceError::kRejected);
+        const auto rejected = vm.BuildSnapshot();
+        EXPECT(rejected.feedbackIsError && rejected.feedbackBanner.contains("Couldn't apply B"));
+        EXPECT(!rejected.previewHasAvmPending);
+        data.failures[npc.runtimeFormID] = Runtime::AppearanceError::kIncomplete;
+        vm.SetData(data);
+        const auto incomplete = vm.BuildSnapshot();
+        EXPECT(incomplete.feedbackIsError && incomplete.feedbackBanner.contains("Restart Starfield"));
+        EXPECT(!incomplete.previewHasAvmPending);
+        data.failures.clear();
+        data.runtimeStages[npc.runtimeFormID] = Runtime::OverlayPlan::Stage::Disabled;
+        vm.SetData(data);
+        EXPECT(!vm.BuildSnapshot().previewHasAvmPending);
+        EXPECT(vm.BuildSnapshot().feedbackIsError);
+    }
+
     void TestFriendlyNamesAndPlainIssues()
     {
         EXPECT(UI::FriendlyDisplayName("01_Frontier_Sarah") == "Frontier Sarah");
@@ -370,7 +492,6 @@ namespace
         Config::RecomputeCatalogState(catalog, cfg);
 
         std::size_t pendingChanges = 0;
-        std::uint32_t lastPreviewReloaded = 0;
         const auto buildData = [&]() {
             Config::RecomputeCatalogState(catalog, cfg);
             UI::ManagerDataSource ds{};
@@ -407,9 +528,6 @@ namespace
                 cfg.SetNpcOverride(key, ov);
                 ++pendingChanges;
                 return true;
-            },
-            .onPreviewAppearanceChanged = [&](std::uint32_t baseID) {
-                lastPreviewReloaded = baseID;
             },
             .refreshData = buildData
         } };
@@ -492,7 +610,6 @@ namespace
         // Pick Lovely Companions (choice 1) -> fires preview reload callback + sets active.
         EXPECT(vm.HandleCommand("clickChoice", "1"));
         snap = vm.BuildSnapshot();
-        EXPECT(lastPreviewReloaded == 0x00005983);
         EXPECT(snap.pendingLiveChanges == 1);
         EXPECT(snap.choices[1].active);
         EXPECT(snap.feedbackBanner.empty()); // The check mark is the confirmation
@@ -606,7 +723,6 @@ namespace
         Config::ManagerConfig cfg{};
         std::unordered_set<std::uint32_t> pendingBases;
         std::string lastPinnedPack;
-        std::uint32_t lastPreviewBase = 0;
 
         const auto buildData = [&]() {
             Config::RecomputeCatalogState(catalog, cfg);
@@ -625,9 +741,6 @@ namespace
                 lastPinnedPack = ov.pack;
                 pendingBases.insert(0x00005983);
                 return true;
-            },
-            .onPreviewAppearanceChanged = [&](std::uint32_t baseID) {
-                lastPreviewBase = baseID;
             },
             .refreshData = buildData
         } };
@@ -653,7 +766,6 @@ namespace
 
         EXPECT(vm.HandleCommand("activate"));
         EXPECT(lastPinnedPack == "Pack_D");
-        EXPECT(lastPreviewBase == 0x00005983);
 
         // After live switch to a different layered pack while runtimeStages is still Ready,
         // pendingReconcileBases makes previewHasAvmPending true ("Makeup appears when you close").
@@ -673,6 +785,8 @@ int main()
     TestManagerConfigPersistence();
     TestPriorityAndSelection();
     TestOverlayPlanLiveTransitionsAndMenuSuspend();
+    TestFailedAppearanceChanges();
+    TestUnavailableLookIsNotVanilla();
     TestFriendlyNamesAndPlainIssues();
     TestManagerViewModelFlow();
     TestDetailScrollActivateAndPendingAvm();

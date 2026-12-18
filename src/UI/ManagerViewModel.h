@@ -126,6 +126,7 @@ namespace UI
         Config::IdentityCatalog catalog;
         Config::ManagerConfig config;
         std::unordered_map<std::uint32_t, Runtime::OverlayPlan::Stage> runtimeStages;
+        std::unordered_map<std::uint32_t, Runtime::AppearanceError> failures;
         std::unordered_set<std::uint32_t> nearbyBases;
         std::unordered_set<std::uint32_t> pendingReconcileBases;
         std::size_t pendingLiveChanges{ 0 };
@@ -140,7 +141,6 @@ namespace UI
         std::function<bool()> resetPackOrder;
         std::function<bool()> resetAllOverrides;
         std::function<bool(std::string_view canonicalKey, const Config::NpcOverride& override)> setNpcOverride;
-        std::function<void(std::uint32_t baseFormID)> onPreviewAppearanceChanged;
         std::function<ManagerDataSource()> refreshData;
     };
 
@@ -155,6 +155,8 @@ namespace UI
 
         void SetData(ManagerDataSource a_data);
         void Refresh();
+        [[nodiscard]] std::size_t DataRevision() const noexcept { return m_dataRevision; }
+        void PreviewFailed(std::uint32_t id, Runtime::AppearanceError error);
 
         bool HandleCommand(std::string_view a_command, std::string_view a_arg = {});
         [[nodiscard]] bool ConsumeChanged() noexcept;
@@ -187,6 +189,7 @@ namespace UI
 
         ManagerCallbacks m_callbacks;
         ManagerDataSource m_data;
+        std::size_t m_dataRevision{};
         ManagerTab m_tab{ ManagerTab::kPeople };
         ViewMode m_mode{ ViewMode::kList };
         std::string m_packFilter;

@@ -246,7 +246,7 @@ namespace UI
         case Runtime::OverlayPlan::Stage::Publish: return "Publishing face textures";
         case Runtime::OverlayPlan::Stage::Rebind: return "Restoring after load";
         case Runtime::OverlayPlan::Stage::Ready: return "Ready";
-        case Runtime::OverlayPlan::Stage::Disabled: return "Disabled (timed out)";
+        case Runtime::OverlayPlan::Stage::Disabled: return "Disabled";
         default: return "Unknown";
         }
     }
@@ -257,6 +257,7 @@ namespace UI
 
     void ManagerViewModel::SetData(ManagerDataSource a_data)
     {
+        ++m_dataRevision;
         m_data = std::move(a_data);
         ClampListWindow();
         ClampChoiceWindow();
@@ -266,11 +267,14 @@ namespace UI
     void ManagerViewModel::Refresh()
     {
         if (m_callbacks.refreshData) {
-            m_data = m_callbacks.refreshData();
-            ClampListWindow();
-            ClampChoiceWindow();
-            m_changed = true;
+            SetData(m_callbacks.refreshData());
         }
+    }
+
+    void ManagerViewModel::PreviewFailed(std::uint32_t id, Runtime::AppearanceError error)
+    {
+        m_data.failures.insert_or_assign(id, error);
+        m_changed = true;
     }
 
     bool ManagerViewModel::ConsumeChanged() noexcept
@@ -513,7 +517,6 @@ namespace UI
         }
 
         bool ok = false;
-        bool triggerPreviewSync = false;
 
         if (found->command == "npcPack") {
             const auto sep = found->arg.find('|');
@@ -521,32 +524,26 @@ namespace UI
                 const auto key = std::string_view(found->arg).substr(0, sep);
                 const auto pack = std::string(std::string_view(found->arg).substr(sep + 1));
                 ok = m_callbacks.setNpcOverride(key, Config::NpcOverride{ Config::NpcOverrideMode::kPack, pack });
-                triggerPreviewSync = ok;
             }
         } else if (found->command == "npcVanilla") {
             if (m_callbacks.setNpcOverride) {
                 ok = m_callbacks.setNpcOverride(found->arg, Config::NpcOverride{ Config::NpcOverrideMode::kVanilla, {} });
-                triggerPreviewSync = ok;
             }
         } else if (found->command == "npcAuto") {
             if (m_callbacks.setNpcOverride) {
                 ok = m_callbacks.setNpcOverride(found->arg, Config::NpcOverride{ Config::NpcOverrideMode::kAuto, {} });
-                triggerPreviewSync = ok;
             }
         } else if (found->command == "packToggle") {
             if (m_callbacks.togglePack) {
                 ok = m_callbacks.togglePack(found->arg);
-                triggerPreviewSync = ok;
             }
         } else if (found->command == "packUp") {
             if (m_callbacks.movePack) {
                 ok = m_callbacks.movePack(found->arg, -1);
-                triggerPreviewSync = ok;
             }
         } else if (found->command == "packDown") {
             if (m_callbacks.movePack) {
                 ok = m_callbacks.movePack(found->arg, 1);
-                triggerPreviewSync = ok;
             }
         } else if (found->command == "packSeePeople") {
             m_packFilter = found->arg;
@@ -562,22 +559,14 @@ namespace UI
         } else if (found->command == "packResetOrder") {
             if (m_callbacks.resetPackOrder) {
                 ok = m_callbacks.resetPackOrder();
-                triggerPreviewSync = ok;
             }
         } else if (found->command == "resetAll") {
             if (m_callbacks.resetAllOverrides) {
                 ok = m_callbacks.resetAllOverrides();
-                triggerPreviewSync = ok;
             }
         }
 
         Refresh();
-        if (triggerPreviewSync && m_callbacks.onPreviewAppearanceChanged) {
-            const auto afterPreviewID = PreviewNpcFormID();
-            if (afterPreviewID != 0) {
-                m_callbacks.onPreviewAppearanceChanged(afterPreviewID);
-            }
-        }
         if (!ok) {
             // The refreshed row knows why, for example a preset that failed on first use.
             const auto after = BuildSnapshot();
@@ -853,6 +842,9 @@ namespace UI
         if (!m_feedback.empty()) {
             snap.feedbackBanner = m_feedback;
             snap.feedbackIsError = true;
+        } else if (!m_data.failures.empty()) {
+            snap.feedbackBanner = "Some looks could not be applied. See OSF Identity.log.";
+            snap.feedbackIsError = true;
         } else if (!m_data.statusBanner.empty()) {
             snap.feedbackBanner = m_data.statusBanner;
             snap.feedbackIsError = !m_data.runtimeOperational;
@@ -861,6 +853,30 @@ namespace UI
         const auto populatePreviewFromNpc = [&](const Config::CatalogNpc& a_npc) {
             snap.previewNpcFormID = a_npc.targetResolved ? a_npc.runtimeFormID : 0u;
             snap.previewNpcName = a_npc.displayName;
+            const auto id = a_npc.runtimeFormID;
+            if (const auto failure = m_data.failures.find(id); failure != m_data.failures.end()) {
+                using enum Runtime::AppearanceError;
+                snap.feedbackIsError = true;
+                snap.previewLookName = "Needs attention";
+                if (failure->second == kIncomplete) {
+                    snap.feedbackBanner = a_npc.displayName + ": Appearance may be incomplete. Restart Starfield.";
+                } else if (failure->second == kCloneRestore) {
+                    snap.feedbackBanner = a_npc.displayName + ": Some copies could not be updated. Restart Starfield.";
+                } else {
+                    const auto look = a_npc.activeCandidateIndex ?
+                        FriendlyDisplayName(a_npc.candidates[*a_npc.activeCandidateIndex].packID) :
+                        a_npc.SelectionFailed(m_data.config) ? "the selected pack" : "Original look";
+                    snap.feedbackBanner = a_npc.displayName + ": Couldn't apply " + look + ". See OSF Identity.log.";
+                }
+                return;
+            }
+            if (const auto stage = m_data.runtimeStages.find(id);
+                stage != m_data.runtimeStages.end() && stage->second == Runtime::OverlayPlan::Stage::Disabled) {
+                snap.feedbackIsError = true;
+                snap.feedbackBanner = a_npc.displayName + ": Appearance update failed. See OSF Identity.log.";
+                snap.previewLookName = "Needs attention";
+                return;
+            }
             if (a_npc.activeCandidateIndex.has_value()) {
                 const auto& win = a_npc.candidates[*a_npc.activeCandidateIndex];
                 snap.previewLookName = FriendlyDisplayName(win.packID);
@@ -1006,7 +1022,7 @@ namespace UI
                         row.rightTagKind = StatusKind::kMuted;
                     } else if (pack.failedCount > 0 || pack.issueCount > 0) {
                         const auto issueTotal = std::max(pack.failedCount, pack.issueCount);
-                        row.subtitle = std::format("{} {} · {} can't load",
+                        row.subtitle = std::format("{} {} Ã‚Â· {} can't load",
                             pack.activeCount, pack.activeCount == 1 ? "person" : "people",
                             issueTotal);
                         row.subtitleKind = StatusKind::kWarning;
@@ -1014,7 +1030,7 @@ namespace UI
                         row.rightTagKind = StatusKind::kWarning;
                     } else {
                         row.subtitle = pack.shadowedCount > 0
-                            ? std::format("{} active · {} overridden", pack.activeCount, pack.shadowedCount)
+                            ? std::format("{} active Ã‚Â· {} overridden", pack.activeCount, pack.shadowedCount)
                             : std::format("{} {}", pack.activeCount, pack.activeCount == 1 ? "person" : "people");
                         row.subtitleKind = StatusKind::kMuted;
                         row.rightTag = std::format("#{}", pack.priorityIndex + 1);
@@ -1143,7 +1159,7 @@ namespace UI
                 snap.technicalRows.push_back({ "Pack folder", win.packID });
                 snap.technicalRows.push_back({ "Preset file", TechPresetPath(win) });
                 if (win.parsed) {
-                    snap.technicalRows.push_back({ "Layers / Parts", std::format("{}  ·  {} AVM  ·  {} headparts",
+                    snap.technicalRows.push_back({ "Layers / Parts", std::format("{}  Ã‚Â·  {} AVM  Ã‚Â·  {} headparts",
                         win.format, win.avmLayerCount, win.headPartCount) });
                 }
             }
@@ -1185,7 +1201,7 @@ namespace UI
             }
 
             snap.detailTitle = FriendlyDisplayName(pack.id);
-            snap.detailSubtitle = std::format("Priority #{} of {}  ·  {}", pack.priorityIndex + 1, m_data.catalog.packs.size(),
+            snap.detailSubtitle = std::format("Priority #{} of {}  Ã‚Â·  {}", pack.priorityIndex + 1, m_data.catalog.packs.size(),
                 pack.enabled ? std::format("{} active", pack.activeCount) : "Turned off");
             snap.detailSubtitleKind = pack.enabled ? StatusKind::kMuted : StatusKind::kWarning;
 
@@ -1253,7 +1269,7 @@ namespace UI
 
             snap.hasTechnical = true;
             snap.technicalRows.push_back({ "Folder name", pack.id });
-            snap.technicalRows.push_back({ "Entries", std::format("{} total  ·  {} active  ·  {} overridden  ·  {} failed",
+            snap.technicalRows.push_back({ "Entries", std::format("{} total  Ã‚Â·  {} active  Ã‚Â·  {} overridden  Ã‚Â·  {} failed",
                 pack.totalEntries, pack.activeCount, pack.shadowedCount, pack.failedCount) });
             for (const auto& issue : m_data.catalog.CollectAllIssues()) {
                 if (Util::EqualsASCIIFolded(issue.packID, pack.id)) {

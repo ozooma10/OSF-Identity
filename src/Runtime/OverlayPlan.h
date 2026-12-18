@@ -11,7 +11,7 @@
 
 namespace Runtime
 {
-    enum class AppearanceError { kMissingTarget, kMissingOriginal, kRejected, kRetryLater, kIncomplete };
+    enum class AppearanceError { kMissingTarget, kMissingOriginal, kRejected, kRetryLater, kIncomplete, kCloneRestore };
 
     // Engine-free scheduler. The caller serializes access. Tokens are equality
     // checks against fresh lookups, never addresses to dereference.
@@ -70,10 +70,65 @@ namespace Runtime
             slot.stage = layerCount ? Stage::Dormant : Stage::Ready;
         }
 
+        // A rejected write leaves the previous slot valid unless a preview already changed the NPC.
+        bool FailChange(ID id, AppearanceError error, bool previewed)
+        {
+            if (Blocked(id)) return false;
+            failures.insert_or_assign(id, error);
+            if (!previewed && error != AppearanceError::kIncomplete) return false;
+            // An executing rebind owns the queue head until Finish(Disable).
+            if (inFlight && inFlightID == id && StageOf(id) == Stage::Rebind) return false;
+            const bool detached = UnlinkAndClear(id);
+            slots.erase(id);
+            return detached;
+        }
+
+        [[nodiscard]] bool Blocked(ID id) const
+        {
+            const auto it = failures.find(id);
+            return it != failures.end() && it->second == AppearanceError::kIncomplete;
+        }
+
+        [[nodiscard]] const auto& Failures() const noexcept { return failures; }
+
+        void ClearRejection(ID id)
+        {
+            const auto it = failures.find(id);
+            if (it != failures.end() && it->second != AppearanceError::kCloneRestore && it->second != AppearanceError::kIncomplete) {
+                failures.erase(it);
+            }
+        }
+
+        static bool SameAssignment(const auto& left, const auto& right) noexcept
+        {
+            return left == right || (left && right && left->packID == right->packID &&
+                left->presetLabel == right->presetLabel && left->preset == right->preset);
+        }
+
+        // Only the drain converts a full selection into changes. A null entry is an explicit restore.
+        template <class Assignments>
+        void CollectChanges(const Assignments& current, const Assignments& previews, Assignments& desired)
+        {
+            for (const auto& [id, previous] : current) {
+                const auto [it, remove] = desired.try_emplace(id, nullptr);
+                if (!remove && !previews.contains(id) && SameAssignment(previous, it->second)) {
+                    ClearRejection(id);
+                    desired.erase(it);
+                }
+            }
+            for (const auto& [id, preview] : previews) {
+                desired.try_emplace(id, nullptr);
+            }
+            for (const auto& [id, error] : failures) {
+                if (error == AppearanceError::kIncomplete) desired.erase(id);
+            }
+        }
+
         // Replaces or inserts a configured base during a live switch.
         // Returns true if this base owned the active compositor slot (caller must detach m_output).
         bool ReplaceSlot(ID id, std::uintptr_t token, std::size_t layerCount)
         {
+            failures.erase(id);
             const bool detachedActive = UnlinkAndClear(id);
             auto& slot = slots[id];
             slot = Slot{};
@@ -87,6 +142,7 @@ namespace Runtime
         // Returns true if this base owned the active compositor slot (caller must detach m_output).
         bool RemoveSlot(ID id)
         {
+            failures.erase(id);
             const bool detachedActive = UnlinkAndClear(id);
             slots.erase(id);
             return detachedActive;
@@ -234,6 +290,7 @@ namespace Runtime
                 }
             }
             if (reset) {
+                failures.clear();
                 deferred.clear();
             } else {
                 loading = false;
@@ -596,6 +653,7 @@ namespace Runtime
             return detachedActive;
         }
 
+        std::unordered_map<ID, AppearanceError> failures;
         std::unordered_map<ID, Slot> slots;
         std::unordered_map<ID, Binding> deferred;
         std::unordered_map<ID, Receipt> finished;

@@ -102,7 +102,6 @@ namespace Runtime
                 try {
                     // FF IDs can be reused across worlds, even at the same address.
                     // Reset can arrive off-thread. Touch only plugin-owned state.
-                    GetOverlayRuntime().OnWorldEvent(OverlayPlan::Transition::Reset);
                     GetIdentityService().OnWorldReset();
                     NpcPreviewStage::Get().OnWorldReset();
                     Integration::CancelPendingSettingsHandoff();

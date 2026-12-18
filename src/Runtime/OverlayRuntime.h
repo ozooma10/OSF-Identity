@@ -16,6 +16,7 @@
 namespace Runtime
 {
     struct FaceTextureComposite;
+    struct ServiceSnapshot;
     using AssignmentMap = Config::PreparedAssignmentMap;
 
     class OverlayRuntime
@@ -23,30 +24,21 @@ namespace Runtime
     public:
         ~OverlayRuntime();
         bool Arm(
-            AssignmentMap a_assignments,
-            bool a_allowEmpty = false,
-            std::vector<std::uint32_t>* a_outFailedBases = nullptr);
-        void OnReferenceSet3d(RE::TESObjectREFR* a_ref);
+            const AssignmentMap& assignments, bool allowEmpty, std::vector<std::uint32_t>& failedBases);
+        void OnReferenceSet3d(RE::TESObjectREFR* ref);
         void OnWorldEvent(OverlayPlan::Transition event) noexcept;
         [[nodiscard]] bool IsArmed() const;
 
         // Suspends compositor/refresh dispatch while a pausing modal menu is open.
-        void SetMenuSuspended(bool a_suspended) noexcept;
+        void SetMenuSuspended(bool suspended) noexcept;
 
-        // Applies a preset (or restores vanilla when a_assignment is null) onto a base TESNPC
-        // on the UI/game thread while the pausing menu is open, so the 3D MenuPaperDoll puppet
-        // reflects the chosen look immediately. Live world actors reconcile on menu close.
-        bool ApplyPreviewAppearanceOnGameThread(
-            std::uint32_t a_baseFormID,
-            const std::shared_ptr<const Config::PreparedAssignment>& a_assignment);
-
-        // Queues a coalesced live diff against the currently active assignments on the
-        // verified game-thread drain (runs once menu suspension and loading clear).
-        void RequestLiveReconcile(AssignmentMap a_desiredAssignments);
-
-        [[nodiscard]] bool HasPreviewTouchedBases() const noexcept;
-        [[nodiscard]] std::unordered_set<std::uint32_t> SnapshotPreviewTouchedBases() const;
-        [[nodiscard]] std::unordered_map<std::uint32_t, OverlayPlan::Stage> SnapshotStages() const;
+        [[nodiscard]] std::uint64_t WorldGeneration() const noexcept { return m_worldGeneration.load(); }
+        [[nodiscard]] std::expected<bool, AppearanceError> ApplyPreviewAppearanceOnGameThread(
+            std::uint64_t world, std::uint32_t id, std::shared_ptr<const Config::PreparedAssignment> next);
+        void RequestLiveReconcile(std::uint64_t world, std::expected<AssignmentMap, std::uint32_t> desired);
+        [[nodiscard]] bool NeedsReconcile() const;
+        [[nodiscard]] bool HasLiveAppearance(std::uint32_t id) const;
+        void SnapshotLiveState(ServiceSnapshot& snapshot) const;
         // Must be called on the game thread (e.g. during menu tick/call).
         [[nodiscard]] std::unordered_set<std::uint32_t> SnapshotNearbyConfiguredBases() const;
 
@@ -58,15 +50,21 @@ namespace Runtime
         [[nodiscard]] std::expected<void, AppearanceError> WriteBase(
             RE::TESNPC& npc, const Config::PreparedAssignment* next);
         void PumpPendingBases();
-        void RunLiveReconcile() noexcept;
+        void RunLiveReconcile(std::uint64_t world) noexcept;
+        void ClearRetiredState(bool textures);
+        void RefreshActors(std::uint64_t world, const AssignmentMap& changes);
+        void RestoreClones(const AssignmentMap& changes);
         void Run(const Step& step) noexcept;
         Result Execute(Step& step, FaceTextureComposite*& output,
             std::shared_ptr<const Config::PreparedAssignment>& prepared, std::uintptr_t& replacement);
         Result ApplyActor(Step& step, RE::TESNPC& target, const Config::PreparedAssignment& assignment);
         bool Current(const Step& step);
         void Drop(const Step& step);
-        void UpdatePumpSchedule(OverlayPlan::Clock::time_point a_now) noexcept;
+        void UpdatePumpSchedule(OverlayPlan::Clock::time_point now) noexcept;
 
+        // Serialize native writes with menu suspension and world retirement. Release before actor refresh.
+        std::mutex m_writeMutex;
+        std::atomic<std::uint64_t> m_worldGeneration{};
         // Lock ordering: always acquire m_assignmentsMutex before m_stateMutex when taking both.
         mutable std::shared_mutex m_assignmentsMutex;
         AssignmentMap m_assignments;
@@ -80,13 +78,15 @@ namespace Runtime
         {
             std::uint32_t configuredBaseFormID{ 0 };
             VanillaAppearanceSnapshot snapshot;
+            bool incomplete{};
         };
 
         // Vanilla appearance snapshots captured right before Identity's first mutation
         // of each base or dynamically created leveled clone (game-thread / Arm only).
         std::unordered_map<std::uint32_t, VanillaAppearanceSnapshot> m_vanillaSnapshots;
         std::unordered_map<std::uint32_t, CloneVanillaEntry> m_cloneVanillaSnapshots;
-        std::unordered_set<std::uint32_t> m_previewTouchedBases;
+        // Present with null means the menu wrote vanilla. Cleared on successful reconciliation or reset.
+        AssignmentMap m_previews;
         std::optional<AssignmentMap> m_pendingReconcile;
         bool m_reconcileInFlight{ false };
         bool m_clearRetainedTextures{ false };

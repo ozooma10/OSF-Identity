@@ -62,9 +62,8 @@ namespace
                 // Arm even with 0 initial active assignments if packs are installed
                 // (e.g. all packs currently disabled or all NPCs overridden to Vanilla)
                 // so live switching inside the Manager UI works immediately.
-                auto assignmentsCopy = scan.assignments;
                 std::vector<std::uint32_t> failedStartupBases;
-                if (!runtime.Arm(std::move(assignmentsCopy), hasAnyPacks, &failedStartupBases)) {
+                if (!runtime.Arm(scan.assignments, hasAnyPacks, failedStartupBases)) {
                     runtimeWarning = "Identity couldn't start, so NPCs keep their original looks. See OSF Identity.log.";
                     REX::WARN("[PackScanner] failed to arm overlay runtime");
                 } else {

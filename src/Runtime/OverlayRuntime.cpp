@@ -10,6 +10,7 @@
 #include "IdentityService.h"
 #include "NPCPresetApplicator.h"
 
+#include <REX/TScopeExit.h>
 #include <Util/NativeMainThreadQueue.h>
 
 #include <unordered_set>
@@ -54,28 +55,13 @@ namespace Runtime
         }
 #endif
 
-        RE::TESBoundObject* GetConfiguredLeveledBase(RE::TESObjectREFR* a_ref)
+        RE::TESBoundObject* GetConfiguredLeveledBase(RE::TESObjectREFR* ref)
         {
-            if (!a_ref || !a_ref->extraDataList) {
+            if (!ref || !ref->extraDataList) {
                 return nullptr;
             }
 
-            return a_ref->extraDataList->GetConfiguredLeveledBase();
-        }
-
-        bool SameAssignment(
-            const std::shared_ptr<const Config::PreparedAssignment>& a_left,
-            const std::shared_ptr<const Config::PreparedAssignment>& a_right) noexcept
-        {
-            if (a_left == a_right) {
-                return true;
-            }
-            if (!a_left || !a_right) {
-                return false;
-            }
-            return a_left->packID == a_right->packID &&
-                   a_left->presetLabel == a_right->presetLabel &&
-                   a_left->preset == a_right->preset;
+            return ref->extraDataList->GetConfiguredLeveledBase();
         }
     }
 
@@ -84,8 +70,8 @@ namespace Runtime
         Config::PluginLookupCache plugins;
         Config::ResolverContext context;
 
-        explicit RebindCache(const RE::TESDataHandler* a_handler)
-            : plugins(a_handler), context{ &plugins } {}
+        explicit RebindCache(const RE::TESDataHandler* handler)
+            : plugins(handler), context{ &plugins } {}
     };
 
     OverlayRuntime::~OverlayRuntime() = default;
@@ -118,42 +104,37 @@ namespace Runtime
     }
 
     bool OverlayRuntime::Arm(
-        AssignmentMap a_assignments,
-        const bool a_allowEmpty,
-        std::vector<std::uint32_t>* a_outFailedBases)
+        const AssignmentMap& assignments, bool allowEmpty, std::vector<std::uint32_t>& failedBases)
     {
         IDENTITY_SCOPE("startup.arm", 0);
-        if (a_outFailedBases) {
-            a_outFailedBases->clear();
-        }
+        failedBases.clear();
         AssignmentMap bases;
         OverlayPlan plan;
-        bases.reserve(a_assignments.size());
-        m_vanillaSnapshots.reserve(a_assignments.size());
+        bases.reserve(assignments.size());
+        m_vanillaSnapshots.reserve(assignments.size());
 
         std::size_t readyCount = 0;
         std::size_t avmPendingCount = 0;
-        std::size_t failedCount = 0;
 
-        for (auto& [baseID, assignment] : a_assignments) {
+        for (const auto& [baseID, assignment] : assignments) {
             if (!assignment) {
                 continue;
             }
 
             auto* target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
             if (!target) {
+                plan.FailChange(baseID, AppearanceError::kMissingTarget, false);
                 REX::WARN("[OverlayRuntime] configured base=0x{:08X} did not resolve at startup; skipped", baseID);
-                if (a_outFailedBases) a_outFailedBases->push_back(baseID);
-                ++failedCount;
+                failedBases.push_back(baseID);
                 continue;
             }
 
             const bool needsComposite = !assignment->dependencies.avmLayers.empty();
             const auto result = IDENTITY_TIME("apply.template", baseID, WriteBase(*target, assignment.get()));
             if (!result) {
+                plan.FailChange(baseID, result.error(), false);
                 REX::ERROR("[OverlayRuntime] startup apply failed base=0x{:08X} pack='{}'", baseID, assignment->packID);
-                if (a_outFailedBases) a_outFailedBases->push_back(baseID);
-                ++failedCount;
+                failedBases.push_back(baseID);
                 continue;
             }
 
@@ -167,8 +148,8 @@ namespace Runtime
             }
         }
 
-        if (bases.empty() && !a_allowEmpty) {
-            REX::WARN("[OverlayRuntime] no presets applied cleanly at startup (failed={})", failedCount);
+        if (bases.empty() && !allowEmpty) {
+            REX::WARN("[OverlayRuntime] no presets applied cleanly at startup (failed={})", failedBases.size());
             return false;
         }
 
@@ -187,7 +168,7 @@ namespace Runtime
             }
         });
 
-        REX::INFO("[OverlayRuntime] startup apply complete: ready={} awaitingAVM={} failed={}", readyCount, avmPendingCount, failedCount);
+        REX::INFO("[OverlayRuntime] startup apply complete: ready={} awaitingAVM={} failed={}", readyCount, avmPendingCount, failedBases.size());
         return true;
     }
 
@@ -196,80 +177,125 @@ namespace Runtime
         return m_armed.load(std::memory_order_acquire);
     }
 
-    void OverlayRuntime::SetMenuSuspended(const bool a_suspended) noexcept
+    void OverlayRuntime::SetMenuSuspended(const bool suspended) noexcept
     {
+        const std::scoped_lock write{ m_writeMutex };
         const auto now = OverlayPlan::Clock::now();
         const std::scoped_lock lock{ m_stateMutex };
-        m_plan.SetMenuSuspended(a_suspended, now);
+        m_plan.SetMenuSuspended(suspended, now);
         m_generation.store(m_plan.Generation(), std::memory_order_release);
         UpdatePumpSchedule(now);
     }
 
-    bool OverlayRuntime::ApplyPreviewAppearanceOnGameThread(
-        const std::uint32_t a_baseFormID,
-        const std::shared_ptr<const Config::PreparedAssignment>& a_assignment)
+    void OverlayRuntime::ClearRetiredState(bool textures)
     {
-        if (!IsArmed() || FaceSaveInProgress() || a_baseFormID == 0) {
-            return false;
-        }
-
-        bool clearVanilla = false;
-        bool clearClones = false;
+        bool clearTextures;
+        bool clearVanilla;
+        bool clearClones;
         {
             const std::scoped_lock lock{ m_stateMutex };
-            if (m_plan.Loading()) {
-                return false;
-            }
-            // Drain owned snapshot reset flags before touching m_vanillaSnapshots so a
-            // post-reset preview never reuses a retired world's snapshot. Leave
-            // m_clearRetainedTextures for the verified native drain.
+            clearTextures = textures && std::exchange(m_clearRetainedTextures, false);
             clearVanilla = std::exchange(m_clearVanillaSnapshots, false);
             clearClones = std::exchange(m_clearCloneSnapshots, false);
         }
-        if (clearVanilla) {
-            m_vanillaSnapshots.clear();
+        if (clearTextures) {
+            m_rebindCache.reset();
+            ReleaseAllRetainedFaceTextures();
         }
-        if (clearClones) {
-            m_cloneVanillaSnapshots.clear();
-        }
+        if (clearVanilla) m_vanillaSnapshots.clear();
+        if (clearClones) m_cloneVanillaSnapshots.clear();
+    }
 
-        auto* target = RE::TESForm::LookupByID<RE::TESNPC>(a_baseFormID);
-        if (!target) {
-            return false;
-        }
-
-        const auto ok = WriteBase(*target, a_assignment.get());
-        if (ok) {
+    std::expected<bool, AppearanceError> OverlayRuntime::ApplyPreviewAppearanceOnGameThread(
+        std::uint64_t world, std::uint32_t id, std::shared_ptr<const Config::PreparedAssignment> next)
+    {
+        using enum AppearanceError;
+        const std::scoped_lock write{ m_writeMutex };
+        {
+            const std::shared_lock assignments{ m_assignmentsMutex };
             const std::scoped_lock lock{ m_stateMutex };
-            m_previewTouchedBases.insert(a_baseFormID);
+            if (!IsArmed() || world != WorldGeneration() || !m_plan.MenuSuspended()) return false;
+            if (m_plan.Blocked(id)) return std::unexpected(kIncomplete);
+            if (m_plan.Loading() || FaceSaveInProgress()) return std::unexpected(kRetryLater);
+            const auto& source = m_previews.contains(id) ? m_previews : m_assignments;
+            const auto it = source.find(id);
+            if (it == source.end() ? !next : OverlayPlan::SameAssignment(it->second, next)) return false;
         }
-        return ok.has_value();
+
+        ClearRetiredState(false);
+        auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(id);
+        auto result = npc ? WriteBase(*npc, next.get()) : std::expected<void, AppearanceError>{ std::unexpected(kMissingTarget) };
+        const std::scoped_lock lock{ m_stateMutex };
+        if (result) {
+            try {
+                m_previews.insert_or_assign(id, std::move(next));
+                m_plan.ClearRejection(id);
+                return true;
+            } catch (const std::exception& e) {
+                REX::ERROR("[OverlayRuntime] preview tracking failed base=0x{:08X}: {}", id, e.what());
+                result = std::unexpected(kIncomplete);
+            }
+        }
+        if (m_plan.FailChange(id, result.error(), m_previews.contains(id))) m_output = nullptr;
+        REX::ERROR("[OverlayRuntime] preview failed base=0x{:08X} look='{}' error={}",
+            id, next ? next->packID : "vanilla", std::to_underlying(result.error()));
+        return std::unexpected(result.error());
     }
 
-    void OverlayRuntime::RequestLiveReconcile(AssignmentMap a_desiredAssignments)
+    void OverlayRuntime::RequestLiveReconcile(std::uint64_t world, std::expected<AssignmentMap, std::uint32_t> desired)
     {
-        const auto now = OverlayPlan::Clock::now();
         const std::scoped_lock lock{ m_stateMutex };
-        m_pendingReconcile = std::move(a_desiredAssignments);
-        UpdatePumpSchedule(now);
+        if (!IsArmed() || world != WorldGeneration()) return;
+        if (desired) {
+            m_pendingReconcile = std::move(*desired);
+        } else {
+            m_pendingReconcile.reset();
+            // No valid batch will replace slots for NPCs already mutated by preview.
+            for (const auto& [previewID, preview] : m_previews) {
+                if (m_plan.FailChange(previewID, AppearanceError::kRejected, true)) m_output = nullptr;
+            }
+            const auto id = desired.error();
+            if (m_plan.FailChange(id, AppearanceError::kRejected, m_previews.contains(id))) m_output = nullptr;
+            REX::ERROR("[OverlayRuntime] could not prepare base=0x{:08X}, live changes cancelled", id);
+        }
+        UpdatePumpSchedule(OverlayPlan::Clock::now());
     }
 
-    bool OverlayRuntime::HasPreviewTouchedBases() const noexcept
+    bool OverlayRuntime::NeedsReconcile() const
     {
         const std::scoped_lock lock{ m_stateMutex };
-        return !m_previewTouchedBases.empty();
+        return m_pendingReconcile || m_reconcileInFlight || !m_previews.empty() || !m_plan.Failures().empty();
     }
 
-    std::unordered_set<std::uint32_t> OverlayRuntime::SnapshotPreviewTouchedBases() const
+    bool OverlayRuntime::HasLiveAppearance(std::uint32_t id) const
     {
+        const std::shared_lock assignments{ m_assignmentsMutex };
         const std::scoped_lock lock{ m_stateMutex };
-        return m_previewTouchedBases;
+        return !m_plan.Blocked(id) && (m_assignments.contains(id) || m_previews.contains(id));
     }
 
-    std::unordered_map<std::uint32_t, OverlayPlan::Stage> OverlayRuntime::SnapshotStages() const
+    void OverlayRuntime::SnapshotLiveState(ServiceSnapshot& snapshot) const
     {
+        const std::shared_lock assignments{ m_assignmentsMutex };
         const std::scoped_lock lock{ m_stateMutex };
-        return m_plan.SnapshotStages();
+        snapshot.runtimeStages = m_plan.SnapshotStages();
+        snapshot.failures = m_plan.Failures();
+        for (const auto& npc : snapshot.catalog.npcs) {
+            if (!npc.targetResolved) continue;
+            const auto id = npc.runtimeFormID;
+            if (m_plan.Blocked(id)) continue;
+            const auto applied = m_assignments.find(id);
+            if (npc.activeCandidateIndex) {
+                const auto& winner = npc.candidates[*npc.activeCandidateIndex];
+                if (applied != m_assignments.end() && applied->second->packID == winner.packID &&
+                    applied->second->presetLabel == winner.relativeLabel) continue;
+            } else if (applied == m_assignments.end()) {
+                continue;
+            }
+            snapshot.pendingReconcileBases.insert(id);
+        }
+        snapshot.pendingLiveChanges = snapshot.pendingReconcileBases.size();
+        for (const auto& [id, preview] : m_previews) snapshot.pendingReconcileBases.insert(id);
     }
 
     std::unordered_set<std::uint32_t> OverlayRuntime::SnapshotNearbyConfiguredBases() const
@@ -297,7 +323,7 @@ namespace Runtime
         return bases;
     }
 
-    void OverlayRuntime::UpdatePumpSchedule(const OverlayPlan::Clock::time_point a_now) noexcept
+    void OverlayRuntime::UpdatePumpSchedule(const OverlayPlan::Clock::time_point now) noexcept
     {
         if (m_reconcileInFlight) {
             m_nextPumpAtNs.store(0, std::memory_order_release);
@@ -315,7 +341,7 @@ namespace Runtime
             m_hasPendingWork.store(false, std::memory_order_release);
             return;
         }
-        const auto nextAt = m_plan.NextDispatchTime(a_now);
+        const auto nextAt = m_plan.NextDispatchTime(now);
         m_nextPumpAtNs.store(
             nextAt == OverlayPlan::Clock::time_point{} ? 0 : nextAt.time_since_epoch().count(),
             std::memory_order_release);
@@ -326,6 +352,7 @@ namespace Runtime
     {
         IDENTITY_SCOPE("world.transition", static_cast<std::uint32_t>(event));
         try {
+            const std::scoped_lock write{ m_writeMutex };
             std::unique_lock assignLock{ m_assignmentsMutex, std::defer_lock };
             if (event == OverlayPlan::Transition::Reset) {
                 assignLock.lock();
@@ -342,34 +369,31 @@ namespace Runtime
                     // because GameResetEvent can arrive off-thread.
                     m_clearRetainedTextures = true;
                     m_clearVanillaSnapshots = true;
-                    m_previewTouchedBases.clear();
-                    if (m_pendingReconcile.has_value()) {
-                        // Never run an old-world reconcile payload (whose dependencies hold
-                        // retired raw form pointers) in the new world. Adopt only the owned
-                        // engine-free presets into m_assignments with token=0 so Rebind
-                        // re-resolves every form cleanly after the next load.
-                        AssignmentMap stripped;
-                        std::vector<std::pair<OverlayPlan::ID, std::size_t>> resetSlots;
-                        stripped.reserve(m_pendingReconcile->size());
-                        resetSlots.reserve(m_pendingReconcile->size());
-                        for (const auto& [baseID, assign] : *m_pendingReconcile) {
-                            if (!assign || !assign->preset) {
-                                continue;
-                            }
-                            auto owned = std::make_shared<Config::PreparedAssignment>(Config::PreparedAssignment{
-                                .target = assign->target,
-                                .packID = assign->packID,
-                                .presetLabel = assign->presetLabel,
-                                .preset = assign->preset,
-                                .dependencies = {}
-                            });
-                            resetSlots.emplace_back(baseID, owned->preset->postBlendLayers.size());
-                            stripped.emplace(baseID, std::move(owned));
+                    ++m_worldGeneration;
+                    m_previews.clear();
+                    // Only owned inputs can cross reset. Rebind resolves fresh form pointers.
+                    const auto& selection = m_pendingReconcile ? *m_pendingReconcile : m_assignments;
+                    AssignmentMap stripped;
+                    std::vector<std::pair<OverlayPlan::ID, std::size_t>> resetSlots;
+                    stripped.reserve(selection.size());
+                    resetSlots.reserve(selection.size());
+                    for (const auto& [baseID, assign] : selection) {
+                        if (!assign || !assign->preset) {
+                            continue;
                         }
-                        m_assignments = std::move(stripped);
-                        m_plan.ResetSlotsForWorldReset(resetSlots);
-                        m_pendingReconcile.reset();
+                        auto owned = std::make_shared<Config::PreparedAssignment>(Config::PreparedAssignment{
+                            .target = assign->target,
+                            .packID = assign->packID,
+                            .presetLabel = assign->presetLabel,
+                            .preset = assign->preset,
+                            .dependencies = {}
+                        });
+                        resetSlots.emplace_back(baseID, owned->preset->postBlendLayers.size());
+                        stripped.emplace(baseID, std::move(owned));
                     }
+                    m_assignments = std::move(stripped);
+                    m_plan.ResetSlotsForWorldReset(resetSlots);
+                    m_pendingReconcile.reset();
                 }
             }
             m_generation.store(m_plan.Generation(), std::memory_order_release);
@@ -389,12 +413,12 @@ namespace Runtime
         }
     }
 
-    void OverlayRuntime::OnReferenceSet3d(RE::TESObjectREFR* a_ref)
+    void OverlayRuntime::OnReferenceSet3d(RE::TESObjectREFR* ref)
     {
         IDENTITY_SCOPE("event.set3d", 0);
         if (!IsArmed()) return;
         const auto generation = m_generation.load(std::memory_order_acquire);
-        auto* actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
+        auto* actor = ref ? ref->As<RE::Actor>() : nullptr;
         auto* base = BaseOf(actor);
         if (!base) return;
         const bool created = base->IsCreated();
@@ -427,7 +451,7 @@ namespace Runtime
         IDENTITY_SCOPE("queue.pump", 0);
         if (!Util::NativeMainThreadQueue::CanPost()) return;
 
-        bool dispatchReconcile = false;
+        std::optional<std::uint64_t> reconcileWorld;
         std::optional<Step> work;
         {
             const std::scoped_lock lock{ m_stateMutex };
@@ -437,7 +461,7 @@ namespace Runtime
             } else if (m_pendingReconcile.has_value() &&
                 !m_plan.Loading() && !m_plan.MenuSuspended()) {
                 m_reconcileInFlight = true;
-                dispatchReconcile = true;
+                reconcileWorld = WorldGeneration();
                 m_nextPumpAtNs.store(0, std::memory_order_release);
                 m_hasPendingWork.store(false, std::memory_order_release);
             } else {
@@ -453,7 +477,7 @@ namespace Runtime
             }
         }
 
-        if (dispatchReconcile) {
+        if (reconcileWorld) {
             const auto clearInFlight = [this] {
                 const std::scoped_lock lock{ m_stateMutex };
                 m_reconcileInFlight = false;
@@ -461,7 +485,7 @@ namespace Runtime
             };
             try {
                 const auto result = Util::NativeMainThreadQueue::Post(
-                    [this] { RunLiveReconcile(); },
+                    [this, world = *reconcileWorld] { RunLiveReconcile(world); },
                     "OverlayRuntime.LiveReconcile",
                     clearInFlight);
                 if (result == Util::NativeMainThreadQueue::PostResult::kUnavailable) {
@@ -495,214 +519,125 @@ namespace Runtime
         }
     }
 
-    void OverlayRuntime::RunLiveReconcile() noexcept
+    void OverlayRuntime::RunLiveReconcile(std::uint64_t world) noexcept
     {
-        try {
-            AssignmentMap desired;
-            bool clearTextures = false;
-            bool clearVanilla = false;
-            bool clearClones = false;
-            std::unordered_set<std::uint32_t> previewTouched;
-            {
-                const std::scoped_lock lock{ m_stateMutex };
-                if (!IsArmed() || FaceSaveInProgress() || m_plan.Loading() || m_plan.MenuSuspended() ||
-                    !m_pendingReconcile.has_value()) {
-                    m_reconcileInFlight = false;
-                    UpdatePumpSchedule(OverlayPlan::Clock::now());
-                    return;
-                }
-                desired = std::move(*m_pendingReconcile);
-                m_pendingReconcile.reset();
-                previewTouched = std::move(m_previewTouchedBases);
-                m_previewTouchedBases.clear();
-                clearTextures = std::exchange(m_clearRetainedTextures, false);
-                clearVanilla = std::exchange(m_clearVanillaSnapshots, false);
-                clearClones = std::exchange(m_clearCloneSnapshots, false);
-            }
-
-            if (clearTextures) {
-                m_rebindCache.reset();
-                ReleaseAllRetainedFaceTextures();
-            }
-            if (clearVanilla) {
-                m_vanillaSnapshots.clear();
-            }
-            if (clearClones) {
-                m_cloneVanillaSnapshots.clear();
-            }
-
-            std::vector<std::uint32_t> removedIDs;
-            std::vector<std::pair<std::uint32_t, std::shared_ptr<const Config::PreparedAssignment>>> changedEntries;
-            {
-                const std::shared_lock assignLock{ m_assignmentsMutex };
-                for (const auto& [baseID, current] : m_assignments) {
-                    const auto it = desired.find(baseID);
-                    if (it == desired.end() || !it->second) {
-                        removedIDs.push_back(baseID);
-                    }
-                }
-                for (const auto& [baseID, targetAssign] : desired) {
-                    if (!targetAssign) {
-                        continue;
-                    }
-                    const auto it = m_assignments.find(baseID);
-                    if (it == m_assignments.end() || !SameAssignment(it->second, targetAssign) ||
-                        previewTouched.contains(baseID)) {
-                        changedEntries.emplace_back(baseID, targetAssign);
-                    }
-                }
-                for (const auto baseID : previewTouched) {
-                    if (!desired.contains(baseID) && !m_assignments.contains(baseID)) {
-                        removedIDs.push_back(baseID);
-                    }
-                }
-            }
-
-            std::unordered_set<std::uint32_t> revertedBases;
-            std::unordered_set<std::uint32_t> updatedBases;
-            const std::unordered_set<std::uint32_t> removedSet(removedIDs.begin(), removedIDs.end());
-
-            // 1. Revert deactivated bases back to their captured vanilla appearance.
-            for (const auto baseID : removedIDs) {
-                ReleaseRetainedFaceTextures(baseID);
-                auto* target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
-                if (target) {
-                    if (const auto snapIt = m_vanillaSnapshots.find(baseID); snapIt != m_vanillaSnapshots.end()) {
-                        if (WriteBase(*target, nullptr)) {
-                            revertedBases.insert(baseID);
-                            REX::INFO("[OverlayRuntime] live reverted base=0x{:08X} to vanilla", baseID);
-                        }
-                    } else {
-                        REX::WARN("[OverlayRuntime] no vanilla snapshot stored for base=0x{:08X}; restart required for full revert", baseID);
-                    }
-                }
-                {
-                    const std::unique_lock assignLock{ m_assignmentsMutex };
-                    const std::scoped_lock lock{ m_stateMutex };
-                    m_assignments.erase(baseID);
-                    if (m_plan.RemoveSlot(baseID)) {
-                        m_output = nullptr;
-                    }
-                }
-            }
-
-            // 1b. Revert all mutated leveled clones (loaded and unloaded) belonging to any
-            // reverted base so clones returning to memory later do not stay mutated.
-            if (!removedSet.empty()) {
-                for (auto it = m_cloneVanillaSnapshots.begin(); it != m_cloneVanillaSnapshots.end();) {
-                    if (!removedSet.contains(it->second.configuredBaseFormID)) {
-                        ++it;
-                        continue;
-                    }
-                    const auto cloneFormID = it->first;
-                    const auto configuredBaseID = it->second.configuredBaseFormID;
-                    if (auto* cloneNpc = RE::TESForm::LookupByID<RE::TESNPC>(cloneFormID);
-                        cloneNpc && cloneNpc->IsCreated()) {
-                        if (RestoreVanillaAppearance(*cloneNpc, it->second.snapshot)) {
-                            revertedBases.insert(configuredBaseID);
-                            REX::INFO("[OverlayRuntime] live reverted leveled clone=0x{:08X} (base=0x{:08X}) to vanilla",
-                                cloneFormID, configuredBaseID);
-                        } else {
-                            REX::WARN("[OverlayRuntime] live clone revert restore failed for clone=0x{:08X}", cloneFormID);
-                        }
-                    }
-                    it = m_cloneVanillaSnapshots.erase(it);
-                }
-            }
-
-            // 2. Apply newly activated or switched presets directly to their configured TESNPC bases.
-            for (auto& [baseID, assignment] : changedEntries) {
-                ReleaseRetainedFaceTextures(baseID);
-                auto* target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
-                if (!target) {
-                    REX::WARN("[OverlayRuntime] live reconcile could not resolve base=0x{:08X}", baseID);
-                    continue;
-                }
-
-                if (!WriteBase(*target, assignment.get())) {
-                    REX::WARN("[OverlayRuntime] live preset apply failed for base=0x{:08X} pack='{}'", baseID, assignment->packID);
-                    continue;
-                }
-
-                {
-                    const std::unique_lock assignLock{ m_assignmentsMutex };
-                    const std::scoped_lock lock{ m_stateMutex };
-                    m_assignments.insert_or_assign(baseID, assignment);
-                    if (m_plan.ReplaceSlot(baseID, Token(target), assignment->dependencies.avmLayers.size())) {
-                        m_output = nullptr;
-                    }
-                }
-                updatedBases.insert(baseID);
-                REX::INFO("[OverlayRuntime] live switched base=0x{:08X} to pack='{}' layers={}",
-                    baseID, assignment->packID, assignment->dependencies.avmLayers.size());
-            }
-
-            // 3. Refresh currently loaded nearby actors whose configured base changed or reverted.
-            if (auto* processLists = RE::ProcessLists::GetSingleton();
-                processLists && (!revertedBases.empty() || !updatedBases.empty())) {
-                std::vector<OverlayPlan::Binding> toObserve;
-                for (const auto& handle : processLists->highActorHandles) {
-                    auto actor = handle.get();
-                    if (!actor || !HasLoaded3D(*actor)) {
-                        continue;
-                    }
-                    auto* base = BaseOf(actor.get());
-                    if (!base) {
-                        continue;
-                    }
-                    const bool created = base->IsCreated();
-                    auto* configured = created ? GetConfiguredLeveledBase(actor.get()) : base;
-                    if (!configured || (created && configured == base)) {
-                        continue;
-                    }
-                    const auto configuredID = configured->GetFormID();
-                    if (revertedBases.contains(configuredID)) {
-                        actor->RefreshAppearance(false, 0x28, false);
-                        REX::INFO("[OverlayRuntime] live refreshed reverted actor ref=0x{:08X} base=0x{:08X}",
-                            actor->GetFormID(), configuredID);
-                    } else if (updatedBases.contains(configuredID)) {
-                        toObserve.push_back(OverlayPlan::Binding{
-                            actor->GetFormID(),
-                            base->GetFormID(),
-                            configuredID,
-                            Token(actor.get()),
-                            Token(base)
-                        });
-                    }
-                }
-
-                if (!toObserve.empty()) {
-                    const std::scoped_lock lock{ m_stateMutex };
-                    for (const auto& binding : toObserve) {
-                        m_plan.Observe(binding, true, true);
-                    }
-                }
-            }
-
-            std::unordered_map<std::uint32_t, AppliedAssignmentKey> actualApplied;
-            {
-                const std::shared_lock assignLock{ m_assignmentsMutex };
-                actualApplied.reserve(m_assignments.size());
-                for (const auto& [baseID, assign] : m_assignments) {
-                    if (assign) {
-                        actualApplied.emplace(baseID, AppliedAssignmentKey{ assign->packID, assign->presetLabel });
-                    }
-                }
-            }
-
-            {
-                const std::scoped_lock lock{ m_stateMutex };
-                m_reconcileInFlight = false;
-                m_generation.store(m_plan.Generation(), std::memory_order_release);
-                UpdatePumpSchedule(OverlayPlan::Clock::now());
-            }
-
-            GetIdentityService().SyncAppliedState(std::move(actualApplied));
-        } catch (...) {
-            REX::ERROR("[OverlayRuntime] live reconcile threw an exception");
+        const REX::TScopeExit finish{ [this]() noexcept {
             const std::scoped_lock lock{ m_stateMutex };
             m_reconcileInFlight = false;
             UpdatePumpSchedule(OverlayPlan::Clock::now());
+        } };
+        try {
+            std::unique_lock write{ m_writeMutex };
+            AssignmentMap changes;
+            {
+                const std::shared_lock assignments{ m_assignmentsMutex };
+                const std::scoped_lock lock{ m_stateMutex };
+                if (world != WorldGeneration() || !IsArmed() || FaceSaveInProgress() ||
+                    m_plan.Loading() || m_plan.MenuSuspended() || !m_pendingReconcile) return;
+                changes = std::move(*m_pendingReconcile);
+                m_pendingReconcile.reset();
+                m_plan.CollectChanges(m_assignments, m_previews, changes);
+            }
+            ClearRetiredState(true);
+
+            for (auto it = changes.begin(); it != changes.end();) {
+                const auto& [id, next] = *it;
+                auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(id);
+                auto result = npc ? WriteBase(*npc, next.get()) :
+                    std::expected<void, AppearanceError>{ std::unexpected(AppearanceError::kMissingTarget) };
+                const auto layers = next ? next->dependencies.avmLayers.size() : 0;
+                {
+                    const std::unique_lock assignments{ m_assignmentsMutex };
+                    const std::scoped_lock lock{ m_stateMutex };
+                    if (result) {
+                        try {
+                            if (next) {
+                                if (m_plan.ReplaceSlot(id, Token(npc), layers)) m_output = nullptr;
+                                m_assignments.insert_or_assign(id, next);
+                            } else {
+                                if (m_plan.RemoveSlot(id)) m_output = nullptr;
+                                m_assignments.erase(id);
+                            }
+                            m_previews.erase(id);
+                        } catch (const std::exception& e) {
+                            REX::ERROR("[OverlayRuntime] tracking failed base=0x{:08X}: {}", id, e.what());
+                            result = std::unexpected(AppearanceError::kIncomplete);
+                        }
+                    }
+                    if (!result && m_plan.FailChange(id, result.error(), m_previews.contains(id))) m_output = nullptr;
+                }
+                if (!result) {
+                    REX::ERROR("[OverlayRuntime] live change failed base=0x{:08X} look='{}' error={}",
+                        id, next ? next->packID : "vanilla", std::to_underlying(result.error()));
+                    it = changes.erase(it);
+                    continue;
+                }
+                // RetainFaceTextures exchanges the old set only after successful publication.
+                if (!layers) ReleaseRetainedFaceTextures(id);
+                REX::INFO("[OverlayRuntime] live switched base=0x{:08X} to pack='{}' layers={}",
+                    id, next ? next->packID : "vanilla", layers);
+                ++it;
+            }
+            RestoreClones(changes);
+            write.unlock();
+            if (!changes.empty()) RefreshActors(world, changes);
+        } catch (const std::exception& e) {
+            REX::ERROR("[OverlayRuntime] live reconcile failed: {}", e.what());
+        }
+    }
+
+    void OverlayRuntime::RestoreClones(const AssignmentMap& changes)
+    {
+        for (auto it = m_cloneVanillaSnapshots.begin(); it != m_cloneVanillaSnapshots.end();) {
+            auto& [cloneID, saved] = *it;
+            const auto id = saved.configuredBaseFormID;
+            const auto change = changes.find(id);
+            if (change == changes.end() || change->second) {
+                ++it;
+                continue;
+            }
+            auto* clone = RE::TESForm::LookupByID<RE::TESNPC>(cloneID);
+            if (!saved.incomplete && clone && clone->IsCreated()) {
+                const auto restored = RestoreVanillaAppearance(*clone, saved.snapshot);
+                if (restored) {
+                    it = m_cloneVanillaSnapshots.erase(it);
+                    continue;
+                }
+                saved.incomplete = restored.error() == AppearanceError::kIncomplete;
+            }
+            REX::ERROR("[OverlayRuntime] failed to restore clone=0x{:08X} base=0x{:08X}", cloneID, id);
+            const std::scoped_lock lock{ m_stateMutex };
+            m_plan.FailChange(id, AppearanceError::kCloneRestore, false);
+            ++it;
+        }
+    }
+
+    void OverlayRuntime::RefreshActors(std::uint64_t world, const AssignmentMap& changes)
+    {
+        auto* lists = RE::ProcessLists::GetSingleton();
+        if (!lists) return;
+        for (const auto& handle : lists->highActorHandles) {
+            if (world != WorldGeneration() || FaceSaveInProgress()) return;
+            auto actor = handle.get();
+            if (!actor || !HasLoaded3D(*actor)) continue;
+            auto* base = BaseOf(actor.get());
+            if (!base) continue;
+            const bool created = base->IsCreated();
+            auto* configured = created ? GetConfiguredLeveledBase(actor.get()) : base;
+            if (!configured || (created && configured == base)) continue;
+            const auto id = configured->GetFormID();
+            const auto change = changes.find(id);
+            if (change == changes.end()) continue;
+            if (!change->second) {
+                if (!created || !m_cloneVanillaSnapshots.contains(base->GetFormID())) {
+                    actor->RefreshAppearance(false, 0x28, false);
+                }
+                continue;
+            }
+            const OverlayPlan::Binding binding{ actor->GetFormID(), base->GetFormID(), id, Token(actor.get()), Token(base) };
+            const std::scoped_lock lock{ m_stateMutex };
+            if (world != WorldGeneration()) return;
+            m_plan.Observe(binding, true, true);
         }
     }
 
@@ -731,9 +666,6 @@ namespace Runtime
             for (unsigned completed = 1; ; ++completed) {
                 FaceTextureComposite* output{};
                 std::shared_ptr<const Config::PreparedAssignment> assignment;
-                bool clearTextures = false;
-                bool clearVanilla = false;
-                bool clearClones = false;
                 {
                     const std::shared_lock assignLock{ m_assignmentsMutex };
                     const std::scoped_lock lock{ m_stateMutex };
@@ -751,22 +683,14 @@ namespace Runtime
                         UpdatePumpSchedule(OverlayPlan::Clock::now());
                         return;
                     }
-                    clearTextures = std::exchange(m_clearRetainedTextures, false);
-                    clearVanilla = std::exchange(m_clearVanillaSnapshots, false);
-                    clearClones = std::exchange(m_clearCloneSnapshots, false);
                     output = m_output;
                     assignment = it->second;
                 }
 
-                if (clearTextures) {
-                    m_rebindCache.reset();
-                    ReleaseAllRetainedFaceTextures();
-                }
-                if (clearVanilla) {
-                    m_vanillaSnapshots.clear();
-                }
-                if (clearClones) {
-                    m_cloneVanillaSnapshots.clear();
+                {
+                    const std::scoped_lock write{ m_writeMutex };
+                    if (!Current(step)) return;
+                    ClearRetiredState(true);
                 }
 
                 std::uintptr_t replacement{};
@@ -825,6 +749,8 @@ namespace Runtime
         if (step.stage == Stage::Rebind && !step.configuredToken) {
             // Main Menu can retire all plugin forms. Reuse only owned input,
             // never a race, head part or texture carrier from the prior world.
+            const std::scoped_lock write{ m_writeMutex };
+            if (!Current(step)) return Result::Wait;
             if (!m_rebindCache) {
                 const auto* handler = RE::TESDataHandler::GetSingleton();
                 if (!handler) return Result::Disable;
@@ -840,7 +766,9 @@ namespace Runtime
                 .dependencies = Config::ResolveAppearanceDependencies(*prepared->preset, npc, &m_rebindCache->context)
             });
             if (!Current(step)) return Result::Wait;
-            if (!WriteBase(*npc, fresh.get())) {
+            if (const auto result = WriteBase(*npc, fresh.get()); !result) {
+                const std::scoped_lock lock{ m_stateMutex };
+                if (m_plan.FailChange(step.id, result.error(), false)) m_output = nullptr;
                 REX::WARN("[OverlayRuntime] could not restore preset after reset for base=0x{:08X}", step.id);
                 return Result::Disable;
             }
@@ -913,7 +841,7 @@ namespace Runtime
         }
 
         if (!Current(step)) return Result::Wait;
-        if (output && !RetainFaceTextures(output, step.id)) {
+        if (!RetainFaceTextures(output, step.id)) {
             REX::WARN("[OverlayRuntime] face textures missing or superseded for base=0x{:08X}", step.id);
             return Result::Disable;
         }
@@ -959,12 +887,14 @@ namespace Runtime
             return Result::Applied;
         }
         if (clone) {
-            const auto saved = m_cloneVanillaSnapshots.find(binding.base);
+            const std::scoped_lock write{ m_writeMutex };
+            if (!Current(step)) return Result::Wait;
+            auto saved = m_cloneVanillaSnapshots.find(binding.base);
             if (saved == m_cloneVanillaSnapshots.end()) {
                 VanillaAppearanceSnapshot original;
                 if (!CaptureVanillaAppearance(*base, original)) return Result::Rejected;
-                m_cloneVanillaSnapshots.emplace(binding.base, CloneVanillaEntry{ step.id, std::move(original) });
-            } else if (saved->second.configuredBaseFormID != step.id || saved->second.snapshot.npcToken != Token(base)) {
+                saved = m_cloneVanillaSnapshots.emplace(binding.base, CloneVanillaEntry{ step.id, std::move(original) }).first;
+            } else if (saved->second.incomplete || saved->second.configuredBaseFormID != step.id || saved->second.snapshot.npcToken != Token(base)) {
                 REX::WARN("[OverlayRuntime] clone identity changed base=0x{:08X}", binding.base);
                 return Result::Rejected;
             }
@@ -973,6 +903,11 @@ namespace Runtime
             const auto result = IDENTITY_TIME("apply.clone", step.id,
                 ApplyPresetToNPC(*base, assignment, &target));
             if (!result) {
+                if (result.error() == AppearanceError::kIncomplete) {
+                    saved->second.incomplete = true;
+                    const std::scoped_lock lock{ m_stateMutex };
+                    m_plan.FailChange(step.id, AppearanceError::kCloneRestore, false);
+                }
                 const bool retry = result.error() == AppearanceError::kRetryLater && step.attempt < OverlayPlan::maxAttempts;
                 REX::WARN("[OverlayRuntime] clone application {} ref=0x{:08X} base=0x{:08X} attempt={}",
                     retry ? "retry" : "rejected", binding.ref, binding.base, step.attempt);

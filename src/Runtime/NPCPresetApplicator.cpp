@@ -193,10 +193,16 @@ namespace Runtime
         if (!regions) return false;
         const auto region = regions->find(regionID);
         if (region == regions->end() || !region->value) return false;
-        const auto group = region->value->find(key);
-        if (group == region->value->end()) return false;
-        group->value = value;
-        return true;
+        // The game can intern identical names in different pools. Pointer-based hashing misses those entries.
+        const std::string_view name = key;
+        for (auto& entry : *region->value) {
+            if (std::string_view{ entry.key } == name) {
+                entry.value = value;
+                return true;
+            }
+        }
+        REX::ERROR("[NPCPresetApplicator] missing bone group '{}' in region={} base=0x{:08X}", name, regionID, target.GetFormID());
+        return false;
     }
 
     void EnableRuntimeGeneratedFace(RE::TESNPC& target)

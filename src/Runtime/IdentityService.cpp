@@ -7,7 +7,6 @@
 #include "Util/String.h"
 
 #include <algorithm>
-#include <format>
 #include <optional>
 
 namespace Runtime
@@ -20,32 +19,29 @@ namespace Runtime
         return *instance;
     }
 
-    std::string IdentityService::CacheKey(const std::string_view a_canonicalKey, const std::string_view a_packID)
+    std::string IdentityService::CacheKey(const std::string_view canonicalKey, const std::string_view packID)
     {
-        return Util::FoldASCII(a_canonicalKey) + "|" + Util::FoldASCII(a_packID);
+        return Util::FoldASCII(canonicalKey) + "|" + Util::FoldASCII(packID);
     }
 
     void IdentityService::Initialize(
-        Config::ScanResult a_scan,
-        Config::ManagerConfig a_config,
-        std::filesystem::path a_configPath,
-        const bool a_configWritable,
-        const bool a_runtimeOperational,
-        std::string a_runtimeWarning)
+        Config::ScanResult scan,
+        Config::ManagerConfig config,
+        std::filesystem::path configPath,
+        const bool configWritable,
+        const bool runtimeOperational,
+        std::string runtimeWarning)
     {
         const std::scoped_lock lock{ m_mutex };
-        m_catalog = std::move(a_scan.catalog);
-        m_config = std::move(a_config);
-        m_configWritable = a_configWritable;
-        m_runtimeOperational = a_runtimeOperational;
-        m_runtimeWarning = std::move(a_runtimeWarning);
+        m_catalog = std::move(scan.catalog);
+        m_config = std::move(config);
+        m_configWritable = configWritable;
+        m_runtimeOperational = runtimeOperational;
+        m_runtimeWarning = std::move(runtimeWarning);
         m_parsedPresetCache.clear();
         m_preparedCache.clear();
-        m_appliedState.clear();
-        m_previewAppliedState.clear();
-        m_appliedState.reserve(a_scan.assignments.size());
 
-        for (const auto& [baseID, assignment] : a_scan.assignments) {
+        for (const auto& [baseID, assignment] : scan.assignments) {
             if (!assignment) {
                 continue;
             }
@@ -54,12 +50,11 @@ namespace Runtime
             if (assignment->preset) {
                 m_parsedPresetCache.emplace(key, assignment->preset);
             }
-            m_appliedState.emplace(baseID, AppliedAssignmentKey{ assignment->packID, assignment->presetLabel });
         }
 
         m_writer.reset();
-        if (m_configWritable && !a_configPath.empty()) {
-            m_writer = std::make_shared<Config::AsyncManagerConfigWriter>(std::move(a_configPath));
+        if (m_configWritable && !configPath.empty()) {
+            m_writer = std::make_shared<Config::AsyncManagerConfigWriter>(std::move(configPath));
         }
 
         m_initialized = true;
@@ -71,31 +66,22 @@ namespace Runtime
         return m_initialized;
     }
 
-    std::uint64_t IdentityService::WorldGeneration() const noexcept
-    {
-        return m_worldGeneration.load(std::memory_order_acquire);
-    }
-
     void IdentityService::OnWorldReset() noexcept
     {
-        m_worldGeneration.fetch_add(1, std::memory_order_acq_rel);
         const std::scoped_lock lock{ m_mutex };
-        // Drop cached PreparedAssignments whose ResolvedAppearanceDependencies
-        // hold raw TESRace* / BGSHeadPart* pointers from the retired world.
-        // Engine-free m_parsedPresetCache and m_appliedState remain valid.
+        GetOverlayRuntime().OnWorldEvent(OverlayPlan::Transition::Reset);
+        // Parsed presets are owned. Resolved dependencies contain retired form pointers.
         m_preparedCache.clear();
-        m_previewAppliedState.clear();
+        m_edited = false;
     }
 
-    ServiceSnapshot IdentityService::Snapshot(const std::unordered_set<std::uint32_t>& a_nearbyBases) const
+    ServiceSnapshot IdentityService::Snapshot(const std::unordered_set<std::uint32_t>& nearbyBases) const
     {
         ServiceSnapshot snap{};
         {
             const std::scoped_lock lock{ m_mutex };
             snap.catalog = m_catalog;
             snap.config = m_config;
-            snap.pendingReconcileBases = CollectPendingDiffBasesLocked();
-            snap.pendingLiveChanges = snap.pendingReconcileBases.size();
             snap.runtimeOperational = m_runtimeOperational && GetOverlayRuntime().IsArmed();
             snap.configWritable = m_configWritable;
             if (!m_runtimeWarning.empty()) {
@@ -106,25 +92,18 @@ namespace Runtime
                 }
             }
         }
-        snap.runtimeStages = GetOverlayRuntime().SnapshotStages();
-        for (const auto touchedID : GetOverlayRuntime().SnapshotPreviewTouchedBases()) {
-            snap.pendingReconcileBases.insert(touchedID);
-        }
-        snap.nearbyBases = a_nearbyBases;
+        GetOverlayRuntime().SnapshotLiveState(snap);
+        snap.nearbyBases = nearbyBases;
         return snap;
     }
 
     bool IdentityService::EnsureCandidatePreparedLocked(
-        Config::CatalogNpc& a_npc,
-        const std::size_t a_candidateIndex,
-        Config::ResolverContext* a_resolverContext)
+        Config::CatalogNpc& npc,
+        Config::CatalogCandidate& candidate,
+        Config::ResolverContext* resolverContext)
     {
-        if (!a_npc.targetResolved || a_candidateIndex >= a_npc.candidates.size()) {
-            return false;
-        }
-        auto& candidate = a_npc.candidates[a_candidateIndex];
-        const auto cacheKey = CacheKey(a_npc.canonicalKey, candidate.packID);
-        if (m_preparedCache.contains(cacheKey)) {
+        const auto cacheKey = CacheKey(npc.canonicalKey, candidate.packID);
+        if (const auto it = m_preparedCache.find(cacheKey); it != m_preparedCache.end() && it->second) {
             return true;
         }
         if (candidate.IsFailed()) {
@@ -137,11 +116,11 @@ namespace Runtime
         }
 
         auto loaded = Config::LoadAndResolveCandidate(
-            a_npc.target,
+            npc.target,
             candidate,
             m_catalog.packsRoot,
             std::move(cachedPreset),
-            a_resolverContext);
+            resolverContext);
         candidate.parsed = true;
         candidate.avmLayerCount = loaded.avmLayerCount;
         candidate.headPartCount = loaded.headPartCount;
@@ -157,124 +136,77 @@ namespace Runtime
         if (loaded.prepared->preset) {
             m_parsedPresetCache.insert_or_assign(cacheKey, loaded.prepared->preset);
         }
-        m_preparedCache.emplace(cacheKey, std::move(loaded.prepared));
+        m_preparedCache.insert_or_assign(cacheKey, std::move(loaded.prepared));
         return true;
     }
 
     void IdentityService::EnsureWinningCandidatesPreparedLocked()
     {
-        Config::RecomputeCatalogState(m_catalog, m_config);
-
-        std::optional<Config::PluginLookupCache> pluginCache;
-        std::optional<Config::ResolverContext> resolverContext;
-        const auto getResolverContext = [&]() -> Config::ResolverContext* {
-            if (!resolverContext.has_value()) {
-                if (const auto* handler = RE::TESDataHandler::GetSingleton()) {
-                    pluginCache.emplace(handler);
-                    resolverContext.emplace(Config::ResolverContext{ &*pluginCache });
-                }
-            }
-            return resolverContext ? &*resolverContext : nullptr;
-        };
-
-        bool anyChanged = false;
-        for (auto& npc : m_catalog.npcs) {
-            if (!npc.targetResolved) {
-                continue;
-            }
-            while (npc.activeCandidateIndex.has_value()) {
-                const auto idx = *npc.activeCandidateIndex;
-                if (m_preparedCache.contains(CacheKey(npc.canonicalKey, npc.candidates[idx].packID))) {
-                    break;
-                }
-                anyChanged = true;
-                if (EnsureCandidatePreparedLocked(npc, idx, getResolverContext())) {
-                    break;
-                }
-                // Advance to the next eligible non-failed enabled candidate for this NPC.
-                npc.activeCandidateIndex.reset();
-                for (std::size_t i = 0; i < npc.candidates.size(); ++i) {
-                    const auto& cand = npc.candidates[i];
-                    if (!m_config.IsPackDisabled(cand.packID) && !cand.IsFailed()) {
-                        npc.activeCandidateIndex = i;
-                        break;
-                    }
-                }
-            }
-        }
-        if (anyChanged) {
+        std::optional<Config::PluginLookupCache> plugins;
+        std::optional<Config::ResolverContext> resolver;
+        bool failed;
+        do {
+            // Reuse catalog precedence for fallback. Each failed candidate drops out of the next pass.
             Config::RecomputeCatalogState(m_catalog, m_config);
-        }
+            failed = false;
+            for (auto& npc : m_catalog.npcs) {
+                if (!npc.activeCandidateIndex || WinnerLocked(npc)) continue;
+                if (!resolver) {
+                    plugins.emplace(RE::TESDataHandler::GetSingleton());
+                    resolver.emplace(Config::ResolverContext{ &*plugins });
+                }
+                if (!EnsureCandidatePreparedLocked(npc, npc.candidates[*npc.activeCandidateIndex], &*resolver)) {
+                    failed = true;
+                }
+            }
+        } while (failed);
     }
 
-    Config::PreparedAssignmentMap IdentityService::BuildDesiredMapLocked() const
+    std::shared_ptr<const Config::PreparedAssignment> IdentityService::WinnerLocked(const Config::CatalogNpc& npc) const
     {
+        if (!npc.activeCandidateIndex) return {};
+        const auto& winner = npc.candidates[*npc.activeCandidateIndex];
+        const auto it = m_preparedCache.find(CacheKey(npc.canonicalKey, winner.packID));
+        return it == m_preparedCache.end() ? nullptr : it->second;
+    }
+
+    std::expected<Config::PreparedAssignmentMap, std::uint32_t> IdentityService::PrepareLiveChangesLocked()
+    {
+        EnsureWinningCandidatesPreparedLocked();
         Config::PreparedAssignmentMap desired;
         for (const auto& npc : m_catalog.npcs) {
-            if (!npc.targetResolved || !npc.activeCandidateIndex.has_value()) {
-                continue;
-            }
-            const auto& winner = npc.candidates[*npc.activeCandidateIndex];
-            const auto it = m_preparedCache.find(CacheKey(npc.canonicalKey, winner.packID));
-            if (it != m_preparedCache.end() && it->second) {
-                desired.emplace(npc.runtimeFormID, it->second);
+            if (!npc.targetResolved) continue;
+            if (auto winner = WinnerLocked(npc)) {
+                desired.emplace(npc.runtimeFormID, std::move(winner));
+            } else if (npc.activeCandidateIndex ||
+                       (npc.SelectionFailed(m_config) && GetOverlayRuntime().HasLiveAppearance(npc.runtimeFormID))) {
+                // An unavailable look must never turn into a request to restore vanilla.
+                return std::unexpected(npc.runtimeFormID);
             }
         }
         return desired;
     }
 
-    std::unordered_set<std::uint32_t> IdentityService::CollectPendingDiffBasesLocked() const
-    {
-        std::unordered_map<std::uint32_t, AppliedAssignmentKey> desiredKeys;
-        desiredKeys.reserve(m_catalog.npcs.size());
-        for (const auto& npc : m_catalog.npcs) {
-            if (!npc.targetResolved || !npc.activeCandidateIndex.has_value()) {
-                continue;
-            }
-            const auto& winner = npc.candidates[*npc.activeCandidateIndex];
-            desiredKeys.emplace(npc.runtimeFormID, AppliedAssignmentKey{ winner.packID, winner.relativeLabel });
-        }
-
-        std::unordered_set<std::uint32_t> diffBases;
-        for (const auto& [baseID, current] : m_appliedState) {
-            const auto it = desiredKeys.find(baseID);
-            if (it == desiredKeys.end() || it->second != current) {
-                diffBases.insert(baseID);
-            }
-        }
-        for (const auto& [baseID, target] : desiredKeys) {
-            static_cast<void>(target);
-            if (!m_appliedState.contains(baseID)) {
-                diffBases.insert(baseID);
-            }
-        }
-        return diffBases;
-    }
-
-    std::size_t IdentityService::CountPendingDiffLocked() const
-    {
-        return CollectPendingDiffBasesLocked().size();
-    }
-
     void IdentityService::PersistConfigLocked()
     {
+        m_edited = true;
         if (m_writer && m_configWritable) {
             m_writer->ScheduleSave(m_config);
         }
     }
 
-    bool IdentityService::TogglePackEnabled(const std::string_view a_packID)
+    bool IdentityService::TogglePackEnabled(const std::string_view packID)
     {
         const std::scoped_lock lock{ m_mutex };
         if (!m_initialized) return false;
-        const bool nowDisabled = !m_config.IsPackDisabled(a_packID);
-        m_config.SetPackDisabled(a_packID, nowDisabled);
+        const bool nowDisabled = !m_config.IsPackDisabled(packID);
+        m_config.SetPackDisabled(packID, nowDisabled);
         EnsureWinningCandidatesPreparedLocked();
         PersistConfigLocked();
         return true;
     }
 
-    bool IdentityService::MovePack(const std::string_view a_packID, const int a_delta)
+    bool IdentityService::MovePack(const std::string_view packID, const int delta)
     {
         const std::scoped_lock lock{ m_mutex };
         if (!m_initialized) return false;
@@ -283,7 +215,7 @@ namespace Runtime
         for (const auto& pack : m_catalog.packs) {
             packIDs.push_back(pack.id);
         }
-        if (!m_config.MovePack(packIDs, a_packID, a_delta)) {
+        if (!m_config.MovePack(packIDs, packID, delta)) {
             return false;
         }
         EnsureWinningCandidatesPreparedLocked();
@@ -312,153 +244,79 @@ namespace Runtime
     }
 
     bool IdentityService::SetNpcOverride(
-        const std::string_view a_canonicalKey,
-        const Config::NpcOverride& a_override)
+        const std::string_view canonicalKey,
+        const Config::NpcOverride& override)
     {
         const std::scoped_lock lock{ m_mutex };
         if (!m_initialized) return false;
 
-        auto npcIt = std::ranges::find_if(m_catalog.npcs, [&](const Config::CatalogNpc& a_npc) {
-            return Util::EqualsASCIIFolded(a_npc.canonicalKey, a_canonicalKey);
+        auto npcIt = std::ranges::find_if(m_catalog.npcs, [&](const Config::CatalogNpc& npc) {
+            return Util::EqualsASCIIFolded(npc.canonicalKey, canonicalKey);
         });
         if (npcIt == m_catalog.npcs.end()) {
-            REX::WARN("[IdentityService] no NPC entry for {}", a_canonicalKey);
+            REX::WARN("[IdentityService] no NPC entry for {}", canonicalKey);
             return false;
         }
         if (!npcIt->targetResolved) {
-            REX::WARN("[IdentityService] target NPC {} is not loaded", a_canonicalKey);
+            REX::WARN("[IdentityService] target NPC {} is not loaded", canonicalKey);
             return false;
         }
 
-        if (a_override.mode == Config::NpcOverrideMode::kPack) {
-            if (m_config.IsPackDisabled(a_override.pack)) {
-                REX::WARN("[IdentityService] pack '{}' is disabled", a_override.pack);
+        if (override.mode == Config::NpcOverrideMode::kPack) {
+            if (m_config.IsPackDisabled(override.pack)) {
+                REX::WARN("[IdentityService] pack '{}' is disabled", override.pack);
                 return false;
             }
-            std::optional<std::size_t> candIdx;
-            for (std::size_t i = 0; i < npcIt->candidates.size(); ++i) {
-                if (Util::EqualsASCIIFolded(npcIt->candidates[i].packID, a_override.pack)) {
-                    candIdx = i;
-                    break;
-                }
-            }
-            if (!candIdx.has_value()) {
-                REX::WARN("[IdentityService] pack '{}' has no preset for {}", a_override.pack, a_canonicalKey);
+            const auto candidate = std::ranges::find_if(npcIt->candidates,
+                [&](std::string_view id) { return Util::EqualsASCIIFolded(id, override.pack); },
+                &Config::CatalogCandidate::packID);
+            if (candidate == npcIt->candidates.end()) {
+                REX::WARN("[IdentityService] pack '{}' has no preset for {}", override.pack, canonicalKey);
                 return false;
             }
-            if (!EnsureCandidatePreparedLocked(*npcIt, *candIdx)) {
+            if (!EnsureCandidatePreparedLocked(*npcIt, *candidate)) {
                 Config::RecomputeCatalogState(m_catalog, m_config);
                 return false;
             }
-            m_config.SetNpcOverride(npcIt->canonicalKey, a_override);
-            Config::RecomputeCatalogState(m_catalog, m_config);
-            PersistConfigLocked();
-            return true;
         }
 
-        m_config.SetNpcOverride(npcIt->canonicalKey, a_override);
+        m_config.SetNpcOverride(npcIt->canonicalKey, override);
         EnsureWinningCandidatesPreparedLocked();
         PersistConfigLocked();
         return true;
     }
 
-    std::size_t IdentityService::CommitPendingLiveChanges()
+    void IdentityService::CommitPendingLiveChanges(std::uint64_t world)
     {
-        Config::PreparedAssignmentMap desired;
-        std::size_t diffCount = 0;
-        const bool touched = GetOverlayRuntime().HasPreviewTouchedBases();
-        {
-            const std::scoped_lock lock{ m_mutex };
-            if (!m_initialized || !m_runtimeOperational) {
-                return 0;
-            }
-            diffCount = CountPendingDiffLocked();
-            if (diffCount == 0 && !touched) {
-                return 0;
-            }
-            // Re-resolve any active winners whose cached form pointers were dropped
-            // across a GameResetEvent before constructing the live reconcile map.
-            EnsureWinningCandidatesPreparedLocked();
-            diffCount = CountPendingDiffLocked();
-            desired = BuildDesiredMapLocked();
-            m_appliedState.clear();
-            m_appliedState.reserve(desired.size());
-            for (const auto& [baseID, assign] : desired) {
-                if (assign) {
-                    m_appliedState.emplace(baseID, AppliedAssignmentKey{ assign->packID, assign->presetLabel });
-                }
-            }
-            m_previewAppliedState.clear();
-        }
-
-        if (GetOverlayRuntime().IsArmed()) {
-            GetOverlayRuntime().RequestLiveReconcile(std::move(desired));
-        }
-        REX::INFO("[IdentityService] queued live reconcile for {} changed NPC assignment(s)", diffCount);
-        return diffCount;
-    }
-
-    void IdentityService::SyncAppliedState(std::unordered_map<std::uint32_t, AppliedAssignmentKey> a_applied) noexcept
-    {
+        auto& runtime = GetOverlayRuntime();
         const std::scoped_lock lock{ m_mutex };
-        m_appliedState = std::move(a_applied);
-        m_previewAppliedState.clear();
+        if (!m_initialized || !m_runtimeOperational || world != runtime.WorldGeneration()) return;
+        if (!m_edited && !runtime.NeedsReconcile()) return;
+
+        runtime.RequestLiveReconcile(world, PrepareLiveChangesLocked());
+        m_edited = false;
     }
 
-    bool IdentityService::SyncLivePreviewForBase(const std::uint32_t a_baseFormID)
+    std::expected<bool, AppearanceError> IdentityService::SyncLivePreviewForBase(std::uint64_t world, std::uint32_t id)
     {
+        auto& runtime = GetOverlayRuntime();
         std::shared_ptr<const Config::PreparedAssignment> desired;
-        std::optional<AppliedAssignmentKey> desiredKey;
         {
             const std::scoped_lock lock{ m_mutex };
-            if (!m_initialized || !m_runtimeOperational || a_baseFormID == 0) {
-                return false;
+            if (!m_initialized || !m_runtimeOperational || world != runtime.WorldGeneration()) return false;
+            const auto npc = std::ranges::find(m_catalog.npcs, id, &Config::CatalogNpc::runtimeFormID);
+            if (npc == m_catalog.npcs.end() || !npc->targetResolved) return false;
+            desired = WinnerLocked(*npc);
+            if (npc->activeCandidateIndex && !desired) {
+                EnsureWinningCandidatesPreparedLocked();
+                desired = WinnerLocked(*npc);
             }
-            const auto npcIt = std::ranges::find_if(m_catalog.npcs, [&](const Config::CatalogNpc& a_npc) {
-                return a_npc.targetResolved && a_npc.runtimeFormID == a_baseFormID;
-            });
-            std::optional<AppliedAssignmentKey> currentKey;
-            if (const auto prevIt = m_previewAppliedState.find(a_baseFormID); prevIt != m_previewAppliedState.end()) {
-                currentKey = prevIt->second;
-            } else if (const auto appIt = m_appliedState.find(a_baseFormID); appIt != m_appliedState.end()) {
-                currentKey = appIt->second;
-            }
-
-            if (npcIt != m_catalog.npcs.end() && npcIt->activeCandidateIndex.has_value()) {
-                const auto& winner = npcIt->candidates[*npcIt->activeCandidateIndex];
-                desiredKey = AppliedAssignmentKey{ winner.packID, winner.relativeLabel };
-            }
-            if (currentKey == desiredKey) {
-                return false;
-            }
-
-            if (npcIt != m_catalog.npcs.end()) {
-                desiredKey.reset();
-                while (npcIt->activeCandidateIndex.has_value()) {
-                    const auto idx = *npcIt->activeCandidateIndex;
-                    if (EnsureCandidatePreparedLocked(*npcIt, idx)) {
-                        const auto& winner = npcIt->candidates[idx];
-                        if (const auto it = m_preparedCache.find(CacheKey(npcIt->canonicalKey, winner.packID));
-                            it != m_preparedCache.end() && it->second) {
-                            desired = it->second;
-                            desiredKey = AppliedAssignmentKey{ winner.packID, winner.relativeLabel };
-                        }
-                        break;
-                    }
-                    Config::RecomputeCatalogState(m_catalog, m_config);
-                }
-            }
-            if (currentKey == desiredKey) {
-                return false;
+            if (!desired && npc->SelectionFailed(m_config)) return false;
+            if (!desired && npc->activeCandidateIndex) {
+                return std::unexpected(AppearanceError::kRejected);
             }
         }
-
-        const bool applied = GetOverlayRuntime().ApplyPreviewAppearanceOnGameThread(a_baseFormID, desired);
-        if (applied) {
-            const std::scoped_lock lock{ m_mutex };
-            m_previewAppliedState.insert_or_assign(a_baseFormID, std::move(desiredKey));
-        }
-        return applied;
+        return runtime.ApplyPreviewAppearanceOnGameThread(world, id, std::move(desired));
     }
 
     void IdentityService::FlushConfig()
