@@ -9,7 +9,8 @@ param(
     [string]$PackPortraits,
     [switch]$LodgePortraits,
     [switch]$ManagerSwitch,
-    [ValidateSet('Missing','Healthy','Limit','Truncated','Locked','Future','Partial','Conflict')][string]$ManagerConfigCase = 'Missing',
+    [ValidateSet('Default','Normal','Large')][string]$ManagerMovie = 'Default',
+    [ValidateSet('Missing','Healthy','Diagnostics','Limit','Truncated','Locked','Future','Partial','Conflict')][string]$ManagerConfigCase = 'Missing',
     [ValidateSet('Off','Empty','Vanilla','On','ScaleEmpty','ScaleActive','ScaleTrace', IgnoreCase=$false)][string]$CityFrames,
     [string]$CityBaseline,
     [ValidatePattern('^[0-9A-F]{64}$')][string]$FrameHash,
@@ -216,16 +217,17 @@ try {
     $script:Run.lifecycleRequested = [bool]$Lifecycle
     $optimized = [bool]($ReleasePackage -or $ProfileHash)
     $scale = $CityFrames -like 'Scale*'
-    if (!$ManagerSwitch -and $ManagerConfigCase -ne 'Missing') {
-        throw '[blocked] ManagerConfigCase requires ManagerSwitch.'
+    if (!$ManagerSwitch -and ($ManagerConfigCase -ne 'Missing' -or $ManagerMovie -ne 'Default')) {
+        throw '[blocked] ManagerConfigCase and ManagerMovie require ManagerSwitch.'
     }
     if ($ManagerSwitch) {
-        if ($ReleasePackage -or $portraits -or $CompatibilityMaster -or $CityFrames -or $ControlForRun -or
+        if ($portraits -or $CompatibilityMaster -or $CityFrames -or $ControlForRun -or
             $ProfileHash -or $Lifecycle -or $AllSaveTypes -or $SkipRevertCheck -or $AlternateSave) {
-            throw '[blocked] Manager switching uses its own two-NPC fixture and verified debug payload.'
+            throw '[blocked] Manager switching uses its own two-NPC fixture and verified probe.'
         }
         $script:Run.revertRequested = $false
         $script:Run.managerSwitch = $true
+        $script:Run.managerMovie = $ManagerMovie
         . (Join-Path $PSScriptRoot 'runtime\ManagerSwitch.ps1')
     }
     if ($LodgePortraits -and !$portraits) {
@@ -317,8 +319,13 @@ try {
         $binaries += $frameDll
     }
     if ($ManagerSwitch) {
-        $managerFiles = 'OSFPortraitProbe.dll','OSFIdentityManagerMenu.swf','OSFIdentityManagerMenu_LRG.swf'
-        $binaries += @($managerFiles | ForEach-Object { Join-Path (Split-Path $builtDll) $_ })
+        $probe = Join-Path (Split-Path $observer) 'OSFPortraitProbe.dll'
+        $movies = 'OSFIdentityManagerMenu.swf','OSFIdentityManagerMenu_LRG.swf'
+        $binaries += $probe
+        foreach ($movie in $movies) {
+            if ($ReleasePackage) { $expectedHashes[$movie] = $script:Run.release[$movie] }
+            $binaries += Join-Path (Split-Path $builtDll) $movie
+        }
     }
     if ($AlternateSave) { $binaries += $menuDriver }
     foreach ($binary in $binaries) {

@@ -1,5 +1,5 @@
 function Get-IdentityRelease([string]$Path) {
-    # Load only the framework binary. The observer remains a separately verified
+    # Load the framework and, for manager tests, the movies. The observer is a separately verified
     # test plugin and the package cannot contribute presets or extra code.
     $package = Get-Item -LiteralPath $Path -ErrorAction Stop
     $built = Join-Path $repoRoot 'build\windows\x64\releasedbg\OSF Identity.dll'
@@ -25,6 +25,18 @@ function Get-IdentityRelease([string]$Path) {
         if ($sha -cne (Get-FileHash -LiteralPath $built).Hash) { throw '[blocked] Release DLL hash mismatch.' }
         $script:Run.release = @{
             path=$package.FullName; archive=(Get-FileHash -LiteralPath $package.FullName).Hash; dll=$sha
+        }
+        if ($ManagerSwitch) {
+            foreach ($movie in 'OSFIdentityManagerMenu.swf','OSFIdentityManagerMenu_LRG.swf') {
+                $entry = @($entries | Where-Object { $_.FullName.Replace('\','/') -ceq "Interface/$movie" })
+                $source = Get-Item -LiteralPath (Join-Path (Split-Path $built) $movie)
+                if ($entry.Count -ne 1 -or $entry[0].Length -ne $source.Length) { throw "[blocked] Missing or invalid $movie." }
+                $target = Join-Path $script:Run.path $movie
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry[0], $target)
+                $hash = (Get-FileHash -LiteralPath $target).Hash
+                if ($hash -cne (Get-FileHash -LiteralPath $source.FullName).Hash) { throw "[blocked] Release movie hash mismatch for $movie." }
+                $script:Run.release[$movie] = $hash
+            }
         }
         Write-JsonFile (Join-Path $script:Run.path 'release.json') $script:Run.release
     } finally { $archive.Dispose() }
@@ -62,9 +74,11 @@ function Get-IdentityPayload {
     $entries = @(
         @{source=$builtDll; relative='SFSE\Plugins\OSF Identity.dll'; phases=@('active','fallback','removed')}
         if ($ManagerSwitch) {
-            foreach ($file in $managerFiles) {
-                $folder = if ($file.EndsWith('.swf')) { 'Interface' } else { 'SFSE\Plugins' }
-                @{source=(Join-Path (Split-Path $builtDll) $file); relative="$folder\$file"; phases=@('active')}
+            @{source=$probe; relative='SFSE\Plugins\OSFPortraitProbe.dll'; phases=@('active')}
+            foreach ($file in $movies) {
+                # Force a font size only in the disposable mod, regardless of the player's preference.
+                $movie = switch ($ManagerMovie) { Normal { $movies[0] } Large { $movies[1] } default { $file } }
+                @{source=(Join-Path (Split-Path $builtDll) $movie); relative="Interface\$file"; phases=@('active')}
             }
         }
         if ($AlternateSave) {

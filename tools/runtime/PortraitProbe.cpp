@@ -21,12 +21,12 @@ namespace
     using Queue = RE::BSService::TaskQueue;
     enum class Request : DWORD
     {
-        kOpen, kRead, kOther, kClose, kClosed, kOrbit, kZoom, kDetails, kOriginal, kPack, kPacks,
-        kScroll, kBack, kShowPeople, kToggleTab, kMoveUp, kMoveDown, kResetOrder, kEnd
+        kOpen, kRead, kOther, kClose, kClosed, kOrbit, kZoom, kRight, kDetails, kOriginal, kPack, kPacks,
+        kScroll, kBack, kShowPeople, kToggleTab, kMoveUp, kMoveDown, kResetOrder, kTechnical, kNext, kPrevious, kEnd
     };
     constexpr std::array kSignals{
-        L"Open", L"Read", L"Other", L"Close", L"Closed", L"Orbit", L"Zoom", L"Details", L"Original", L"Pack", L"Packs",
-        L"Scroll", L"Back", L"ShowPeople", L"ToggleTab", L"MoveUp", L"MoveDown", L"ResetOrder", L"End"
+        L"Open", L"Read", L"Other", L"Close", L"Closed", L"Orbit", L"Zoom", L"Right", L"Details", L"Original", L"Pack", L"Packs",
+        L"Scroll", L"Back", L"ShowPeople", L"ToggleTab", L"MoveUp", L"MoveDown", L"ResetOrder", L"Technical", L"Next", L"Previous", L"End"
     };
     static_assert(kSignals.size() == static_cast<std::size_t>(Request::kEnd) + 1);
 
@@ -45,6 +45,25 @@ namespace
         std::uint32_t count{};
         std::string title;
     };
+
+    // Read the displayed page, including wrapping and pagination performed by AS3.
+    void ReadVisibleText(Value& node, std::string& out)
+    {
+        Value visible, text, count;
+        if (node.GetMember("visible", &visible) && visible.IsBoolean() && !visible.GetBoolean()) return;
+        if (node.GetMember("text", &text) && text.IsString()) {
+            out += text.GetString();
+            out += '|';
+        }
+        if (!node.GetMember("numChildren", &count)) return;
+        const int children = count.IsInt() ? count.GetInt() : count.IsUInt() ? static_cast<int>(count.GetUInt()) :
+            count.IsNumber() ? static_cast<int>(count.GetNumber()) : 0;
+        for (int i = 0; i < children; ++i) {
+            Value child;
+            const Value index(i);
+            if (node.Invoke("getChildAt", &child, &index, 1) && child.IsObject()) ReadVisibleText(child, out);
+        }
+    }
 
     void Process(Request request)
     {
@@ -92,12 +111,20 @@ namespace
             REX::INFO("Portrait probe {} accepted", zoom ? "zoom" : "rotation");
             return;
         }
+        if (request == kRight) {
+            const Value args[]{ Value("Right"), Value(true) };
+            const bool accepted = menu->menuObj.Invoke("ProcessUserEvent", &result, args, 2) &&
+                result.IsBoolean() && result.GetBoolean();
+            REX::INFO("Portrait command Right accepted={}", accepted);
+            return;
+        }
         if (request >= kDetails && request < kEnd) {
             struct Command { const char* name; const char* arg; };
             static constexpr Command commands[]{
                 { "activate", "" }, { "clickChoice", "1" }, { "clickChoice", "0" }, { "tab", "1" },
                 { "scroll", "2" }, { "back", "" }, { "clickChoice", "3" }, { "toggleTab", "" },
-                { "clickChoice", "1" }, { "clickChoice", "2" }, { "clickChoice", "4" }
+                { "clickChoice", "1" }, { "clickChoice", "2" }, { "clickChoice", "4" },
+                { "toggleTechnical", "" }, { "move", "1" }, { "move", "-1" }
             };
             static_assert(std::size(commands) == static_cast<DWORD>(kEnd) - static_cast<DWORD>(kDetails));
             const auto& command = commands[static_cast<DWORD>(request) - static_cast<DWORD>(kDetails)];
@@ -137,8 +164,15 @@ namespace
         REX::INFO("Portrait probe state={} count={} target={} name=[{}] look=[{}] pending={} feedback=[{}] attention=[{}]",
             state.GetNumber(), count.GetNumber(), valid.GetBoolean(), npc.GetString(), look.GetString(), pending.GetNumber(),
             feedback.GetString(), attention.GetString());
-        Value tab, offset, item, total, filter, title, subtitle, rows;
-        if (result.GetMember("tab", &tab) && tab.IsNumber() &&
+        Value technical;
+        if (result.GetMember("showTechnical", &technical) && technical.IsBoolean() && technical.GetBoolean()) {
+            std::string page;
+            ReadVisibleText(menu->menuObj, page);
+            REX::INFO("Visible details [{}]", page);
+        }
+        Value tab, offset, item, total, filter, title, subtitle, rows, problems;
+        if (result.GetMember("attentionCount", &problems) && problems.IsNumber() &&
+            result.GetMember("tab", &tab) && tab.IsNumber() &&
             result.GetMember("flatOffset", &offset) && offset.IsNumber() &&
             result.GetMember("selectedItem", &item) && item.IsNumber() &&
             result.GetMember("selectableCount", &total) && total.IsNumber() &&
@@ -148,9 +182,9 @@ namespace
             result.GetMember("rows", &rows) && rows.IsArray()) {
             VisibleSelection selection;
             rows.VisitElements(&selection);
-            REX::INFO("Navigation tab={} offset={} item={} total={} highlights={} row=[{}] filter=[{}] detail=[{}] subtitle=[{}]",
+            REX::INFO("Navigation tab={} offset={} item={} total={} highlights={} row=[{}] filter=[{}] detail=[{}] subtitle=[{}] problems={}",
                 tab.GetNumber(), offset.GetNumber(), item.GetNumber(), total.GetNumber(), selection.count,
-                selection.title, filter.GetString(), title.GetString(), subtitle.GetString());
+                selection.title, filter.GetString(), title.GetString(), subtitle.GetString(), problems.GetNumber());
         }
         for (auto id : { 0x5983u, 0x59A7u }) {
             if (auto* base = RE::TESForm::LookupByID<RE::TESNPC>(id)) {

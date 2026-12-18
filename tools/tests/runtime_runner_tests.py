@@ -521,6 +521,35 @@ class RunnerTests(unittest.TestCase):
             hashes[name] = hashlib.sha256(name.encode()).hexdigest().upper()
         ledger.write_text(json.dumps(hashes))
 
+    def manager_package(self, *, corrupt_large=False):
+        self.prepare_manager_switch()
+        package = self.release_package()
+        with zipfile.ZipFile(package, "a") as archive:
+            for name in ("OSFIdentityManagerMenu.swf", "OSFIdentityManagerMenu_LRG.swf"):
+                movie = b"release " + name.encode()
+                (self.root / "build/windows/x64/releasedbg" / name).write_bytes(movie)
+                if corrupt_large and "_LRG" in name:
+                    movie = movie.replace(b"release", b"changed")
+                archive.writestr("Interface/" + name, movie)
+        return package
+
+    def test_manager_stages_selected_release_movie_and_private_probe(self):
+        result = self.run_mock("normal", 1, "-ManagerSwitch", "-ManagerConfigCase", "Diagnostics",
+                               "-ManagerMovie", "Large", "-ReleasePackage", self.manager_package())
+        self.assertIn("Interrupted manager switch", result["message"])
+        files = json.loads((self.root / "out/payload.json").read_text())
+        hashes = {Path(entry["relative"]).name: entry["sha256"] for entry in files}
+        large = hashlib.sha256(b"release OSFIdentityManagerMenu_LRG.swf").hexdigest().upper()
+        self.assertEqual(hashes["OSFIdentityManagerMenu.swf"], large)
+        self.assertEqual(hashes["OSFIdentityManagerMenu_LRG.swf"], large)
+        self.assertEqual(hashes["OSFPortraitProbe.dll"], hashlib.sha256(b"OSFPortraitProbe.dll").hexdigest().upper())
+        self.assertEqual(result["managerConfigIsolation"], "restored")
+
+    def test_manager_rejects_mismatched_release_movie_before_staging(self):
+        result = self.run_mock("normal", 2, "-ManagerSwitch", "-ReleasePackage", self.manager_package(corrupt_large=True))
+        self.assertIn("Release movie hash mismatch", result["message"])
+        self.assertEqual(result["saveCleanup"], "not-created")
+
     def test_manager_switch_interruption_removes_new_config(self):
         self.prepare_manager_switch()
         cfg = self.root / "documents/SFSE/OSFIdentity/manager.json"

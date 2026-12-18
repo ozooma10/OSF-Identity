@@ -41,6 +41,12 @@ Run the two-companion fixture separately on an English client. The private
 & $submit -Action script -ScriptPath (Resolve-Path '.\tools\test-runtime.ps1').Path -ScriptArgs @('-ManagerSwitch') -TimeoutSeconds 1800
 ```
 
+To verify packaged movies, add `-ReleasePackage` with an absolute path to a
+local ZIP matching the releasedbg DLL and both SWFs. The probe and observer
+still come from the verified debug build. `-ManagerMovie Normal` or
+`-ManagerMovie Large` puts that movie under both names in the temporary mod.
+Omit this option to use the game's font setting.
+
 The probe selects Andreja by name on each open because either NPC can appear
 first. It checks her original look, undo, both directions across close and
 reopen, Sarah's unchanged record, orbit, zoom and resumed gameplay.
@@ -60,12 +66,18 @@ that error without hiding a persistent warning. Back must select 00Problems
 in its new position, then follow it again after Reset pack order.
 
 The runner captures six portrait frames and the Packs tab before and after scrolling.
-Review those frames and all steps in portrait.log alongside the two confirmed writes in
+Review those frames and all steps in portrait.log alongside the confirmed writes in
 OSF Identity.log. A ready portrait alone cannot establish which look was
 applied. The runner isolates manager.json and restores its prior state after exit.
 
 Run one preferences case per launch. For example, pass
 `-ScriptArgs @('-ManagerSwitch','-ManagerConfigCase','Partial')`.
+`Diagnostics` pins Sarah to 03Palette. Run it once per font size. The probe
+reads the visible labels in the movie, checks both missing colors, pages to
+the end with Right, then returns. It also disables all six packs containing
+NPC fixtures and verifies Sarah has her original look and no warning.
+Re-enabling them must restore both previewed NPCs exactly once on close.
+
 The default `Missing` and `Healthy` cases read the saved choices after both
 commits. `Healthy` also checks that an uninstalled pack keeps its pin.
 `Truncated`, `Future`, `Locked`, `Partial` and `Conflict` require a specific

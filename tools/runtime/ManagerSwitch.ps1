@@ -40,6 +40,7 @@ function New-IdentityManagerFixture([string]$Case) {
     $json = switch ($Case) {
         Missing   { return $fixture }
         Healthy   { '{"schemaVersion":1,"disabledPacks":["KeepMe"],"npcOverrides":{"Absent.esm:123":{"mode":"pack","pack":"Uninstalled"}}}' }
+        Diagnostics { '{"schemaVersion":1,"npcOverrides":{"Starfield.esm:5983":{"mode":"pack","pack":"03Palette"}}}' }
         Limit {
             # Exactly 4 MiB of valid ASCII JSON before the first edit adds an override.
             $prefix = '{"schemaVersion":1,"disabledPacks":["'
@@ -112,6 +113,25 @@ function Invoke-IdentityManagerSwitch($Fixture) {
         if (Test-Path -LiteralPath $probeLog) { return [string](Get-Content -LiteralPath $probeLog -Raw -ErrorAction SilentlyContinue) }
         return ''
     }
+    function Test-NavigationStep([string]$Action, [string]$Expected, [bool]$Accepted = $true) {
+        $offset = (Get-ProbeText).Length
+        Send-PortraitRequest $Action
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            Start-Sleep -Milliseconds 150
+            $reply = (Get-ProbeText).Substring($offset)
+            if ($reply -match 'Portrait command .*accepted=') { break }
+        }
+        Assert-Test ($reply -match "Portrait command .*accepted=$Accepted") "Navigation $Action returned $Accepted" $reply
+        Send-PortraitRequest Read
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            Start-Sleep -Milliseconds 150
+            $reply = (Get-ProbeText).Substring($offset)
+            if ($reply.Contains('Navigation tab=')) { break }
+        }
+        Assert-Test ($reply.Contains($Expected)) "Navigation $Action showed $Expected" $reply
+        return $reply
+    }
+
     function Open-Andreja {
         # The Nearby group can put Sarah first on some saves.
         Send-PortraitRequest Open
@@ -207,6 +227,21 @@ function Invoke-IdentityManagerSwitch($Fixture) {
     Assert-Test ($committed -eq $active) 'Pack matches after close and reopen' @($active,$committed)
     Send-PortraitRequest Other
     $secondName = Test-PortraitFrame 'portrait-next'
+    if ($Fixture.case -eq 'Diagnostics') {
+        $pin = Test-NavigationStep Details 'detail=[Sarah Morgan] subtitle=[Needs attention] problems=1'
+        Assert-Test ($pin.Contains('look=[osf.identity companion smoke]') -and $pin.Contains('Uses a custom hair')) 'Failed palette pin keeps the active fallback' $pin
+        $first = Test-NavigationStep Technical 'FAILED PACK|03Palette'
+        Assert-Test ($first.Contains('DETAIL|') -and $first.Contains('MissingHairColor') -and $first.Contains('MissingEyeColor') -and
+            $first.Contains('NEXT')) 'Visible first page describes only the failed palette' $first
+        $null = Save-Capture 'technical-first'
+        $last = Test-NavigationStep Right 'FIRST'
+        $pages = $first + $last
+        Assert-Test ($pages.Contains('ACTIVE PACK|osf.identity-companion-smoke') -and $pages.Contains('LAYERS / PARTS') -and
+            !$last.Contains('FAILED PACK|')) 'Both pages expose the active fallback and last technical rows' $pages
+        $null = Save-Capture 'technical-last'
+        $null = Test-NavigationStep Right 'FAILED PACK|03Palette'
+        $null = Test-NavigationStep Back 'row=[Sarah Morgan]'
+    }
     Close-Portrait
     Open-Andreja
     $reopened = Test-PortraitFrame 'portrait-reopen'
@@ -218,25 +253,6 @@ function Invoke-IdentityManagerSwitch($Fixture) {
     $packs = (Get-ProbeText).Substring($offset)
     $null = Save-Capture 'pack-problems'
     Assert-Test ($packs.Contains("attention=[1 look can't load.]")) 'Pack banner counts failed looks separately from file issues' $packs
-    function Test-NavigationStep([string]$Action, [string]$Expected, [bool]$Accepted = $true) {
-        $offset = (Get-ProbeText).Length
-        Send-PortraitRequest $Action
-        for ($attempt = 0; $attempt -lt 20; $attempt++) {
-            Start-Sleep -Milliseconds 150
-            $reply = (Get-ProbeText).Substring($offset)
-            if ($reply -match 'Portrait command .*accepted=') { break }
-        }
-        Assert-Test ($reply -match "Portrait command .*accepted=$Accepted") "Navigation $Action returned $Accepted" $reply
-        Send-PortraitRequest Read
-        for ($attempt = 0; $attempt -lt 20; $attempt++) {
-            Start-Sleep -Milliseconds 150
-            $reply = (Get-ProbeText).Substring($offset)
-            if ($reply.Contains('Navigation tab=')) { break }
-        }
-        Assert-Test ($reply.Contains($Expected)) "Navigation $Action showed $Expected" $reply
-        return $reply
-    }
-
     $scroll = Test-NavigationStep Scroll 'tab=1 offset=2 item=2 total=20 highlights=1 row=[02Alias]'
     Assert-Test ($scroll.Contains('name=[Sarah Morgan]')) 'Wheel selection previews Sarah' $scroll
     $null = Save-Capture 'pack-scrolled'
@@ -256,6 +272,35 @@ function Invoke-IdentityManagerSwitch($Fixture) {
     $null = Test-NavigationStep Details 'detail=[00Problems] subtitle=[Priority #2 of 20'
     $null = Test-NavigationStep ResetOrder 'detail=[00Problems] subtitle=[Priority #1 of 20'
     $null = Test-NavigationStep Back $top
+
+    if ($Fixture.case -eq 'Diagnostics') {
+        # Turn off the unread loser before the winner so it stays unread.
+        $order = @('00Problems','01NoGroup','02Alias','03Palette','osf.identity companion smoke','zzUnread')
+        $current = 0
+        foreach ($index in 0,1,2,3,5,4) {
+            while ($current -lt $index) { $current++; $null = Test-NavigationStep Next "row=[$($order[$current])]" }
+            while ($current -gt $index) { $current--; $null = Test-NavigationStep Previous "row=[$($order[$current])]" }
+            $null = Test-NavigationStep Details "detail=[$($order[$index])]"
+            $null = Test-NavigationStep Pack 'Turned off'
+            $null = Test-NavigationStep Back "row=[$($order[$index])]"
+        }
+        $off = Test-NavigationStep ToggleTab 'tab=0 offset=0 item=0 total=2'
+        if ($off.Contains('row=[Andreja]')) {
+            $off = Test-NavigationStep Next 'row=[Sarah Morgan]'
+        } else {
+            $null = Test-NavigationStep Next 'row=[Andreja]'
+            $off = Test-NavigationStep Previous 'row=[Sarah Morgan]'
+        }
+        Assert-Test ($off.Contains('name=[Sarah Morgan] look=[Original look]') -and $off.Contains('problems=0')) 'No false attention when every pack is off' $off
+        $null = Save-Capture 'technical-disabled'
+        $null = Test-NavigationStep Packs $top
+        foreach ($index in 0..5) {
+            if ($index) { $null = Test-NavigationStep Next "row=[$($order[$index])]" }
+            $null = Test-NavigationStep Details "detail=[$($order[$index])]"
+            $null = Test-NavigationStep Pack ' active]'
+            $null = Test-NavigationStep Back "row=[$($order[$index])]"
+        }
+    }
 
     Close-Portrait
     Assert-ManagerFile pack
@@ -288,7 +333,14 @@ function Invoke-IdentityManagerSwitch($Fixture) {
     Assert-Test ($colors.Count -eq 2 -and $colors.Value -match "field='HairColor' value='MissingHairColor'" -and
         $colors.Value -match "field='EyeColor' value='MissingEyeColor'") 'Checked hair and eye palettes and skipped the absent beard'
     Assert-Test ($before[0] -match '00005983 .*layers=9 hair=\[Blonde\] skin=2') 'Applied the valid fallback to Sarah' $before
-    $writes = [regex]::Matches($identityLog, "live switched base=0x000059A7 to pack='([^']+)'")
-    Assert-Test ($writes.Count -eq 2 -and $writes[0].Groups[1].Value -eq 'vanilla' -and
-        $writes[1].Groups[1].Value -eq 'osf.identity-companion-smoke') 'Only the two committed choices reached the drain'
+    $writes = [regex]::Matches($identityLog, "live switched base=0x(000059A7|00005983) to pack='([^']+)'")
+    $expected = if ($Fixture.case -eq 'Diagnostics') { 4 } else { 2 }
+    Assert-Test ($writes.Count -eq $expected -and
+        $writes[0].Groups[1].Value -eq '000059A7' -and $writes[0].Groups[2].Value -eq 'vanilla' -and
+        $writes[1].Groups[1].Value -eq '000059A7' -and $writes[1].Groups[2].Value -eq 'osf.identity-companion-smoke') 'Andreja committed Original and then the pack' $writes.Count
+    if ($Fixture.case -eq 'Diagnostics') {
+        # Both bases were previewed with all packs off. Closing republishes both restored looks.
+        $restored = $writes[2,3] | ForEach-Object { $_.Groups[1].Value + '=' + $_.Groups[2].Value } | Sort-Object
+        Assert-Test (($restored -join ',') -eq '00005983=osf.identity-companion-smoke,000059A7=osf.identity-companion-smoke') 'Restored both previewed NPCs exactly once' $restored
+    }
 }
