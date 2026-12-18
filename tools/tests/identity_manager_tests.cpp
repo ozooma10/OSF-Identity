@@ -60,6 +60,23 @@ namespace
         EXPECT(!Config::ParseCanonicalTargetKey("no_colon", parsed));
     }
 
+    void TestNpcOverrideKeys()
+    {
+        using enum Config::NpcOverrideMode;
+        Config::ManagerConfig config;
+        config.SetNpcOverride("Starfield.esm:59a7", { kVanilla });
+        EXPECT(config.GetNpcOverride("Starfield.esm:59a7").mode == kVanilla);
+        EXPECT(config.GetNpcOverride("STARFIELD.ESM:000059A7").mode == kVanilla);
+        EXPECT(config.GetNpcOverride("Other.esm:000059A7").mode == kAuto);
+        config.SetNpcOverride("Other.esm:59A7", { kVanilla });
+        config.SetNpcOverride("starfield.esm:000059A7", { kPack, "New" });
+        EXPECT(config.npcOverrides.size() == 2);
+        EXPECT(config.GetNpcOverride("Starfield.esm:59A7").pack == "New");
+        config.SetNpcOverride("STARFIELD.ESM:059a7", {});
+        EXPECT(config.GetNpcOverride("Starfield.esm:000059A7").mode == kAuto);
+        EXPECT(config.GetNpcOverride("OTHER.esm:59a7").mode == kVanilla);
+    }
+
     void TestManagerConfigPersistence()
     {
         const auto dir = MakeTempDir("persistence");
@@ -82,10 +99,8 @@ namespace
         Config::ManagerConfig cfg{};
         cfg.packOrder = { "Pack_B", "Pack_A", "pack_b" };
         cfg.SetPackDisabled("Pack_C", true);
-        cfg.SetNpcOverride(Config::Target{ "Starfield.esm", 0x5983 },
-            Config::NpcOverride{ Config::NpcOverrideMode::kPack, "Pack_B" });
-        cfg.SetNpcOverride(Config::Target{ "Starfield.esm", 0x5998 },
-            Config::NpcOverride{ Config::NpcOverrideMode::kVanilla, {} });
+        cfg.SetNpcOverride("Starfield.esm:5983", { Config::NpcOverrideMode::kPack, "Pack_B" });
+        cfg.SetNpcOverride("Starfield.esm:5998", { Config::NpcOverrideMode::kVanilla, {} });
 
         std::string err;
         EXPECT(Config::SaveManagerConfigAtomic(path, cfg, err));
@@ -861,6 +876,7 @@ namespace
 int main()
 {
     TestCanonicalTargetKey();
+    TestNpcOverrideKeys();
     TestManagerConfigPersistence();
     TestPriorityAndSelection();
     TestOverlayPlanLiveTransitionsAndMenuSuspend();

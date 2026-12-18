@@ -37,32 +37,36 @@ namespace Config
         bool operator==(const NpcOverride&) const = default;
     };
 
-    [[nodiscard]] std::string CanonicalTargetKey(std::string_view a_plugin, std::uint32_t a_localFormID);
-    [[nodiscard]] std::string CanonicalTargetKey(const Target& a_target);
-    [[nodiscard]] bool ParseCanonicalTargetKey(std::string_view a_key, Target& a_out);
+    [[nodiscard]] std::string CanonicalTargetKey(std::string_view plugin, std::uint32_t localFormID);
+    [[nodiscard]] std::string CanonicalTargetKey(const Target& target);
+    [[nodiscard]] bool ParseCanonicalTargetKey(std::string_view key, Target& out);
+
+    struct TargetKeyLess
+    {
+        using is_transparent = void;
+        bool operator()(std::string_view left, std::string_view right) const noexcept;
+    };
 
     struct ManagerConfig
     {
         std::vector<std::string> packOrder;
         std::vector<std::string> disabledPacks;
-        std::map<std::string, NpcOverride, std::less<>> npcOverrides;
+        std::map<std::string, NpcOverride, TargetKeyLess> npcOverrides;
 
         bool operator==(const ManagerConfig&) const = default;
 
-        [[nodiscard]] bool IsPackDisabled(std::string_view a_packID) const noexcept;
-        void SetPackDisabled(std::string_view a_packID, bool a_disabled);
+        [[nodiscard]] bool IsPackDisabled(std::string_view packID) const noexcept;
+        void SetPackDisabled(std::string_view packID, bool disabled);
 
-        [[nodiscard]] std::optional<std::size_t> PackPriorityRank(std::string_view a_packID) const noexcept;
-        [[nodiscard]] bool ComparePacks(std::string_view a_left, std::string_view a_right) const noexcept;
+        [[nodiscard]] std::optional<std::size_t> PackPriorityRank(std::string_view packID) const noexcept;
+        [[nodiscard]] bool ComparePacks(std::string_view left, std::string_view right) const noexcept;
 
-        [[nodiscard]] NpcOverride GetNpcOverride(std::string_view a_canonicalKey) const;
-        [[nodiscard]] NpcOverride GetNpcOverride(const Target& a_target) const;
-        void SetNpcOverride(const Target& a_target, const NpcOverride& a_override);
-        void SetNpcOverride(std::string_view a_canonicalKey, const NpcOverride& a_override);
+        [[nodiscard]] NpcOverride GetNpcOverride(std::string_view key) const;
+        void SetNpcOverride(std::string_view key, const NpcOverride& choice);
 
-        // Moves a pack up (a_delta < 0) or down (a_delta > 0) within the effective
+        // Moves a pack up (delta < 0) or down (delta > 0) within the effective
         // installed pack list. Returns true if the effective order changed.
-        bool MovePack(std::span<const std::string> a_installedPacks, std::string_view a_packID, int a_delta);
+        bool MovePack(std::span<const std::string> installedPacks, std::string_view packID, int delta);
         void ResetPackOrder();
         void ResetAll();
         [[nodiscard]] bool Empty() const noexcept;
@@ -77,20 +81,20 @@ namespace Config
         [[nodiscard]] bool CanSave() const noexcept { return error.empty(); }
     };
 
-    [[nodiscard]] std::string SerializeManagerConfig(const ManagerConfig& a_config);
+    [[nodiscard]] std::string SerializeManagerConfig(const ManagerConfig& config);
     [[nodiscard]] ManagerConfigLoadResult LoadManagerConfig(const std::filesystem::path& path);
-    [[nodiscard]] bool SaveManagerConfigAtomic(const std::filesystem::path& a_path, const ManagerConfig& a_config, std::string& a_error);
+    [[nodiscard]] bool SaveManagerConfigAtomic(const std::filesystem::path& path, const ManagerConfig& config, std::string& error);
 
     class AsyncManagerConfigWriter
     {
     public:
-        explicit AsyncManagerConfigWriter(std::filesystem::path a_path);
+        explicit AsyncManagerConfigWriter(std::filesystem::path path);
         ~AsyncManagerConfigWriter();
 
         AsyncManagerConfigWriter(const AsyncManagerConfigWriter&) = delete;
         AsyncManagerConfigWriter& operator=(const AsyncManagerConfigWriter&) = delete;
 
-        void ScheduleSave(ManagerConfig a_config);
+        void ScheduleSave(ManagerConfig config);
         void Flush();
         [[nodiscard]] std::string LastError() const;
 

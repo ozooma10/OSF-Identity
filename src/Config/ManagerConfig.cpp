@@ -50,30 +50,30 @@ namespace Config
     {
         constexpr std::uintmax_t kMaxManagerConfigBytes = 4 * 1024 * 1024; // 4 MiB
 
-        bool AlphabeticalPackLess(std::string_view a_left, std::string_view a_right) noexcept
+        bool AlphabeticalPackLess(std::string_view left, std::string_view right) noexcept
         {
-            if (const int cmp = Util::CompareASCIIFolded(a_left, a_right); cmp != 0) {
+            if (const int cmp = Util::CompareASCIIFolded(left, right); cmp != 0) {
                 return cmp < 0;
             }
-            return a_left < a_right;
+            return left < right;
         }
 
-        void DeduplicateStrings(std::vector<std::string>& a_items)
+        void DeduplicateStrings(std::vector<std::string>& items)
         {
             std::vector<std::string> unique;
-            unique.reserve(a_items.size());
-            for (auto& item : a_items) {
+            unique.reserve(items.size());
+            for (auto& item : items) {
                 if (item.empty()) {
                     continue;
                 }
-                const bool seen = std::ranges::any_of(unique, [&](const std::string& a_existing) {
-                    return Util::EqualsASCIIFolded(a_existing, item);
+                const bool seen = std::ranges::any_of(unique, [&](const std::string& existing) {
+                    return Util::EqualsASCIIFolded(existing, item);
                 });
                 if (!seen) {
                     unique.push_back(std::move(item));
                 }
             }
-            a_items = std::move(unique);
+            items = std::move(unique);
         }
 
         consteval glz::opts MakeReadOpts()
@@ -96,7 +96,7 @@ namespace Config
 
         std::atomic<std::uint64_t> g_tempCounter{ 0 };
 
-        std::filesystem::path MakeTempPath(const std::filesystem::path& a_target)
+        std::filesystem::path MakeTempPath(const std::filesystem::path& target)
         {
             const auto seq = g_tempCounter.fetch_add(1, std::memory_order_relaxed) + 1;
 #ifdef _WIN32
@@ -104,20 +104,20 @@ namespace Config
 #else
             const auto pid = 0ULL;
 #endif
-            auto tmp = a_target;
+            auto tmp = target;
             tmp += std::format(".tmp.{}.{}", pid, seq);
             return tmp;
         }
 
-        bool ReplaceFileAtomic(const std::filesystem::path& a_temp, const std::filesystem::path& a_target, std::string& a_error)
+        bool ReplaceFileAtomic(const std::filesystem::path& temp, const std::filesystem::path& target, std::string& error)
         {
 #ifdef _WIN32
             constexpr int kMaxAttempts = 6;
             DWORD lastErr = 0;
             for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
                 if (::MoveFileExW(
-                        a_temp.c_str(),
-                        a_target.c_str(),
+                        temp.c_str(),
+                        target.c_str(),
                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
                     return true;
                 }
@@ -129,13 +129,13 @@ namespace Config
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(15 * (attempt + 1)));
             }
-            a_error = std::format("atomic replace failed (Win32 error {})", lastErr);
+            error = std::format("atomic replace failed (Win32 error {})", lastErr);
             return false;
 #else
             std::error_code ec;
-            std::filesystem::rename(a_temp, a_target, ec);
+            std::filesystem::rename(temp, target, ec);
             if (ec) {
-                a_error = ec.message();
+                error = ec.message();
                 return false;
             }
             return true;
@@ -143,24 +143,24 @@ namespace Config
         }
     }
 
-    std::string CanonicalTargetKey(const std::string_view a_plugin, const std::uint32_t a_localFormID)
+    std::string CanonicalTargetKey(const std::string_view plugin, const std::uint32_t localFormID)
     {
-        return std::format("{}:{:08X}", a_plugin, a_localFormID & 0x00FFFFFFu);
+        return std::format("{}:{:08X}", plugin, localFormID & 0x00FFFFFFu);
     }
 
-    std::string CanonicalTargetKey(const Target& a_target)
+    std::string CanonicalTargetKey(const Target& target)
     {
-        return CanonicalTargetKey(a_target.plugin, a_target.localFormID);
+        return CanonicalTargetKey(target.plugin, target.localFormID);
     }
 
-    bool ParseCanonicalTargetKey(const std::string_view a_key, Target& a_out)
+    bool ParseCanonicalTargetKey(const std::string_view key, Target& out)
     {
-        const auto colon = a_key.rfind(':');
-        if (colon == std::string_view::npos || colon == 0 || colon + 1 >= a_key.size()) {
+        const auto colon = key.rfind(':');
+        if (colon == std::string_view::npos || colon == 0 || colon + 1 >= key.size()) {
             return false;
         }
-        const auto plugin = a_key.substr(0, colon);
-        const auto formText = a_key.substr(colon + 1);
+        const auto plugin = key.substr(0, colon);
+        const auto formText = key.substr(colon + 1);
         if (!Detail::IsPluginName(plugin)) {
             return false;
         }
@@ -168,118 +168,102 @@ namespace Config
         if (!Detail::ParseLocalFormID(formText, localID)) {
             return false;
         }
-        a_out.plugin = std::string(plugin);
-        a_out.localFormID = localID;
+        out.plugin = std::string(plugin);
+        out.localFormID = localID;
         return true;
     }
 
-    bool ManagerConfig::IsPackDisabled(const std::string_view a_packID) const noexcept
+    bool ManagerConfig::IsPackDisabled(const std::string_view packID) const noexcept
     {
-        return std::ranges::any_of(disabledPacks, [&](const std::string& a_entry) {
-            return Util::EqualsASCIIFolded(a_entry, a_packID);
+        return std::ranges::any_of(disabledPacks, [&](const std::string& entry) {
+            return Util::EqualsASCIIFolded(entry, packID);
         });
     }
 
-    void ManagerConfig::SetPackDisabled(const std::string_view a_packID, const bool a_disabled)
+    void ManagerConfig::SetPackDisabled(const std::string_view packID, const bool disabled)
     {
-        if (a_packID.empty()) {
+        if (packID.empty()) {
             return;
         }
-        std::erase_if(disabledPacks, [&](const std::string& a_entry) {
-            return Util::EqualsASCIIFolded(a_entry, a_packID);
+        std::erase_if(disabledPacks, [&](const std::string& entry) {
+            return Util::EqualsASCIIFolded(entry, packID);
         });
-        if (a_disabled) {
-            disabledPacks.emplace_back(a_packID);
+        if (disabled) {
+            disabledPacks.emplace_back(packID);
         }
     }
 
-    std::optional<std::size_t> ManagerConfig::PackPriorityRank(const std::string_view a_packID) const noexcept
+    std::optional<std::size_t> ManagerConfig::PackPriorityRank(const std::string_view packID) const noexcept
     {
         for (std::size_t i = 0; i < packOrder.size(); ++i) {
-            if (Util::EqualsASCIIFolded(packOrder[i], a_packID)) {
+            if (Util::EqualsASCIIFolded(packOrder[i], packID)) {
                 return i;
             }
         }
         return std::nullopt;
     }
 
-    bool ManagerConfig::ComparePacks(const std::string_view a_left, const std::string_view a_right) const noexcept
+    bool ManagerConfig::ComparePacks(const std::string_view left, const std::string_view right) const noexcept
     {
-        const auto leftRank = PackPriorityRank(a_left);
-        const auto rightRank = PackPriorityRank(a_right);
+        const auto leftRank = PackPriorityRank(left);
+        const auto rightRank = PackPriorityRank(right);
         if (leftRank.has_value() != rightRank.has_value()) {
             return leftRank.has_value();
         }
         if (leftRank.has_value() && *leftRank != *rightRank) {
             return *leftRank < *rightRank;
         }
-        return AlphabeticalPackLess(a_left, a_right);
+        return AlphabeticalPackLess(left, right);
     }
 
-    NpcOverride ManagerConfig::GetNpcOverride(const std::string_view a_canonicalKey) const
+    bool TargetKeyLess::operator()(const std::string_view left, const std::string_view right) const noexcept
     {
-        if (npcOverrides.empty()) {
-            return {};
-        }
-        if (const auto exact = npcOverrides.find(a_canonicalKey); exact != npcOverrides.end()) {
-            return exact->second;
-        }
-        for (const auto& [key, value] : npcOverrides) {
-            if (Util::EqualsASCIIFolded(key, a_canonicalKey)) {
-                return value;
-            }
-        }
-        return {};
+        return Util::CompareASCIIFolded(left, right) < 0;
     }
 
-    NpcOverride ManagerConfig::GetNpcOverride(const Target& a_target) const
+    NpcOverride ManagerConfig::GetNpcOverride(std::string_view key) const
     {
-        return GetNpcOverride(CanonicalTargetKey(a_target));
+        if (npcOverrides.empty()) return {};
+
+        // Catalog keys already end in a colon and eight hex digits.
+        std::string normalized;
+        if (key.size() < 9 || key[key.size() - 9] != ':') {
+            Target target;
+            if (!ParseCanonicalTargetKey(key, target)) return {};
+            normalized = CanonicalTargetKey(target);
+            key = normalized;
+        }
+        const auto it = npcOverrides.find(key);
+        return it == npcOverrides.end() ? NpcOverride{} : it->second;
     }
 
-    void ManagerConfig::SetNpcOverride(const std::string_view a_canonicalKey, const NpcOverride& a_override)
+    void ManagerConfig::SetNpcOverride(const std::string_view key, const NpcOverride& choice)
     {
-        Target parsed{};
-        const std::string canonical = ParseCanonicalTargetKey(a_canonicalKey, parsed)
-            ? CanonicalTargetKey(parsed)
-            : std::string(a_canonicalKey);
+        Target target;
+        if (!ParseCanonicalTargetKey(key, target)) return;
 
-        for (auto it = npcOverrides.begin(); it != npcOverrides.end();) {
-            if (Util::EqualsASCIIFolded(it->first, canonical)) {
-                it = npcOverrides.erase(it);
-            } else {
-                ++it;
-            }
+        using enum NpcOverrideMode;
+        if (choice.mode == kAuto || (choice.mode == kPack && choice.pack.empty())) {
+            npcOverrides.erase(CanonicalTargetKey(target));
+        } else {
+            npcOverrides.insert_or_assign(CanonicalTargetKey(target), choice);
         }
-
-        if (a_override.mode == NpcOverrideMode::kAuto) {
-            return;
-        }
-        if (a_override.mode == NpcOverrideMode::kPack && a_override.pack.empty()) {
-            return;
-        }
-        npcOverrides.emplace(canonical, a_override);
     }
 
-    void ManagerConfig::SetNpcOverride(const Target& a_target, const NpcOverride& a_override)
+    bool ManagerConfig::MovePack(const std::span<const std::string> installedPacks, const std::string_view packID, const int delta)
     {
-        SetNpcOverride(CanonicalTargetKey(a_target), a_override);
-    }
-
-    bool ManagerConfig::MovePack(const std::span<const std::string> a_installedPacks, const std::string_view a_packID, const int a_delta)
-    {
-        if (a_delta == 0 || a_installedPacks.size() < 2) {
+        if (delta == 0 || installedPacks.size() < 2) {
             return false;
         }
 
-        std::vector<std::string> effective{ a_installedPacks.begin(), a_installedPacks.end() };
+        std::vector<std::string> effective{ installedPacks.begin(), installedPacks.end() };
         DeduplicateStrings(effective);
-        std::ranges::sort(effective, [&](const std::string& a_left, const std::string& a_right) {
-            return ComparePacks(a_left, a_right);
+        std::ranges::sort(effective, [&](const std::string& left, const std::string& right) {
+            return ComparePacks(left, right);
         });
 
-        const auto it = std::ranges::find_if(effective, [&](const std::string& a_item) {
-            return Util::EqualsASCIIFolded(a_item, a_packID);
+        const auto it = std::ranges::find_if(effective, [&](const std::string& item) {
+            return Util::EqualsASCIIFolded(item, packID);
         });
         if (it == effective.end()) {
             return false;
@@ -287,7 +271,7 @@ namespace Config
 
         const auto index = static_cast<std::ptrdiff_t>(std::distance(effective.begin(), it));
         const auto targetIndex = std::clamp<std::ptrdiff_t>(
-            index + a_delta,
+            index + delta,
             0,
             static_cast<std::ptrdiff_t>(effective.size()) - 1);
         if (targetIndex == index) {
@@ -301,8 +285,8 @@ namespace Config
         // Preserve any previously known but currently uninstalled pack IDs at the end
         // so temporarily removing a mod does not erase its remembered preference.
         for (const auto& existing : packOrder) {
-            const bool present = std::ranges::any_of(effective, [&](const std::string& a_item) {
-                return Util::EqualsASCIIFolded(a_item, existing);
+            const bool present = std::ranges::any_of(effective, [&](const std::string& item) {
+                return Util::EqualsASCIIFolded(item, existing);
             });
             if (!present) {
                 effective.push_back(existing);
@@ -358,22 +342,22 @@ namespace Config
                     continue;
                 }
                 if (Util::EqualsASCIIFolded(entry.mode, "vanilla")) {
-                    parsed.SetNpcOverride(target, NpcOverride{ NpcOverrideMode::kVanilla, {} });
+                    parsed.npcOverrides.insert_or_assign(CanonicalTargetKey(target), NpcOverride{ NpcOverrideMode::kVanilla, {} });
                 } else if (Util::EqualsASCIIFolded(entry.mode, "pack") && entry.pack && !entry.pack->empty()) {
-                    parsed.SetNpcOverride(target, NpcOverride{ NpcOverrideMode::kPack, *entry.pack });
+                    parsed.npcOverrides.insert_or_assign(CanonicalTargetKey(target), NpcOverride{ NpcOverrideMode::kPack, *entry.pack });
                 }
             }
 
             return { .config = std::move(parsed) };
         }
 
-        bool SerializeManagerConfigChecked(const ManagerConfig& a_config, std::string& a_out, std::string& a_error)
+        bool SerializeManagerConfigChecked(const ManagerConfig& config, std::string& out, std::string& error)
         {
             SerializedManagerConfig raw{};
             raw.schemaVersion = kManagerConfigSchemaVersion;
-            raw.packOrder = a_config.packOrder;
-            raw.disabledPacks = a_config.disabledPacks;
-            for (const auto& [key, entry] : a_config.npcOverrides) {
+            raw.packOrder = config.packOrder;
+            raw.disabledPacks = config.disabledPacks;
+            for (const auto& [key, entry] : config.npcOverrides) {
                 if (entry.mode == NpcOverrideMode::kVanilla) {
                     raw.npcOverrides.emplace(key, SerializedNpcOverride{ "vanilla", std::nullopt });
                 } else if (entry.mode == NpcOverrideMode::kPack && !entry.pack.empty()) {
@@ -381,23 +365,23 @@ namespace Config
                 }
             }
 
-            a_out.clear();
-            const auto ec = glz::write<kWriteOpts>(raw, a_out);
+            out.clear();
+            const auto ec = glz::write<kWriteOpts>(raw, out);
             if (ec) {
-                a_out.clear();
-                a_error = "could not serialize manager config";
+                out.clear();
+                error = "could not serialize manager config";
                 return false;
             }
-            a_out.push_back('\n');
+            out.push_back('\n');
             return true;
         }
     }
 
-    std::string SerializeManagerConfig(const ManagerConfig& a_config)
+    std::string SerializeManagerConfig(const ManagerConfig& config)
     {
         std::string buffer;
         std::string error;
-        if (!SerializeManagerConfigChecked(a_config, buffer, error)) {
+        if (!SerializeManagerConfigChecked(config, buffer, error)) {
             return {};
         }
         return buffer;
@@ -441,34 +425,34 @@ namespace Config
     }
 
     bool SaveManagerConfigAtomic(
-        const std::filesystem::path& a_path,
-        const ManagerConfig& a_config,
-        std::string& a_error)
+        const std::filesystem::path& path,
+        const ManagerConfig& config,
+        std::string& error)
     {
-        a_error.clear();
-        if (a_path.empty()) {
-            a_error = "manager config path is empty";
+        error.clear();
+        if (path.empty()) {
+            error = "manager config path is empty";
             return false;
         }
 
         std::error_code ec;
-        if (a_path.has_parent_path()) {
-            std::filesystem::create_directories(a_path.parent_path(), ec);
+        if (path.has_parent_path()) {
+            std::filesystem::create_directories(path.parent_path(), ec);
             if (ec) {
-                a_error = ec.message();
+                error = ec.message();
                 return false;
             }
         }
 
         std::string json;
-        if (!SerializeManagerConfigChecked(a_config, json, a_error)) {
+        if (!SerializeManagerConfigChecked(config, json, error)) {
             return false;
         }
-        const auto tempPath = MakeTempPath(a_path);
+        const auto tempPath = MakeTempPath(path);
         {
             std::ofstream stream{ tempPath, std::ios::binary | std::ios::trunc };
             if (!stream.is_open()) {
-                a_error = "could not open temporary manager config file";
+                error = "could not open temporary manager config file";
                 return false;
             }
             stream.write(json.data(), static_cast<std::streamsize>(json.size()));
@@ -476,12 +460,12 @@ namespace Config
             if (!stream.good()) {
                 stream.close();
                 std::filesystem::remove(tempPath, ec);
-                a_error = "could not write temporary manager config file";
+                error = "could not write temporary manager config file";
                 return false;
             }
         }
 
-        if (!ReplaceFileAtomic(tempPath, a_path, a_error)) {
+        if (!ReplaceFileAtomic(tempPath, path, error)) {
             std::filesystem::remove(tempPath, ec);
             return false;
         }
@@ -489,13 +473,13 @@ namespace Config
     }
 
 #ifdef _WIN32
-    AsyncManagerConfigWriter::AsyncManagerConfigWriter(std::filesystem::path a_path)
-        : m_path(std::move(a_path))
+    AsyncManagerConfigWriter::AsyncManagerConfigWriter(std::filesystem::path path)
+        : m_path(std::move(path))
     {
         if (!m_path.empty()) {
             m_work = ::CreateThreadpoolWork(
-                [](PTP_CALLBACK_INSTANCE, PVOID a_context, PTP_WORK) noexcept {
-                    static_cast<AsyncManagerConfigWriter*>(a_context)->DrainWork();
+                [](PTP_CALLBACK_INSTANCE, PVOID context, PTP_WORK) noexcept {
+                    static_cast<AsyncManagerConfigWriter*>(context)->DrainWork();
                 },
                 this,
                 nullptr);
@@ -521,7 +505,7 @@ namespace Config
         }
     }
 
-    void AsyncManagerConfigWriter::ScheduleSave(ManagerConfig a_config)
+    void AsyncManagerConfigWriter::ScheduleSave(ManagerConfig config)
     {
         if (m_path.empty()) {
             return;
@@ -530,7 +514,7 @@ namespace Config
         if (m_stopping || !m_work) {
             return;
         }
-        m_pending = std::move(a_config);
+        m_pending = std::move(config);
         if (!m_writing) {
             m_writing = true;
             // Submit while holding m_mutex so ~AsyncManagerConfigWriter cannot
@@ -581,8 +565,8 @@ namespace Config
         }
     }
 #else
-    AsyncManagerConfigWriter::AsyncManagerConfigWriter(std::filesystem::path a_path)
-        : m_path(std::move(a_path))
+    AsyncManagerConfigWriter::AsyncManagerConfigWriter(std::filesystem::path path)
+        : m_path(std::move(path))
     {
         if (!m_path.empty()) {
             m_worker = std::thread([this] { Run(); });
@@ -601,7 +585,7 @@ namespace Config
         }
     }
 
-    void AsyncManagerConfigWriter::ScheduleSave(ManagerConfig a_config)
+    void AsyncManagerConfigWriter::ScheduleSave(ManagerConfig config)
     {
         if (m_path.empty()) {
             return;
@@ -611,7 +595,7 @@ namespace Config
             if (m_stopping) {
                 return;
             }
-            m_pending = std::move(a_config);
+            m_pending = std::move(config);
         }
         m_cv.notify_one();
     }
