@@ -68,7 +68,6 @@ namespace Config
         // installed pack list. Returns true if the effective order changed.
         bool MovePack(std::span<const std::string> installedPacks, std::string_view packID, int delta);
         void ResetPackOrder();
-        void ResetAll();
         [[nodiscard]] bool Empty() const noexcept;
     };
 

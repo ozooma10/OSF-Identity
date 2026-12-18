@@ -275,6 +275,7 @@ namespace UI
             }
         }
         ClampListWindow();
+        RebuildChoices();
         ClampChoiceWindow();
         m_changed = true;
     }
@@ -299,9 +300,9 @@ namespace UI
         return was;
     }
 
-    void ManagerViewModel::RejectChoice(const DetailChoiceRow& choice)
+    void ManagerViewModel::RejectChoice(const DetailChoiceRow* row)
     {
-        m_feedback = choice.enabled || choice.sublabel.empty() ? "That didn't work. See OSF Identity.log." : choice.sublabel;
+        m_feedback = row && !row->enabled && !row->sublabel.empty() ? row->sublabel : "That didn't work. See OSF Identity.log.";
         m_changed = true;
     }
 
@@ -362,6 +363,7 @@ namespace UI
         m_tab = tab;
         m_mode = ViewMode::kList;
         m_packFilter = std::move(filter);
+        m_choices.clear();
         m_selectedItem = 0;
         m_flatOffset = 0;
         m_showTechnical = false;
@@ -393,15 +395,6 @@ namespace UI
         m_flatOffset = std::min(m_flatOffset, total > kVisibleListRows ? total - kVisibleListRows : 0);
     }
 
-    std::size_t ManagerViewModel::DetailChoiceCount() const
-    {
-        if (m_mode != ViewMode::kDetail) return 0;
-        if (m_tab == ManagerTab::kPacks) return m_data.config.packOrder.empty() ? 5 : 6;
-        const auto& npc = m_data.catalog.npcs[m_items[m_selectedItem].dataIndex];
-        if (!npc.targetResolved) return 1;
-        return npc.candidates.size() + 2 + (npc.effectiveOverride.mode != Config::NpcOverrideMode::kAuto);
-    }
-
     const Config::CatalogNpc* ManagerViewModel::PreviewNpc() const
     {
         if (m_items.empty()) return nullptr;
@@ -418,12 +411,7 @@ namespace UI
 
     void ManagerViewModel::ClampChoiceWindow()
     {
-        if (m_mode != ViewMode::kDetail) {
-            m_choiceSelected = 0;
-            m_choiceOffset = 0;
-            return;
-        }
-        const auto total = DetailChoiceCount();
+        const auto total = m_choices.size();
         if (total == 0) {
             m_choiceSelected = 0;
             m_choiceOffset = 0;
@@ -444,81 +432,157 @@ namespace UI
         }
     }
 
-    bool ManagerViewModel::ExecuteChoice(const std::size_t choiceIndex)
+    void ManagerViewModel::RebuildChoices()
     {
-        const auto snap = BuildSnapshot();
-        const DetailChoiceRow* found = nullptr;
-        for (const auto& c : snap.choices) {
-            if (c.index == choiceIndex) {
-                found = &c;
-                break;
+        using enum Action;
+        m_choices.clear();
+        if (m_mode != ViewMode::kDetail) return;
+
+        if (m_tab == ManagerTab::kPeople) {
+            const auto& npc = m_data.catalog.npcs[m_items[m_selectedItem].dataIndex];
+            if (npc.targetResolved) {
+                for (std::size_t index = 0; index < npc.candidates.size(); ++index) {
+                    const auto& candidate = npc.candidates[index];
+                    const bool active = npc.activeCandidateIndex == index;
+                    const bool disabled = m_data.config.IsPackDisabled(candidate.packID);
+                    const bool failed = candidate.IsFailed();
+                    std::string reason;
+                    if (failed && !candidate.issues.empty()) {
+                        reason = PlainIssueSummary(candidate.issues.front());
+                    } else if (disabled) {
+                        reason = "Turn this pack on in Packs first.";
+                    } else {
+                        reason = FriendlyPresetSublabel(candidate);
+                    }
+                    m_choices.push_back({ kPin, {
+                        .label = FriendlyDisplayName(candidate.packID),
+                        .sublabel = std::move(reason),
+                        .rightTag = active ? "" : (failed ? "Can't load" : (disabled ? "Pack off" : "")),
+                        .kind = active ? StatusKind::kActive : (failed ? StatusKind::kWarning : StatusKind::kMuted),
+                        .active = active,
+                        .enabled = !disabled && !failed
+                    }, candidate.packID });
+                }
+                const bool original = npc.effectiveOverride.mode == Config::NpcOverrideMode::kVanilla;
+                m_choices.push_back({ kOriginal, {
+                    .label = "Original look",
+                    .kind = original ? StatusKind::kActive : StatusKind::kMuted,
+                    .active = original
+                } });
+                if (npc.effectiveOverride.mode != Config::NpcOverrideMode::kAuto) {
+                    m_choices.push_back({ kAutomatic, { .label = "Automatic", .sublabel = "Uses your pack order." } });
+                }
+            }
+        } else {
+            const auto& pack = m_data.catalog.packs[m_selectedItem];
+            const bool canMoveUp = pack.priorityIndex > 0;
+            const bool canMoveDown = pack.priorityIndex + 1 < m_data.catalog.packs.size();
+            m_choices.push_back({ kTogglePack, {
+                .label = "Use this pack",
+                .rightTag = pack.enabled ? "On" : "Off",
+                .kind = pack.enabled ? StatusKind::kActive : StatusKind::kMuted,
+                .active = pack.enabled
+            } });
+            m_choices.push_back({ kMoveUp, {
+                .label = "Move up",
+                .sublabel = canMoveUp ? "Higher packs win conflicts." : "Already at the top.",
+                .enabled = canMoveUp
+            } });
+            m_choices.push_back({ kMoveDown, {
+                .label = "Move down",
+                .sublabel = canMoveDown ? "Higher packs win conflicts." : "Already at the bottom.",
+                .enabled = canMoveDown
+            } });
+            m_choices.push_back({ kShowPeople, {
+                .label = "Show people",
+                .sublabel = pack.totalEntries ? "" : "No people in this pack.",
+                .rightTag = std::to_string(pack.totalEntries),
+                .kind = StatusKind::kInfo,
+                .enabled = pack.totalEntries > 0
+            } });
+            if (!m_data.config.packOrder.empty()) {
+                m_choices.push_back({ kResetOrder, { .label = "Reset pack order", .sublabel = "Sorts packs by name." } });
             }
         }
-        if (!found) return false;
-        if (!found->enabled) {
-            RejectChoice(*found);
+        m_choices.push_back({ kTechnical, { .label = "Technical details", .kind = StatusKind::kInfo, .isTechnical = true } });
+    }
+
+    bool ManagerViewModel::OpenDetail()
+    {
+        if (m_items.empty()) return false;
+        m_mode = ViewMode::kDetail;
+        m_choiceSelected = 0;
+        m_choiceOffset = 0;
+        m_showTechnical = false;
+        m_feedback.clear();
+        RebuildChoices();
+        m_changed = true;
+        return true;
+    }
+
+    bool ManagerViewModel::ToggleTechnical()
+    {
+        if (m_mode != ViewMode::kDetail) return false;
+        m_showTechnical = !m_showTechnical;
+        m_feedback.clear();
+        ClampChoiceWindow();
+        m_changed = true;
+        return true;
+    }
+
+    bool ManagerViewModel::ExecuteChoice()
+    {
+        using enum Action;
+        const auto& choice = m_choices[m_choiceSelected];
+        if (!choice.row.enabled) {
+            RejectChoice(&choice.row);
             return false;
         }
 
-        if (found->command == "toggleTechnical") {
-            m_showTechnical = !m_showTechnical;
-            ClampChoiceWindow();
-            m_changed = true;
-            return true;
-        }
-
+        const auto& key = ItemKey(m_items[m_selectedItem]);
+        const auto action = choice.action;
+        m_feedback.clear();
+        m_changed = true;
         bool ok = false;
-
-        if (found->command == "npcPack") {
-            const auto sep = found->arg.find('|');
-            if (sep != std::string::npos && m_callbacks.setNpcOverride) {
-                const auto key = std::string_view(found->arg).substr(0, sep);
-                const auto pack = std::string(std::string_view(found->arg).substr(sep + 1));
-                ok = m_callbacks.setNpcOverride(key, Config::NpcOverride{ Config::NpcOverrideMode::kPack, pack });
-            }
-        } else if (found->command == "npcVanilla") {
-            if (m_callbacks.setNpcOverride) {
-                ok = m_callbacks.setNpcOverride(found->arg, Config::NpcOverride{ Config::NpcOverrideMode::kVanilla, {} });
-            }
-        } else if (found->command == "npcAuto") {
-            if (m_callbacks.setNpcOverride) {
-                ok = m_callbacks.setNpcOverride(found->arg, Config::NpcOverride{ Config::NpcOverrideMode::kAuto, {} });
-            }
-        } else if (found->command == "packToggle") {
-            if (m_callbacks.togglePack) {
-                ok = m_callbacks.togglePack(found->arg);
-            }
-        } else if (found->command == "packUp") {
-            if (m_callbacks.movePack) {
-                ok = m_callbacks.movePack(found->arg, -1);
-            }
-        } else if (found->command == "packDown") {
-            if (m_callbacks.movePack) {
-                ok = m_callbacks.movePack(found->arg, 1);
-            }
-        } else if (found->command == "packSeePeople") {
-            ShowList(ManagerTab::kPeople, found->arg);
+        switch (action) {
+        case kTechnical:
+            return ToggleTechnical();
+        case kShowPeople:
+            ShowList(ManagerTab::kPeople, key);
             return true;
-        } else if (found->command == "packResetOrder") {
-            if (m_callbacks.resetPackOrder) {
-                ok = m_callbacks.resetPackOrder();
+        case kPin:
+        case kOriginal:
+        case kAutomatic:
+            if (m_callbacks.setNpcOverride) {
+                using enum Config::NpcOverrideMode;
+                const auto mode = action == kPin ? kPack : (action == kOriginal ? kVanilla : kAuto);
+                ok = m_callbacks.setNpcOverride(key, { mode, choice.packID });
             }
-        } else if (found->command == "resetAll") {
-            if (m_callbacks.resetAllOverrides) {
-                ok = m_callbacks.resetAllOverrides();
-            }
+            break;
+        case kTogglePack:
+            ok = m_callbacks.togglePack && m_callbacks.togglePack(key);
+            break;
+        case kMoveUp:
+        case kMoveDown:
+            ok = m_callbacks.movePack && m_callbacks.movePack(key, action == kMoveUp ? -1 : 1);
+            break;
+        case kResetOrder:
+            ok = m_callbacks.resetPackOrder && m_callbacks.resetPackOrder();
+            break;
+        }
+        if (ok) {
+            Refresh();
+            return true;
         }
 
+        // Preparing a preset on first use can change its availability and reason.
+        const auto packID = choice.packID;
         Refresh();
-        if (!ok) {
-            // The refreshed row knows why, for example a preset that failed on first use.
-            const auto after = BuildSnapshot();
-            const auto row = std::ranges::find_if(after.choices, [&](const DetailChoiceRow& c) {
-                return c.command == found->command && c.arg == found->arg;
-            });
-            RejectChoice(row != after.choices.end() ? *row : *found);
-        }
-        return ok;
+        const auto failed = std::ranges::find_if(m_choices, [&](const Choice& current) {
+            return current.action == action && Util::EqualsASCIIFolded(current.packID, packID);
+        });
+        RejectChoice(failed == m_choices.end() ? nullptr : &failed->row);
+        return false;
     }
 
     bool ManagerViewModel::HandleCommand(const std::string_view command, const std::string_view arg)
@@ -536,6 +600,7 @@ namespace UI
 
         if (command == "back" && m_mode == ViewMode::kDetail) {
             m_mode = ViewMode::kList;
+            m_choices.clear();
             m_showTechnical = false;
             m_feedback.clear();
             ClampListWindow();
@@ -549,15 +614,7 @@ namespace UI
             return true;
         }
 
-        if (command == "toggleTechnical") {
-            if (m_mode == ViewMode::kDetail) {
-                m_showTechnical = !m_showTechnical;
-                ClampChoiceWindow();
-                m_changed = true;
-                return true;
-            }
-            return false;
-        }
+        if (command == "toggleTechnical") return ToggleTechnical();
 
         if (command == "hoverRow" || command == "openRow") {
             int index;
@@ -568,7 +625,7 @@ namespace UI
             if (command == "openRow") {
                 m_selectedItem = item;
                 ClampListWindow();
-                return HandleCommand("activate");
+                return OpenDetail();
             }
             const auto flat = m_items[item].flatIndex;
             if (item == m_selectedItem || flat < m_flatOffset || flat >= m_flatOffset + kVisibleListRows) return false;
@@ -603,7 +660,7 @@ namespace UI
                 }
             } else {
                 const auto visible = VisibleDetailChoiceLimit();
-                const auto total = DetailChoiceCount();
+                const auto total = m_choices.size();
                 if (total <= visible) return false;
                 const auto maxOff = total - visible;
                 const auto next = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
@@ -643,7 +700,7 @@ namespace UI
                     return true;
                 }
             } else {
-                const auto total = DetailChoiceCount();
+                const auto total = m_choices.size();
                 if (total == 0) return false;
                 const auto next = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
                     static_cast<std::ptrdiff_t>(m_choiceSelected) + delta,
@@ -661,44 +718,28 @@ namespace UI
         }
 
         if (command == "activate") {
-            if (m_mode == ViewMode::kDetail) return ExecuteChoice(m_choiceSelected);
-            if (m_items.empty()) return false;
-            m_mode = ViewMode::kDetail;
-            m_choiceSelected = 0;
-            m_choiceOffset = 0;
-            m_showTechnical = false;
+            return m_mode == ViewMode::kDetail ? ExecuteChoice() : OpenDetail();
+        }
+
+        if (command == "hoverChoice" || command == "clickChoice") {
+            int index;
+            if (m_mode != ViewMode::kDetail || !ParseInt(arg, index) || index < 0 || std::cmp_greater_equal(index, m_choices.size())) {
+                return false;
+            }
+            const auto next = static_cast<std::size_t>(index);
+            if (command == "clickChoice") {
+                m_choiceSelected = next;
+                ClampChoiceWindow();
+                return ExecuteChoice();
+            }
+            if (next == m_choiceSelected || next < m_choiceOffset || next >= m_choiceOffset + VisibleDetailChoiceLimit()) {
+                return false;
+            }
+            m_choiceSelected = next;
             m_feedback.clear();
             m_changed = true;
             return true;
         }
-
-        if (command == "hoverChoice") {
-            int idx = 0;
-            if (m_mode == ViewMode::kDetail && ParseInt(arg, idx) && idx >= 0) {
-                const auto next = static_cast<std::size_t>(idx);
-                if (next != m_choiceSelected && next < DetailChoiceCount()) {
-                    m_choiceSelected = next;
-                    m_feedback.clear();
-                    m_changed = true;
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        if (command == "clickChoice") {
-            int idx = 0;
-            if (m_mode == ViewMode::kDetail && ParseInt(arg, idx) && idx >= 0) {
-                const auto next = static_cast<std::size_t>(idx);
-                if (next < DetailChoiceCount()) {
-                    m_choiceSelected = next;
-                    ClampChoiceWindow();
-                    return ExecuteChoice(next);
-                }
-            }
-            return false;
-        }
-
         return false;
     }
 
@@ -884,6 +925,21 @@ namespace UI
             return snap;
         }
 
+        snap.hasTechnical = true;
+        snap.choiceTotal = m_choices.size();
+        snap.choiceOffset = m_choiceOffset;
+        const auto end = std::min(m_choices.size(), m_choiceOffset + VisibleDetailChoiceLimit());
+        snap.choices.reserve(end - m_choiceOffset);
+        for (auto i = m_choiceOffset; i < end; ++i) {
+            auto& row = snap.choices.emplace_back(m_choices[i].row);
+            row.index = i;
+            row.selected = i == m_choiceSelected;
+            if (row.isTechnical) {
+                row.rightTag = m_showTechnical ? "Hide" : "Show";
+                row.active = m_showTechnical;
+            }
+        }
+
         if (m_tab == ManagerTab::kPeople) {
             snap.backLabel = "People";
             const auto& npc = *preview;
@@ -902,76 +958,8 @@ namespace UI
                 snap.detailSubtitleKind = StatusKind::kMuted;
             }
 
-            if (npc.targetResolved) {
-                snap.choicesHeading = "Look";
-                for (std::size_t c = 0; c < npc.candidates.size(); ++c) {
-                    const auto& cand = npc.candidates[c];
-                    const bool isWinner = npc.activeCandidateIndex.has_value() && *npc.activeCandidateIndex == c;
-                    const bool disabledPack = m_data.config.IsPackDisabled(cand.packID);
-                    const bool failed = cand.IsFailed();
-
-                    std::string sub = FriendlyPresetSublabel(cand);
-                    if (failed && !cand.issues.empty()) {
-                        sub = PlainIssueSummary(cand.issues.front());
-                    } else if (disabledPack) {
-                        sub = "Turn this pack on in Packs first.";
-                    }
-
-                    snap.choices.push_back(DetailChoiceRow{
-                        .command = "npcPack",
-                        .arg = npc.canonicalKey + "|" + cand.packID,
-                        .label = FriendlyDisplayName(cand.packID),
-                        .sublabel = std::move(sub),
-                        .rightTag = isWinner ? "" : (failed ? "Can't load" : (disabledPack ? "Pack off" : "")),
-                        .kind = isWinner ? StatusKind::kActive
-                            : (failed ? StatusKind::kWarning : StatusKind::kMuted),
-                        .active = isWinner,
-                        .enabled = !disabledPack && !failed
-                    });
-                }
-
-                const bool isVanilla = npc.effectiveOverride.mode == Config::NpcOverrideMode::kVanilla;
-                snap.choices.push_back(DetailChoiceRow{
-                    .command = "npcVanilla",
-                    .arg = npc.canonicalKey,
-                    .label = "Original look",
-                    .rightTag = "",
-                    .kind = isVanilla ? StatusKind::kActive : StatusKind::kMuted,
-                    .active = isVanilla,
-                    .enabled = true
-                });
-
-                if (npc.effectiveOverride.mode != Config::NpcOverrideMode::kAuto) {
-                    snap.choices.push_back(DetailChoiceRow{
-                        .command = "npcAuto",
-                        .arg = npc.canonicalKey,
-                        .label = "Automatic",
-                        .sublabel = "Uses your pack order.",
-                        .rightTag = "",
-                        .kind = StatusKind::kNeutral,
-                        .active = false,
-                        .enabled = true
-                    });
-                }
-            }
-
-            // Selectable Technical details toggle (gamepad/keyboard/mouse reachable).
-            if (snap.choicesHeading.empty()) {
-                snap.choicesHeading = "Details";
-            }
-            snap.choices.push_back(DetailChoiceRow{
-                .command = "toggleTechnical",
-                .arg = {},
-                .label = "Technical details",
-                .rightTag = m_showTechnical ? "Hide" : "Show",
-                .kind = StatusKind::kInfo,
-                .active = m_showTechnical,
-                .enabled = true,
-                .isTechnical = true
-            });
-
-            // Hidden technical details (only rendered when user expands "Technical details").
-            snap.hasTechnical = true;
+            snap.choicesHeading = npc.targetResolved ? "Look" : "Details";
+            if (!m_showTechnical) return snap;
             snap.technicalRows.push_back({ "Form ID", npc.targetResolved
                 ? std::format("{} (0x{:08X})", npc.canonicalKey, npc.runtimeFormID)
                 : npc.canonicalKey });
@@ -1016,66 +1004,7 @@ namespace UI
             snap.attentionBanner = PackProblem(pack);
 
             snap.choicesHeading = "Options";
-            snap.choices.push_back(DetailChoiceRow{
-                .command = "packToggle",
-                .arg = pack.id,
-                .label = "Use this pack",
-                .rightTag = pack.enabled ? "On" : "Off",
-                .kind = pack.enabled ? StatusKind::kActive : StatusKind::kMuted,
-                .active = pack.enabled,
-                .enabled = true
-            });
-            snap.choices.push_back(DetailChoiceRow{
-                .command = "packUp",
-                .arg = pack.id,
-                .label = "Move up",
-                .sublabel = pack.priorityIndex > 0 ? "Higher packs win conflicts." : "Already at the top.",
-                .rightTag = "",
-                .kind = StatusKind::kNeutral,
-                .enabled = pack.priorityIndex > 0
-            });
-            snap.choices.push_back(DetailChoiceRow{
-                .command = "packDown",
-                .arg = pack.id,
-                .label = "Move down",
-                .sublabel = pack.priorityIndex + 1 < m_data.catalog.packs.size() ? "Higher packs win conflicts." : "Already at the bottom.",
-                .rightTag = "",
-                .kind = StatusKind::kNeutral,
-                .enabled = pack.priorityIndex + 1 < m_data.catalog.packs.size()
-            });
-            snap.choices.push_back(DetailChoiceRow{
-                .command = "packSeePeople",
-                .arg = pack.id,
-                .label = "Show people",
-                .sublabel = pack.totalEntries > 0 ? "" : "No people in this pack.",
-                .rightTag = std::to_string(pack.totalEntries),
-                .kind = StatusKind::kInfo,
-                .enabled = pack.totalEntries > 0
-            });
-            if (!m_data.config.packOrder.empty()) {
-                snap.choices.push_back(DetailChoiceRow{
-                    .command = "packResetOrder",
-                    .arg = {},
-                    .label = "Reset pack order",
-                    .sublabel = "Sorts packs by name.",
-                    .rightTag = "",
-                    .kind = StatusKind::kNeutral,
-                    .enabled = true
-                });
-            }
-
-            snap.choices.push_back(DetailChoiceRow{
-                .command = "toggleTechnical",
-                .arg = {},
-                .label = "Technical details",
-                .rightTag = m_showTechnical ? "Hide" : "Show",
-                .kind = StatusKind::kInfo,
-                .active = m_showTechnical,
-                .enabled = true,
-                .isTechnical = true
-            });
-
-            snap.hasTechnical = true;
+            if (!m_showTechnical) return snap;
             snap.technicalRows.push_back({ "Folder name", pack.id });
             snap.technicalRows.push_back({ "Entries", std::format("{} total  ·  {} active  ·  {} overridden  ·  {} failed",
                 pack.totalEntries, pack.activeCount, pack.shadowedCount, pack.failedCount) });
@@ -1085,22 +1014,6 @@ namespace UI
                     if (snap.technicalRows.size() >= 6) break;
                 }
             }
-        }
-
-        const auto visibleLimit = VisibleDetailChoiceLimit();
-        snap.choiceTotal = snap.choices.size();
-        const auto selIdx = snap.choices.empty() ? 0 : std::min(m_choiceSelected, snap.choices.size() - 1);
-        for (std::size_t i = 0; i < snap.choices.size(); ++i) {
-            snap.choices[i].index = i;
-            snap.choices[i].selected = (i == selIdx);
-        }
-        if (snap.choices.size() > visibleLimit) {
-            const auto maxOff = snap.choices.size() - visibleLimit;
-            const auto off = std::min(m_choiceOffset, maxOff);
-            snap.choiceOffset = off;
-            snap.choices = std::vector<DetailChoiceRow>(
-                std::make_move_iterator(snap.choices.begin() + static_cast<std::ptrdiff_t>(off)),
-                std::make_move_iterator(snap.choices.begin() + static_cast<std::ptrdiff_t>(std::min(snap.choices.size(), off + visibleLimit))));
         }
 
         return snap;

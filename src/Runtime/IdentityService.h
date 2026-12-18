@@ -50,7 +50,6 @@ namespace Runtime
         bool TogglePackEnabled(std::string_view packID);
         bool MovePack(std::string_view packID, int delta);
         bool ResetPackOrder();
-        bool ResetAllOverrides();
         bool SetNpcOverride(std::string_view canonicalKey, const Config::NpcOverride& override);
 
         void CommitPendingLiveChanges(std::uint64_t world);

@@ -55,8 +55,6 @@ namespace UI
     struct DetailChoiceRow
     {
         std::size_t index{ 0 };
-        std::string command;
-        std::string arg;
         std::string label;
         std::string sublabel;
         std::string rightTag;
@@ -139,7 +137,6 @@ namespace UI
         std::function<bool(std::string_view packID)> togglePack;
         std::function<bool(std::string_view packID, int delta)> movePack;
         std::function<bool()> resetPackOrder;
-        std::function<bool()> resetAllOverrides;
         std::function<bool(std::string_view canonicalKey, const Config::NpcOverride& override)> setNpcOverride;
         std::function<ManagerDataSource()> refreshData;
     };
@@ -172,6 +169,18 @@ namespace UI
             bool needsAttention{};
         };
 
+        enum class Action
+        {
+            kPin, kOriginal, kAutomatic, kTogglePack, kMoveUp, kMoveDown, kShowPeople, kResetOrder, kTechnical
+        };
+
+        struct Choice
+        {
+            Action action;
+            DetailChoiceRow row;
+            std::string packID;
+        };
+
         [[nodiscard]] std::size_t VisibleDetailChoiceLimit() const noexcept
         {
             return m_showTechnical ? kVisibleDetailChoicesExpanded : kVisibleDetailChoices;
@@ -181,12 +190,14 @@ namespace UI
         [[nodiscard]] std::size_t FlatTotal() const noexcept;
         void RebuildList();
         void ShowList(ManagerTab tab, std::string filter = {});
-        [[nodiscard]] std::size_t DetailChoiceCount() const;
+        void RebuildChoices();
 
         void ClampListWindow();
         void ClampChoiceWindow();
-        void RejectChoice(const DetailChoiceRow& choice);
-        bool ExecuteChoice(std::size_t choiceIndex);
+        void RejectChoice(const DetailChoiceRow* row);
+        bool OpenDetail();
+        bool ToggleTechnical();
+        bool ExecuteChoice();
 
         ManagerCallbacks m_callbacks;
         ManagerDataSource m_data;
@@ -201,6 +212,7 @@ namespace UI
         std::size_t m_selectedItem{ 0 };
         std::size_t m_flatOffset{ 0 };
 
+        std::vector<Choice> m_choices;
         std::size_t m_choiceSelected{ 0 };
         std::size_t m_choiceOffset{ 0 };
         bool m_showTechnical{ false };

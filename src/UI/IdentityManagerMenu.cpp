@@ -55,9 +55,6 @@ namespace UI
                 .resetPackOrder = []() {
                     return Runtime::GetIdentityService().ResetPackOrder();
                 },
-                .resetAllOverrides = []() {
-                    return Runtime::GetIdentityService().ResetAllOverrides();
-                },
                 .setNpcOverride = [](std::string_view a_key, const Config::NpcOverride& a_override) {
                     return Runtime::GetIdentityService().SetNpcOverride(a_key, a_override);
                 },
@@ -415,14 +412,12 @@ namespace UI
                     out.SetMember("hasTechnical", Value(snap.hasTechnical));
                     Value techArr;
                     root->CreateArray(&techArr);
-                    if (snap.showTechnical) {
-                        for (const auto& t : snap.technicalRows) {
-                            Value item;
-                            root->CreateObject(&item);
-                            setText(item, "label", t.label);
-                            setText(item, "value", t.value);
-                            techArr.PushBack(item);
-                        }
+                    for (const auto& t : snap.technicalRows) {
+                        Value item;
+                        root->CreateObject(&item);
+                        setText(item, "label", t.label);
+                        setText(item, "value", t.value);
+                        techArr.PushBack(item);
                     }
                     out.SetMember("technicalRows", techArr);
 

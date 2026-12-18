@@ -288,13 +288,6 @@ namespace Config
         packOrder.clear();
     }
 
-    void ManagerConfig::ResetAll()
-    {
-        packOrder.clear();
-        disabledPacks.clear();
-        npcOverrides.clear();
-    }
-
     bool ManagerConfig::Empty() const noexcept
     {
         return packOrder.empty() && disabledPacks.empty() && npcOverrides.empty();

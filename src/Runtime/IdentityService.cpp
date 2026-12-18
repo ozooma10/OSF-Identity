@@ -213,16 +213,6 @@ namespace Runtime
         return true;
     }
 
-    bool IdentityService::ResetAllOverrides()
-    {
-        const std::scoped_lock lock{ m_mutex };
-        if (!m_initialized) return false;
-        m_config.ResetAll();
-        EnsureWinningCandidatesPreparedLocked();
-        PersistConfigLocked();
-        return true;
-    }
-
     bool IdentityService::SetNpcOverride(
         const std::string_view canonicalKey,
         const Config::NpcOverride& override)

@@ -504,7 +504,7 @@ namespace
         Config::RecomputeCatalogState(catalog, config);
         EXPECT(!npc.SelectionFailed(config));
 
-        config.ResetAll();
+        config.SetNpcOverride(npc.canonicalKey, {});
         npc.candidates.push_back({ .packID = "B", .avmLayerCount = 2 });
         Config::RecomputeCatalogState(catalog, config);
         EXPECT(!npc.SelectionFailed(config));
@@ -703,11 +703,6 @@ namespace
                 cfg.ResetPackOrder();
                 return true;
             },
-            .resetAllOverrides = [&]() {
-                cfg.ResetAll();
-                pendingChanges = 0;
-                return true;
-            },
             .setNpcOverride = [&](std::string_view key, const Config::NpcOverride& ov) {
                 cfg.SetNpcOverride(key, ov);
                 ++pendingChanges;
@@ -761,7 +756,7 @@ namespace
         EXPECT(snap.detailSubtitle == "Nearby");
         EXPECT(!snap.showTechnical);
         EXPECT(snap.hasTechnical);
-        EXPECT(!snap.technicalRows.empty());
+        EXPECT(snap.technicalRows.empty());
         EXPECT(snap.choices.size() == 4); // Frontier Sarah, Lovely Companions, Original look, Technical details
         EXPECT(snap.choices[3].isTechnical);
 
@@ -771,7 +766,7 @@ namespace
         EXPECT(snap.choices[3].selected);
         EXPECT(vm.HandleCommand("activate"));
         snap = vm.BuildSnapshot();
-        EXPECT(snap.showTechnical);
+        EXPECT(snap.showTechnical && !snap.technicalRows.empty());
         EXPECT(vm.HandleCommand("activate"));
         snap = vm.BuildSnapshot();
         EXPECT(!snap.showTechnical);
@@ -886,6 +881,70 @@ namespace
         snap = vm.BuildSnapshot();
         EXPECT(snap.tab == UI::ManagerTab::kPeople);
         EXPECT(snap.mode == UI::ViewMode::kList);
+    }
+
+    void TestChoiceFeedback()
+    {
+        UI::ManagerDataSource data;
+        data.statusBanner = "Session only.";
+        auto& catalog = data.catalog;
+        catalog.packs = { { .id = "Alpha" }, { .id = "Beta" } };
+        auto& npc = catalog.npcs.emplace_back();
+        npc.canonicalKey = "Starfield.esm:00005983";
+        npc.targetResolved = true;
+        npc.runtimeFormID = 0x5983;
+        npc.candidates = { { .packID = "Alpha" }, { .packID = "Beta" } };
+        const std::vector<std::string> packs{ "Alpha", "Beta" };
+        int attempts = 0;
+        UI::ManagerViewModel vm{ {
+            .togglePack = [&](std::string_view pack) {
+                data.config.SetPackDisabled(pack, !data.config.IsPackDisabled(pack));
+                return true;
+            },
+            .movePack = [&](std::string_view pack, int delta) { return data.config.MovePack(packs, pack, delta); },
+            .setNpcOverride = [&](std::string_view key, const Config::NpcOverride& choice) {
+                EXPECT(key == npc.canonicalKey);
+                ++attempts;
+                if (attempts == 1) {
+                    EXPECT(choice.pack == "Beta");
+                    auto& failed = npc.candidates[1];
+                    failed.status = Config::CandidateStatus::kDependencyFailed;
+                    failed.issues.push_back({ .code = "bone_slider_not_found" });
+                    return false;
+                }
+                if (attempts == 2) return false;
+                data.config.SetNpcOverride(key, choice);
+                return true;
+            },
+            .refreshData = [&] {
+                Config::RecomputeCatalogState(catalog, data.config);
+                return data;
+            }
+        } };
+        vm.Refresh();
+        EXPECT(vm.HandleCommand("activate"));
+        EXPECT(!vm.HandleCommand("clickChoice", "1"));
+        const auto failed = vm.BuildSnapshot();
+        EXPECT(!failed.choices[1].enabled && failed.feedbackBanner.contains("slider"));
+        EXPECT(!vm.HandleCommand("clickChoice", "1") && attempts == 1);
+        EXPECT(!vm.HandleCommand("clickChoice", "0"));
+        EXPECT(vm.BuildSnapshot().feedbackIsError);
+        EXPECT(vm.HandleCommand("clickChoice", "0"));
+        EXPECT(vm.BuildSnapshot().feedbackBanner == data.statusBanner);
+        EXPECT(vm.HandleCommand("clickChoice", "3")); // Automatic
+        EXPECT(data.config.npcOverrides.empty());
+
+        EXPECT(vm.HandleCommand("tab", "1"));
+        EXPECT(vm.HandleCommand("activate"));
+        EXPECT(!vm.HandleCommand("clickChoice", "1"));
+        EXPECT(vm.BuildSnapshot().feedbackBanner == "Already at the top.");
+        EXPECT(vm.HandleCommand("clickChoice", "2"));
+        EXPECT(vm.BuildSnapshot().feedbackBanner == data.statusBanner);
+        EXPECT(vm.HandleCommand("clickChoice", "0"));
+        EXPECT(data.config.IsPackDisabled("Alpha") && !data.config.IsPackDisabled("Beta"));
+        EXPECT(!vm.BuildSnapshot().choices.front().active);
+        EXPECT(vm.HandleCommand("back"));
+        EXPECT(vm.BuildSnapshot().rows[1].selected);
     }
 
     void TestListNavigation()
@@ -1075,6 +1134,7 @@ int main()
     TestPackProblems();
     TestManagerViewModelFlow();
     TestListNavigation();
+    TestChoiceFeedback();
     TestDetailScrollActivateAndPendingAvm();
 
     if (g_failures > 0) {
