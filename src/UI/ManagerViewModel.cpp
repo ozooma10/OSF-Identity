@@ -21,62 +21,37 @@ namespace UI
             return ec == std::errc{} && ptr == last;
         }
 
-        bool NpcNeedsAttention(
-            const Config::CatalogNpc& npc,
-            const std::unordered_map<std::uint32_t, Runtime::OverlayPlan::Stage>& stages) noexcept
+        const Config::CatalogIssue* PrimaryIssue(const Config::CatalogCandidate& candidate)
         {
-            if (!npc.targetResolved) {
-                return true;
-            }
-            if (const auto it = stages.find(npc.runtimeFormID);
-                it != stages.end() && it->second == Runtime::OverlayPlan::Stage::Disabled) {
-                return true;
-            }
-            if (!npc.activeCandidateIndex.has_value() &&
-                npc.effectiveOverride.mode != Config::NpcOverrideMode::kVanilla &&
-                npc.HasIssues()) {
-                return true;
-            }
-            // Also surface when the user pinned a specific pack that failed validation.
-            if (npc.effectiveOverride.mode == Config::NpcOverrideMode::kPack) {
-                for (const auto& cand : npc.candidates) {
-                    if (Util::EqualsASCIIFolded(cand.packID, npc.effectiveOverride.pack) && cand.IsFailed()) {
-                        return true;
-                    }
-                }
-            }
-            return false;
+            const auto& issues = candidate.issues;
+            if (issues.empty()) return nullptr;
+            const auto error = std::ranges::find(issues, Config::IssueSeverity::kError, &Config::CatalogIssue::severity);
+            return error == issues.end() ? &issues.front() : &*error;
         }
 
-        std::string FirstFailedPackLabel(const Config::CatalogNpc& npc)
+        struct NpcProblem
         {
-            for (const auto& cand : npc.candidates) {
-                if (cand.IsFailed()) {
-                    return FriendlyDisplayName(cand.packID);
-                }
-            }
-            return npc.candidates.empty() ? std::string{} : FriendlyDisplayName(npc.candidates.front().packID);
-        }
+            const Config::CatalogCandidate* failed{};
+            std::string_view reason;
 
-        const Config::CatalogIssue* FirstNpcIssue(const Config::CatalogNpc& npc) noexcept
-        {
-            for (const auto& cand : npc.candidates) {
-                if (!cand.issues.empty()) {
-                    return &cand.issues.front();
-                }
-            }
-            return nullptr;
-        }
+            [[nodiscard]] bool NeedsAttention() const noexcept { return failed || !reason.empty(); }
 
-        std::string NpcProblem(const Config::CatalogNpc& npc)
+            [[nodiscard]] std::string Description() const
+            {
+                if (!failed) return std::string(reason);
+                const auto* issue = PrimaryIssue(*failed);
+                return issue ? PlainIssueSummary(*issue) : "This preset couldn't load.";
+            }
+        };
+
+        NpcProblem ProblemFor(const Config::CatalogNpc& npc, const ManagerDataSource& data)
         {
-            if (!npc.targetResolved) {
-                return "This character's mod isn't loaded.";
+            if (!npc.targetResolved) return { .reason = "This character's mod isn't loaded." };
+            const auto stage = data.runtimeStages.find(npc.runtimeFormID);
+            if (stage != data.runtimeStages.end() && stage->second == Runtime::OverlayPlan::Stage::Disabled) {
+                return { .reason = "Face textures couldn't load." };
             }
-            if (const auto* issue = FirstNpcIssue(npc)) {
-                return PlainIssueSummary(*issue);
-            }
-            return "Face textures couldn't load.";
+            return { .failed = npc.FailedCandidate(data.config) };
         }
 
         std::string PackProblem(const Config::CatalogPack& pack)
@@ -85,16 +60,13 @@ namespace UI
             return std::format("{} {} can't load.", pack.failedCount, pack.failedCount == 1 ? "look" : "looks");
         }
 
-        std::string SummarizeIssueValues(const Config::CatalogNpc& npc, const std::string_view code)
+        std::string SummarizeIssueValues(const Config::CatalogCandidate& candidate, const Config::CatalogIssue& error)
         {
-            std::vector<std::string> unique;
-            for (const auto& cand : npc.candidates) {
-                for (const auto& issue : cand.issues) {
-                    if (issue.code == code && !issue.value.empty()) {
-                        if (std::ranges::find(unique, issue.value) == unique.end()) {
-                            unique.push_back(issue.value);
-                        }
-                    }
+            std::vector<std::string_view> unique;
+            for (const auto& issue : candidate.issues) {
+                if (issue.code == error.code && issue.severity == error.severity && !issue.value.empty() &&
+                    std::ranges::find(unique, issue.value) == unique.end()) {
+                    unique.push_back(issue.value);
                 }
             }
             if (unique.empty()) {
@@ -322,7 +294,7 @@ namespace UI
         std::vector<std::size_t> elsewhere;
         for (std::size_t i = 0; i < m_data.catalog.npcs.size(); ++i) {
             const auto& npc = m_data.catalog.npcs[i];
-            const bool problem = NpcNeedsAttention(npc, m_data.runtimeStages);
+            const bool problem = ProblemFor(npc, m_data).NeedsAttention();
             const bool close = npc.targetResolved && m_data.nearbyBases.contains(npc.runtimeFormID);
             if (problem) ++m_attentionCount;
             if (close) ++m_nearbyCount;
@@ -447,18 +419,18 @@ namespace UI
                     const bool disabled = m_data.config.IsPackDisabled(candidate.packID);
                     const bool failed = candidate.IsFailed();
                     std::string reason;
-                    if (failed && !candidate.issues.empty()) {
-                        reason = PlainIssueSummary(candidate.issues.front());
-                    } else if (disabled) {
+                    if (disabled) {
                         reason = "Turn this pack on in Packs first.";
+                    } else if (failed) {
+                        reason = NpcProblem{ .failed = &candidate }.Description();
                     } else {
                         reason = FriendlyPresetSublabel(candidate);
                     }
                     m_choices.push_back({ kPin, {
                         .label = FriendlyDisplayName(candidate.packID),
                         .sublabel = std::move(reason),
-                        .rightTag = active ? "" : (failed ? "Can't load" : (disabled ? "Pack off" : "")),
-                        .kind = active ? StatusKind::kActive : (failed ? StatusKind::kWarning : StatusKind::kMuted),
+                        .rightTag = active ? "" : (disabled ? "Pack off" : (failed ? "Can't load" : "")),
+                        .kind = active ? StatusKind::kActive : (failed && !disabled ? StatusKind::kWarning : StatusKind::kMuted),
                         .active = active,
                         .enabled = !disabled && !failed
                     }, candidate.packID });
@@ -806,7 +778,7 @@ namespace UI
                      m_data.runtimeStages.at(npc.runtimeFormID) != Runtime::OverlayPlan::Stage::Ready);
             } else if (npc.effectiveOverride.mode == Config::NpcOverrideMode::kVanilla) {
                 snap.previewLookName = "Original look";
-            } else if (NpcNeedsAttention(npc, m_data.runtimeStages)) {
+            } else if (ProblemFor(npc, m_data).NeedsAttention()) {
                 snap.previewLookName = "Needs attention";
             } else {
                 snap.previewLookName = "Original look";
@@ -827,7 +799,7 @@ namespace UI
                         ? "Install one with your mod manager, then restart Starfield."
                         : "Clear the pack filter to view everyone.";
                 } else if (m_items[m_selectedItem].needsAttention) {
-                    snap.attentionBanner = NpcProblem(*preview);
+                    snap.attentionBanner = ProblemFor(*preview, m_data).Description();
                 }
 
                 const auto first = std::ranges::lower_bound(m_items, m_flatOffset, {}, &ListItem::flatIndex);
@@ -853,10 +825,8 @@ namespace UI
                     row.needsAttention = attention;
 
                     if (attention) {
-                        const auto failedPack = FirstFailedPackLabel(npc);
-                        row.subtitle = failedPack.empty()
-                            ? "Preset can't load"
-                            : std::format("{} can't load", failedPack);
+                        const auto* failed = ProblemFor(npc, m_data).failed;
+                        row.subtitle = failed ? std::format("{} can't load", FriendlyDisplayName(failed->packID)) : "Needs attention";
                         row.subtitleKind = StatusKind::kWarning;
                     } else if (npc.activeCandidateIndex.has_value()) {
                         const auto& win = npc.candidates[*npc.activeCandidateIndex];
@@ -943,13 +913,13 @@ namespace UI
         if (m_tab == ManagerTab::kPeople) {
             snap.backLabel = "People";
             const auto& npc = *preview;
-            const bool attention = NpcNeedsAttention(npc, m_data.runtimeStages);
+            const auto problem = ProblemFor(npc, m_data);
             const bool nearby = npc.targetResolved && m_data.nearbyBases.contains(npc.runtimeFormID);
             snap.detailTitle = npc.displayName;
-            if (attention) {
+            if (problem.NeedsAttention()) {
                 snap.detailSubtitle = "Needs attention";
                 snap.detailSubtitleKind = StatusKind::kWarning;
-                snap.attentionBanner = NpcProblem(npc);
+                snap.attentionBanner = problem.Description();
             } else if (nearby) {
                 snap.detailSubtitle = "Nearby";
                 snap.detailSubtitleKind = StatusKind::kActive;
@@ -960,6 +930,19 @@ namespace UI
 
             snap.choicesHeading = npc.targetResolved ? "Look" : "Details";
             if (!m_showTechnical) return snap;
+            if (const auto* failed = problem.failed) {
+                snap.technicalRows.push_back({ "Failed pack", failed->packID });
+                if (const auto* issue = PrimaryIssue(*failed)) {
+                    snap.technicalRows.push_back({ "Detail", issue->message });
+                    auto values = SummarizeIssueValues(*failed, *issue);
+                    if (!values.empty()) {
+                        snap.technicalRows.push_back({
+                            issue->code == "bone_slider_not_found" ? "Missing IDs" : "Missing item", std::move(values) });
+                    }
+                    snap.technicalRows.push_back({ "Error code", issue->code });
+                }
+                snap.technicalRows.push_back({ "Failed file", TechPresetPath(*failed) });
+            }
             snap.technicalRows.push_back({ "Form ID", npc.targetResolved
                 ? std::format("{} (0x{:08X})", npc.canonicalKey, npc.runtimeFormID)
                 : npc.canonicalKey });
@@ -972,7 +955,7 @@ namespace UI
             }
             if (npc.activeCandidateIndex.has_value()) {
                 const auto& win = npc.candidates[*npc.activeCandidateIndex];
-                snap.technicalRows.push_back({ "Pack folder", win.packID });
+                snap.technicalRows.push_back({ "Active pack", win.packID });
                 snap.technicalRows.push_back({ "Preset file", TechPresetPath(win) });
                 if (win.parsed) {
                     snap.technicalRows.push_back({ "Layers / Parts", std::format("{}  ·  {} AVM  ·  {} headparts",
@@ -981,17 +964,6 @@ namespace UI
             }
             if (const auto stIt = m_data.runtimeStages.find(npc.runtimeFormID); stIt != m_data.runtimeStages.end()) {
                 snap.technicalRows.push_back({ "Runtime state", RuntimeStageLabel(stIt->second) });
-            }
-            if (const auto* issue = FirstNpcIssue(npc)) {
-                snap.technicalRows.push_back({ "Error code", issue->code });
-                const auto valuesSummary = SummarizeIssueValues(npc, issue->code);
-                if (!valuesSummary.empty()) {
-                    snap.technicalRows.push_back({
-                        issue->code == "bone_slider_not_found" ? "Missing IDs" : "Missing item",
-                        valuesSummary
-                    });
-                }
-                snap.technicalRows.push_back({ "Detail", issue->message });
             }
         } else {
             snap.backLabel = "Packs";

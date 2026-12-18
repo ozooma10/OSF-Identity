@@ -89,31 +89,16 @@ namespace Config
         std::optional<std::size_t> activeCandidateIndex;
         NpcOverride effectiveOverride;
 
-        [[nodiscard]] bool SelectionFailed(const ManagerConfig& config) const
+        [[nodiscard]] const CatalogCandidate* FailedCandidate(const ManagerConfig& config) const noexcept;
+
+        [[nodiscard]] bool SelectionFailed(const ManagerConfig& config) const noexcept
         {
-            if (activeCandidateIndex || effectiveOverride.mode == NpcOverrideMode::kVanilla) return false;
-            for (const auto& candidate : candidates) {
-                if (candidate.IsFailed() && !config.IsPackDisabled(candidate.packID)) return true;
-            }
-            return false;
+            return !activeCandidateIndex && FailedCandidate(config);
         }
 
         [[nodiscard]] bool HasConflict() const noexcept
         {
             return candidates.size() > 1;
-        }
-
-        [[nodiscard]] bool HasIssues() const noexcept
-        {
-            if (!targetResolved) {
-                return true;
-            }
-            for (const auto& candidate : candidates) {
-                if (!candidate.issues.empty() || candidate.IsFailed()) {
-                    return true;
-                }
-            }
-            return false;
         }
     };
 

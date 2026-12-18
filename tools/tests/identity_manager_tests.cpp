@@ -552,6 +552,81 @@ namespace
         EXPECT(pluginPlain.find("CustomHair.esm") != std::string::npos);
     }
 
+    void TestManagerDiagnostics()
+    {
+        UI::ManagerDataSource data;
+        auto& npc = data.catalog.npcs.emplace_back();
+        npc.canonicalKey = "Starfield.esm:00005983";
+        npc.runtimeFormID = 0x5983;
+        npc.targetResolved = true;
+        npc.displayName = "Sarah";
+        npc.editorID = "CompanionSarahMorgan";
+        data.runtimeStages[npc.runtimeFormID] = Runtime::OverlayPlan::Stage::Ready;
+        for (const std::string id : { "Alpha", "Beta", "Delta" }) {
+            data.catalog.packs.push_back({ .id = id });
+            auto& candidate = npc.candidates.emplace_back();
+            candidate.packID = id;
+            candidate.fileName = id + ".npc";
+            candidate.parsed = true;
+            if (id == "Delta") continue;
+            candidate.status = Config::CandidateStatus::kDependencyFailed;
+            candidate.issues.push_back({ .code = "warning", .packID = id, .message = "Unrelated warning" });
+            candidate.issues.push_back({ .severity = Config::IssueSeverity::kError,
+                .code = "bone_slider_not_found", .packID = id, .value = id + "Slider", .message = "Error from " + id });
+        }
+
+        UI::ManagerViewModel vm;
+        const auto refresh = [&] {
+            Config::RecomputeCatalogState(data.catalog, data.config);
+            vm.SetData(data);
+            return vm.BuildSnapshot();
+        };
+        data.config.SetNpcOverride(npc.canonicalKey, { Config::NpcOverrideMode::kPack, "bETa" });
+        for (const auto& first : { "Alpha", "Beta" }) {
+            data.config.packOrder = { first };
+            const auto list = refresh();
+            EXPECT(list.attentionCount == 1 && list.rows.back().subtitle == "Beta can't load");
+            EXPECT(list.previewLookName == "Delta" && list.attentionBanner.contains("slider"));
+            EXPECT(!npc.SelectionFailed(data.config));
+            EXPECT(vm.HandleCommand("activate"));
+            EXPECT(vm.HandleCommand("toggleTechnical"));
+            const auto detail = vm.BuildSnapshot();
+            const auto value = [&](std::string_view label) -> std::string_view {
+                const auto row = std::ranges::find(detail.technicalRows, label, &UI::TechDetailRow::label);
+                return row == detail.technicalRows.end() ? std::string_view{} : row->value;
+            };
+            EXPECT(value("Failed pack") == "Beta" && value("Failed file") == "Beta.npc");
+            EXPECT(value("Detail") == "Error from Beta" && value("Missing IDs") == "BetaSlider");
+            EXPECT(value("Active pack") == "Delta" && value("Preset file") == "Delta.npc");
+            EXPECT(!detail.choices.empty() && detail.choices.front().sublabel.contains("slider"));
+            EXPECT(vm.HandleCommand("back"));
+        }
+
+        data.config.SetPackDisabled("Beta", true);
+        EXPECT(refresh().attentionCount == 0);
+        data.config.SetNpcOverride(npc.canonicalKey, {});
+        data.config.SetPackDisabled("Delta", true);
+        EXPECT(refresh().rows.back().subtitle == "Alpha can't load");
+        data.config.SetPackDisabled("Alpha", true);
+        const auto off = refresh();
+        EXPECT(off.attentionCount == 0 && off.rows.front().title == "Elsewhere");
+        EXPECT(off.rows.back().subtitle == "Original look (pack off)" && off.previewLookName == "Original look");
+        EXPECT(off.attentionBanner.empty());
+        EXPECT(vm.HandleCommand("activate") && vm.HandleCommand("toggleTechnical"));
+        EXPECT(std::ranges::none_of(vm.BuildSnapshot().technicalRows, [](const auto& row) { return row.label == "Error code"; }));
+        EXPECT(vm.HandleCommand("back"));
+
+        data.config.SetPackDisabled("Alpha", false);
+        EXPECT(refresh().attentionCount == 1);
+        data.config.SetNpcOverride(npc.canonicalKey, { Config::NpcOverrideMode::kVanilla, {} });
+        EXPECT(refresh().attentionCount == 0);
+        data.runtimeStages[npc.runtimeFormID] = Runtime::OverlayPlan::Stage::Disabled;
+        const auto disabled = refresh();
+        EXPECT(disabled.attentionCount == 1 && !disabled.rows.back().subtitle.contains("Alpha"));
+        npc.targetResolved = false;
+        EXPECT(refresh().attentionBanner.contains("mod isn't loaded"));
+    }
+
     void TestPackProblems()
     {
         UI::ManagerDataSource data;
@@ -1131,6 +1206,7 @@ int main()
     TestFailedAppearanceChanges();
     TestUnavailableLookIsNotVanilla();
     TestFriendlyNamesAndPlainIssues();
+    TestManagerDiagnostics();
     TestPackProblems();
     TestManagerViewModelFlow();
     TestListNavigation();

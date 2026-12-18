@@ -8,6 +8,23 @@
 
 namespace Config
 {
+    const CatalogCandidate* CatalogNpc::FailedCandidate(const ManagerConfig& config) const noexcept
+    {
+        using enum NpcOverrideMode;
+        if (effectiveOverride.mode == kVanilla || (activeCandidateIndex && effectiveOverride.mode != kPack)) return nullptr;
+
+        // A fallback can be active while the requested pack still needs attention.
+        const CatalogCandidate* first = nullptr;
+        for (const auto& candidate : candidates) {
+            if (!candidate.IsFailed() || config.IsPackDisabled(candidate.packID)) continue;
+            if (effectiveOverride.mode == kPack && Util::EqualsASCIIFolded(candidate.packID, effectiveOverride.pack)) {
+                return &candidate;
+            }
+            if (!first) first = &candidate;
+        }
+        return activeCandidateIndex ? nullptr : first;
+    }
+
     std::string DiagnosticHintForCode(
         const std::string_view a_code,
         const std::string_view a_field,
