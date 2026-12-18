@@ -1,5 +1,6 @@
 #include "Config/IdentityCatalog.h"
 #include "Config/ManagerConfig.h"
+#include "Integration/SettingsBridge.h"
 #include "Runtime/OverlayPlan.h"
 #include "UI/ManagerViewModel.h"
 
@@ -77,6 +78,46 @@ namespace
         config.SetNpcOverride("STARFIELD.ESM:059a7", {});
         EXPECT(config.GetNpcOverride("Starfield.esm:000059A7").mode == kAuto);
         EXPECT(config.GetNpcOverride("OTHER.esm:59a7").mode == kVanilla);
+    }
+
+    void TestSettingsIssues()
+    {
+        using enum Config::IssueSeverity;
+        using Integration::BuildStartupIssues;
+        const auto path = MakeTempDir("settings_issues") / "manager.json";
+        Config::IdentityCatalog catalog;
+        catalog.discoveryIssues.push_back({ .code = "package_root_missing" });
+        EXPECT(BuildStartupIssues(catalog, Config::LoadManagerConfig(path), {}).empty());
+
+        for (const auto json : { "{", R"({"schemaVersion":99})" }) {
+            std::ofstream{ path } << json;
+            const auto config = Config::LoadManagerConfig(path);
+            const auto issues = BuildStartupIssues(catalog, config, {});
+            EXPECT(issues.size() == 1);
+            if (issues.empty()) return;
+            const auto& issue = issues.front();
+            EXPECT(std::string_view(issue.id) == "manager-config" && issue.severity == kWarning);
+            EXPECT(issue.title.contains("session") && issue.impact == config.error);
+            EXPECT(std::string_view(issue.nextSteps).contains(config.unsupportedVersion ? "compatible" : "Back up"));
+        }
+
+        catalog.discoveryIssues.push_back({ .code = "missing_preset" });
+        const auto warning = BuildStartupIssues(catalog, {}, {});
+        EXPECT(warning.size() == 1 && warning.front().title == "1 pack problem" && warning.front().severity == kWarning);
+        catalog.npcs.emplace_back().candidates.emplace_back().issues.push_back({ .severity = kError, .code = "invalid_preset" });
+        const auto issues = BuildStartupIssues(catalog, Config::LoadManagerConfig(path), "Save protection unavailable");
+        EXPECT(issues.size() == 3);
+        const auto find = [&](std::string_view id) {
+            return std::ranges::find(issues, id, &Integration::StartupIssue::id);
+        };
+        const auto packs = find("scan-issues");
+        EXPECT(packs != issues.end() && packs->severity == kError && packs->title == "2 pack problems");
+        const auto runtime = find("runtime-disabled");
+        EXPECT(runtime != issues.end() && runtime->severity == kError && runtime->impact == "Save protection unavailable");
+        EXPECT(find("manager-config") != issues.end());
+
+        std::ofstream{ path } << "{}";
+        EXPECT(BuildStartupIssues({}, Config::LoadManagerConfig(path), {}).empty());
     }
 
     void TestManagerConfigParsing()
@@ -1210,6 +1251,7 @@ int main()
     TestCanonicalTargetKey();
     TestNpcOverrideKeys();
     TestManagerConfigParsing();
+    TestSettingsIssues();
     TestManagerSaveLimit();
     TestManagerConfigPersistence();
     TestPriorityAndSelection();

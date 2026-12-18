@@ -27,14 +27,6 @@ namespace
 
         if (!configLoad.CanSave()) {
             REX::WARN("[ManagerConfig] session only, leaving '{}' untouched. {}", configPath.string(), configLoad.error);
-            const auto code = configLoad.unsupportedVersion ? "manager_config_unsupported" : "manager_config_invalid";
-            scan.catalog.discoveryIssues.push_back(Config::CatalogIssue{
-                .severity = Config::IssueSeverity::kWarning,
-                .code = code,
-                .fileLabel = configPath.filename().string(),
-                .message = configLoad.error,
-                .hint = Config::DiagnosticHintForCode(code)
-            });
         }
 
         bool runtimeOperational = false;
@@ -97,7 +89,7 @@ namespace
             }
         }
 
-        Integration::PublishStartupDiagnostics(scan.catalog, runtimeOperational || (!hasAnyAssignments && !hasAnyPacks), runtimeWarning);
+        Integration::PublishStartupDiagnostics(scan.catalog, configLoad, runtimeWarning);
 
         Runtime::GetIdentityService().Initialize(
             std::move(scan),

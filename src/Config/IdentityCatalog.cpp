@@ -112,12 +112,6 @@ namespace Config
         if (a_code == "composition_disabled") {
             return "Face texture composition timed out or failed for this NPC. Restart or reload to retry.";
         }
-        if (a_code == "manager_config_unsupported") {
-            return "Use an Identity version that supports this manager.json. Changes apply only to this session.";
-        }
-        if (a_code == "manager_config_invalid") {
-            return "Check manager.json and restart Starfield. Changes apply only to this session.";
-        }
         return "Inspect this preset in Pack Maker or check OSF Identity.log for full details.";
     }
 
@@ -135,21 +129,6 @@ namespace Config
         case CandidateStatus::kUnparsed:
         default: return "Available";
         }
-    }
-
-    std::vector<CatalogIssue> IdentityCatalog::CollectAllIssues() const
-    {
-        std::vector<CatalogIssue> all;
-        all.reserve(discoveryIssues.size() + 32);
-        all.insert(all.end(), discoveryIssues.begin(), discoveryIssues.end());
-        for (const auto& npc : npcs) {
-            for (const auto& candidate : npc.candidates) {
-                for (const auto& issue : candidate.issues) {
-                    all.push_back(issue);
-                }
-            }
-        }
-        return all;
     }
 
     void RecomputeCatalogState(

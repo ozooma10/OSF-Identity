@@ -978,12 +978,12 @@ namespace UI
             snap.technicalRows.push_back({ "Folder name", pack.id });
             snap.technicalRows.push_back({ "Entries", std::format("{} total  ·  {} active  ·  {} overridden  ·  {} failed",
                 pack.totalEntries, pack.activeCount, pack.shadowedCount, pack.failedCount) });
-            for (const auto& issue : m_data.catalog.CollectAllIssues()) {
+            m_data.catalog.VisitIssues([&](const Config::CatalogIssue& issue) {
                 if (Util::EqualsASCIIFolded(issue.packID, pack.id)) {
                     snap.technicalRows.push_back({ issue.code, issue.fileLabel.empty() ? issue.message : issue.fileLabel });
-                    if (snap.technicalRows.size() >= 6) break;
                 }
-            }
+                return snap.technicalRows.size() < 6;
+            });
         }
 
         return snap;

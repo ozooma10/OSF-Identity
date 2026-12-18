@@ -2,7 +2,8 @@
 
 #include "Config/IdentityCatalog.h"
 
-#include <string_view>
+#include <string>
+#include <vector>
 
 namespace Integration
 {
@@ -15,9 +16,22 @@ namespace Integration
     // Cancels and completes any pending OSF Settings menu handoff invocation (safe from any thread).
     void CancelPendingSettingsHandoff() noexcept;
 
-    // Publishes startup scan/runtime diagnostics to OSF Settings' Mod Issues tab if connected.
+    struct StartupIssue
+    {
+        const char* id;
+        Config::IssueSeverity severity;
+        std::string title;
+        std::string impact;
+        const char* nextSteps;
+    };
+
+    [[nodiscard]] std::vector<StartupIssue> BuildStartupIssues(
+        const Config::IdentityCatalog& catalog,
+        const Config::ManagerConfigLoadResult& config,
+        const std::string& runtimeError);
+
     void PublishStartupDiagnostics(
-        const Config::IdentityCatalog& a_catalog,
-        bool a_runtimeOperational,
-        std::string_view a_runtimeError = {}) noexcept;
+        const Config::IdentityCatalog& catalog,
+        const Config::ManagerConfigLoadResult& config,
+        const std::string& runtimeError) noexcept;
 }

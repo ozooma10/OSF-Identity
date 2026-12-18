@@ -9,7 +9,7 @@
 #include "RE/U/UIMessageQueue.h"
 
 #include <atomic>
-#include <format>
+#include <exception>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -166,60 +166,34 @@ namespace Integration
     }
 
     void PublishStartupDiagnostics(
-        const Config::IdentityCatalog& a_catalog,
-        const bool a_runtimeOperational,
-        const std::string_view a_runtimeError) noexcept
+        const Config::IdentityCatalog& catalog,
+        const Config::ManagerConfigLoadResult& config,
+        const std::string& runtimeError) noexcept
     {
-        if (!g_diagnostics) {
-            return;
-        }
+        using namespace OSFSettings::API;
+        if (!g_diagnostics) return;
+
         try {
-            g_diagnostics.ClearMod(kModId);
-
-            if (!a_runtimeOperational && !a_runtimeError.empty()) {
-                const std::string detail(a_runtimeError);
-                g_diagnostics.Report(OSFSettings::API::Diagnostics::Issue{
-                    .modId = kModId,
-                    .id = "runtime-disabled",
-                    .severity = OSFSettings::API::Diagnostics::Severity::Error,
-                    .title = "OSF Identity is not running",
-                    .impact = detail.c_str(),
-                    .nextSteps = "Check OSF Identity.log for the cause."
-                });
-                return;
+            const auto issues = BuildStartupIssues(catalog, config, runtimeError);
+            if (const auto result = g_diagnostics.ClearMod(kModId); result != Status::Ok) {
+                REX::WARN("[SettingsBridge] could not clear previous issues (status {})", static_cast<unsigned>(result));
             }
-
-            const auto issues = a_catalog.CollectAllIssues();
-            std::size_t errorCount = 0;
-            std::size_t warningCount = 0;
             for (const auto& issue : issues) {
-                if (issue.code == "package_root_missing") {
-                    continue;
-                }
-                if (issue.severity == Config::IssueSeverity::kError) {
-                    ++errorCount;
-                } else {
-                    ++warningCount;
-                }
-            }
-
-            if (errorCount > 0 || warningCount > 0) {
-                const auto title = std::format("{} pack problem{}",
-                    errorCount + warningCount,
-                    (errorCount + warningCount) == 1 ? "" : "s");
-                g_diagnostics.Report(OSFSettings::API::Diagnostics::Issue{
+                const auto result = g_diagnostics.Report({
                     .modId = kModId,
-                    .id = "scan-issues",
-                    .severity = errorCount > 0
-                        ? OSFSettings::API::Diagnostics::Severity::Error
-                        : OSFSettings::API::Diagnostics::Severity::Warning,
-                    .title = title.c_str(),
-                    .impact = "Affected NPCs use the next pack or keep their original look.",
-                    .nextSteps = "Open Identity Manager and look for the packs and people marked in amber."
+                    .id = issue.id,
+                    .severity = issue.severity == Config::IssueSeverity::kError
+                        ? Diagnostics::Severity::Error : Diagnostics::Severity::Warning,
+                    .title = issue.title.c_str(),
+                    .impact = issue.impact.c_str(),
+                    .nextSteps = issue.nextSteps
                 });
+                if (result != Status::Ok) {
+                    REX::WARN("[SettingsBridge] could not report {} (status {})", issue.id, static_cast<unsigned>(result));
+                }
             }
-        } catch (...) {
-            REX::ERROR("[SettingsBridge] failed to publish diagnostics");
+        } catch (const std::exception& e) {
+            REX::ERROR("[SettingsBridge] could not publish diagnostics: {}", e.what());
         }
     }
 }

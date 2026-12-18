@@ -125,7 +125,19 @@ namespace Config
         std::vector<CatalogIssue> discoveryIssues;
         bool packsRootMissing{ false };
 
-        [[nodiscard]] std::vector<CatalogIssue> CollectAllIssues() const;
+        void VisitIssues(auto visit) const
+        {
+            for (const auto& issue : discoveryIssues) {
+                if (!visit(issue)) return;
+            }
+            for (const auto& npc : npcs) {
+                for (const auto& candidate : npc.candidates) {
+                    for (const auto& issue : candidate.issues) {
+                        if (!visit(issue)) return;
+                    }
+                }
+            }
+        }
     };
 
     [[nodiscard]] std::string DiagnosticHintForCode(
