@@ -8,13 +8,9 @@
 
 namespace RE
 {
-    class Actor;
     class IMenu;
     class MenuPaperDoll;
     class NiAVObject;
-    class TESNPC;
-    class TESObjectCELL;
-    class TESObjectREFR;
 
     namespace BSMenu3D
     {
@@ -68,11 +64,6 @@ namespace Runtime
         void DestroyDoll(RE::IMenu* a_menu, bool a_clearAttachedScenes = true);
         void UpdateCameraFraming(RE::BSMenu3D::Scene* a_scene, RE::NiAVObject* a_data3D, std::uint64_t a_nowMs);
 
-        static void CreateMenuActorThunk(RE::MenuPaperDoll* a_doll);
-        static void InitFromNpcThunk(RE::Actor* a_actor, RE::TESNPC* a_npc, std::uint8_t a_arg3);
-        static void CopyInventoryThunk(RE::MenuPaperDoll* a_doll);
-        static bool ShouldAttachRefInCellThunk(RE::TESObjectCELL* a_cell, RE::TESObjectREFR* a_refr);
-
         std::atomic<std::uint32_t> m_desiredFormID{ 0 };
         std::atomic<std::uint64_t> m_desiredRevision{ 0 };
         std::atomic<std::uint64_t> m_selectTickMs{ 0 };
@@ -91,7 +82,6 @@ namespace Runtime
         std::uint64_t m_spawnedWorldGen{ 0 };
         std::uint32_t m_failedFormID{ 0 };
         std::uint64_t m_failedRevision{ 0 };
-        std::uint8_t m_lastDollState{ 0xFF };
         bool m_sceneAttached{ false };
         std::uint64_t m_state1StartMs{ 0 };
         std::uint64_t m_state2StartMs{ 0 };
@@ -100,7 +90,6 @@ namespace Runtime
         std::uint64_t m_apparelWaitStartMs{ 0 };
         bool m_nudgedState2{ false };
         bool m_hairRecoveryAttempted{ false };
-        bool m_loggedStageReady{ false };
         RE::BSFixedString m_sceneName;
 
         // Portrait camera framing state (UI thread only)

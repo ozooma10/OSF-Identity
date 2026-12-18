@@ -1,7 +1,6 @@
 #include "NpcPreviewStage.h"
 
-#include "Util/Log.h"
-
+#include "RE/EntryPoints.h"
 #include "RE/A/Actor.h"
 #include "RE/A/ActorEquipManager.h"
 #include "RE/B/BGSDefaultObject.h"
@@ -25,10 +24,6 @@
 #include "RE/T/TESObjectARMO.h"
 #include "RE/T/TESObjectCELL.h"
 #include "RE/T/TESObjectREFR.h"
-#include "REL/ASM.h"
-#include "REL/Relocation.h"
-#include "REL/Trampoline.h"
-#include "REL/Utility.h"
 #include "REX/TScopeExit.h"
 
 #include <Windows.h>
@@ -36,12 +31,11 @@
 #undef far
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
-#include <cstring>
+#include <new>
 #include <numbers>
 #include <string>
 #include <string_view>
@@ -51,63 +45,6 @@ namespace Runtime
 {
     namespace
     {
-        // Entry detour. StolenBytes must cover whole position-independent instructions.
-        // An entry that is already a JMP5 (0xE9) or JMP6/JMP14 (0xFF 0x25) belongs to
-        // another mod (e.g. OSF Bestiary): chain to it cleanly without copying RIP-relative bytes.
-        [[nodiscard]] bool CanInstallDetour(const REL::ID a_target, const std::size_t a_stolenBytes) noexcept
-        {
-            const auto target = a_target.address();
-            if (target == 0) {
-                return false;
-            }
-            const auto* bytes = reinterpret_cast<const std::uint8_t*>(target);
-            if (bytes[0] == 0xE9 || (bytes[0] == 0xFF && bytes[1] == 0x25)) {
-                return true;
-            }
-            // Refuse to steal a relative CALL/JMP opcode at entry that cannot be relocated verbatim.
-            if (bytes[0] == 0xE8 || bytes[0] == 0xEB) {
-                return false;
-            }
-            return a_stolenBytes >= sizeof(REL::ASM::JMP5);
-        }
-
-        template <std::size_t StolenBytes, class Fn>
-        bool InstallDetour(const REL::ID a_target, Fn a_thunk, Fn& a_original)
-        {
-            static_assert(StolenBytes >= sizeof(REL::ASM::JMP5));
-            const auto target = a_target.address();
-            if (!CanInstallDetour(a_target, StolenBytes)) {
-                return false;
-            }
-            auto& trampoline = REL::GetTrampoline();
-            const auto* bytes = reinterpret_cast<const std::uint8_t*>(target);
-            if (bytes[0] == 0xE9) {
-                a_original = reinterpret_cast<Fn>(REL::ASM::JMP5::TARGET(target));
-            } else if (bytes[0] == 0xFF && bytes[1] == 0x25) {
-                std::int32_t disp = 0;
-                std::memcpy(&disp, bytes + 2, sizeof(disp));
-                const auto slotAddr = static_cast<std::uintptr_t>(
-                    static_cast<std::intptr_t>(target + 6) + static_cast<std::intptr_t>(disp));
-                std::uintptr_t chained = 0;
-                std::memcpy(&chained, reinterpret_cast<const void*>(slotAddr), sizeof(chained));
-                if (chained == 0) {
-                    return false;
-                }
-                a_original = reinterpret_cast<Fn>(chained);
-            } else {
-                constexpr std::size_t kGatewaySize = StolenBytes + sizeof(REL::ASM::JMP14);
-                auto* gateway = static_cast<std::byte*>(trampoline.allocate(kGatewaySize));
-                const REL::ASM::JMP14 jumpBack{ target + StolenBytes };
-                std::memcpy(gateway, reinterpret_cast<const void*>(target), StolenBytes);
-                std::memcpy(gateway + StolenBytes, &jumpBack, sizeof(jumpBack));
-                ::FlushInstructionCache(::GetCurrentProcess(), gateway, kGatewaySize);
-                a_original = reinterpret_cast<Fn>(gateway);
-            }
-            trampoline.write_jmp<5>(target, a_thunk);
-            ::FlushInstructionCache(::GetCurrentProcess(), reinterpret_cast<const void*>(target), sizeof(REL::ASM::JMP5));
-            return true;
-        }
-
         std::atomic<bool> g_hooksReady{ false };
 
         // MenuActor 5-bit apparel visibility mask (ActorShouldShow*_DO:
@@ -158,23 +95,12 @@ namespace Runtime
         constexpr float kMaxPitchOffset = kMaxPitchRad - kBasePitchRad;
         constexpr float kPortraitFillRatio = 1.06f;
 
-        using DollVoidFn = void (*)(RE::MenuPaperDoll*);
-        using InitFromNpcFn = void (*)(RE::Actor*, RE::TESNPC*, std::uint8_t);
-        using ShouldAttachRefFn = bool (*)(RE::TESObjectCELL*, RE::TESObjectREFR*);
-
-        DollVoidFn g_origCreateMenuActor{ nullptr };
-        DollVoidFn g_origCopyInventory{ nullptr };
-        InitFromNpcFn g_origInitFromNpc{ nullptr };
-        ShouldAttachRefFn g_origShouldAttachRefInCell{ nullptr };
-
         struct alignas(64) HookState
         {
             std::atomic<RE::Actor*> liveMenuActor{ nullptr };
             std::atomic<RE::MenuPaperDoll*> creatingDoll{ nullptr };
             std::atomic<std::uint32_t> createThreadId{ 0 };
             std::atomic<std::uint32_t> desiredApparelMask{ kApparelMaskCasualBody };
-            std::atomic<std::uint32_t> lastInvCount{ 0 };
-            std::atomic<std::uint32_t> lastWornCount{ 0 };
             RE::TESNPC* targetNpc{ nullptr };
             bool inInitFromNpc{ false };
         };
@@ -304,27 +230,6 @@ namespace Runtime
             return expected;
         }
 
-        [[nodiscard]] std::string DescribeRootChildren(RE::NiAVObject* a_root)
-        {
-            std::string out;
-            auto* node = a_root ? a_root->GetAsNiNode() : nullptr;
-            if (!node || !node->children) {
-                return out;
-            }
-            for (std::uint16_t i = 0; i < node->childrenSize; ++i) {
-                const auto* child = node->children[i];
-                if (!child) continue;
-                const char* raw = child->name.c_str();
-                const std::string_view name = (raw && *raw) ? std::string_view{ raw } : std::string_view{ "<unnamed>" };
-                if (!out.empty()) out += ", ";
-                out += name;
-                if ((child->flags & 1ull) != 0) {
-                    out += "(culled)";
-                }
-            }
-            return out;
-        }
-
         [[nodiscard]] bool FaceGenNodeHasHairGeometry(
             RE::NiAVObject* a_root,
             const std::vector<std::string>& a_expectedHairNames,
@@ -359,6 +264,192 @@ namespace Runtime
             }
             return hasHair;
         }
+
+        struct CreateMenuActor
+        {
+            static void Modified(RE::MenuPaperDoll* doll)
+            {
+                const auto* creating = g_hook.creatingDoll.load(std::memory_order_relaxed);
+                if (!creating || doll != creating) [[likely]] {
+                    Original(doll);
+                    return;
+                }
+
+                // Temporarily alias the player's base pointer in place without altering refcounts.
+                auto* player = RE::PlayerCharacter::GetSingleton();
+                if (!player || !g_hook.targetNpc) {
+                    Original(doll);
+                    return;
+                }
+                static_assert(sizeof(player->data.objectReference) == sizeof(RE::TESBoundObject*));
+                auto& baseSlot = reinterpret_cast<RE::TESBoundObject*&>(player->data.objectReference);
+                auto* savedBase = baseSlot;
+                g_hook.inInitFromNpc = false;
+                baseSlot = g_hook.targetNpc;
+                g_hook.createThreadId.store(::GetCurrentThreadId(), std::memory_order_release);
+
+                const REX::TScopeExit restoreBase{ [&]() noexcept {
+                    g_hook.createThreadId.store(0, std::memory_order_release);
+                    g_hook.inInitFromNpc = false;
+                    baseSlot = savedBase;
+                } };
+
+                Original(doll);
+            }
+
+            inline static REL::TEntryHook Original{ RE::Entry::CreateMenuActor, Modified };
+        };
+
+        struct InitFromNPC
+        {
+            static void Modified(RE::Actor* actor, RE::TESNPC* npc, const std::uint8_t flags)
+            {
+                const auto createTid = g_hook.createThreadId.load(std::memory_order_relaxed);
+                if (createTid != ::GetCurrentThreadId() || g_hook.inInitFromNpc || npc != g_hook.targetNpc) [[likely]] {
+                    Original(actor, npc, flags);
+                    return;
+                }
+
+                g_hook.inInitFromNpc = true;
+                const REX::TScopeExit clearReentry{ []() noexcept { g_hook.inInitFromNpc = false; } };
+
+                g_hook.liveMenuActor.store(actor, std::memory_order_release);
+                Original(actor, npc, flags);
+
+                if (!npc->templateItems.items.empty() && actor->ApplyObjectTemplate(nullptr, true)) {
+                    Original(actor, npc, flags);
+                }
+            }
+
+            inline static REL::TEntryHook Original{ RE::Entry::InitFromNPC, Modified };
+        };
+
+        struct ShouldAttachRef
+        {
+            static bool Modified(RE::TESObjectCELL* cell, RE::TESObjectREFR* refr)
+            {
+                const auto* liveActor = g_hook.liveMenuActor.load(std::memory_order_relaxed);
+                if (liveActor && refr == liveActor) [[unlikely]] {
+                    return true;
+                }
+                return Original(cell, refr);
+            }
+
+            inline static REL::TEntryHook Original{ RE::Entry::ShouldAttachRef, Modified };
+        };
+
+        void EquipPreviewOutfit(RE::MenuActor& actor)
+        {
+            actor.InitInventory(false, true);
+
+            if (actor.currentProcess) {
+                actor.currentProcess->DrainQueuedEquips(&actor);
+            }
+
+            auto* suitBodyKw = RE::TESForm::LookupByID<RE::BGSKeyword>(kSpacesuitBodyKeywordFormID);
+            auto* suitHelmKw = RE::TESForm::LookupByID<RE::BGSKeyword>(kSpacesuitHelmetKeywordFormID);
+            auto* helmKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("ArmorTypeHelmet");
+            auto* apparelHeadKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("ArmorTypeApparelHead");
+            auto* apparelBodyKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("ArmorTypeApparelBody");
+
+            std::vector<RE::BGSObjectInstance> headwearToUnequip;
+            bool hasBodyItem = false;
+            bool wornCasualBody = false;
+            bool wornSpacesuitBody = false;
+
+            {
+                const auto invLock = actor.inventoryList.LockRead();
+                if (const auto* list = *invLock) {
+                    for (const auto& item : list->data) {
+                        if (!item.object || !item.IsEquipped() || item.object->GetFormType() != RE::FormType::kARMO) {
+                            continue;
+                        }
+                        auto* armor = item.object->As<RE::TESObjectARMO>();
+                        if (!armor) {
+                            continue;
+                        }
+                        const auto bipedMask = armor->bipedModelData.bipedObjectSlots;
+                        const bool isSkin = (bipedMask & kSkinBipedMask) != 0 && (bipedMask & ~kSkinBipedMask) == 0;
+                        const auto has = [&](RE::BGSKeyword* keyword) { return keyword && armor->HasKeyword(keyword); };
+                        const bool isSuitBody = has(suitBodyKw);
+                        const bool isApparelBody = has(apparelBodyKw) || (bipedMask & kBodyApparelBipedMask) != 0;
+                        const bool isHeadKw = has(suitHelmKw) || has(helmKw) || has(apparelHeadKw);
+                        const bool isPureHeadwear =
+                            !isSkin && !isSuitBody && !isApparelBody &&
+                            (isHeadKw || (bipedMask & kHeadwearBipedMask) != 0);
+
+                        if (isPureHeadwear) {
+                            headwearToUnequip.push_back(RE::BGSObjectInstance::FromExisting(item.object, item.instanceData));
+                        } else {
+                            hasBodyItem = true;
+                            if (isSuitBody) {
+                                wornSpacesuitBody = true;
+                            } else if (isApparelBody) {
+                                wornCasualBody = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (auto* equipMgr = RE::ActorEquipManager::GetSingleton()) {
+                for (const auto& inst : headwearToUnequip) {
+                    equipMgr->UnequipObject(
+                        &actor,
+                        inst,
+                        nullptr,
+                        false,
+                        true,
+                        false,
+                        false,
+                        nullptr);
+                }
+            }
+
+            if (!hasBodyItem && g_hook.targetNpc) {
+                if (auto* skin = g_hook.targetNpc->GetSkin()) {
+                    actor.EquipItem(skin, false, true);
+                    if (actor.currentProcess) {
+                        actor.currentProcess->DrainQueuedEquips(&actor);
+                    }
+                }
+            }
+
+            // Let the doll apply visibility when the actor's 3D becomes available.
+            const std::uint32_t desiredMask =
+                (wornSpacesuitBody && !wornCasualBody) ? kApparelMaskSpacesuitBody : kApparelMaskCasualBody;
+            g_hook.desiredApparelMask.store(desiredMask, std::memory_order_release);
+
+            if (auto* proc = actor.currentProcess; proc && proc->middleHigh) {
+                proc->middleHigh->apparelVisibilityMask = desiredMask;
+            }
+        }
+
+        struct CopyPlayerInventory
+        {
+            static void Modified(RE::MenuPaperDoll* doll)
+            {
+                const auto createTid = g_hook.createThreadId.load(std::memory_order_relaxed);
+                if (createTid != ::GetCurrentThreadId() ||
+                    doll != g_hook.creatingDoll.load(std::memory_order_relaxed)) [[likely]] {
+                    Original(doll);
+                    return;
+                }
+
+                // A portrait uses the selected NPC's outfit instead of the player's inventory.
+                if (auto* actor = doll->menuActor) {
+                    g_hook.liveMenuActor.store(actor, std::memory_order_release);
+                    try {
+                        EquipPreviewOutfit(*actor);
+                    } catch (const std::bad_alloc& error) {
+                        REX::WARN("[NpcPreviewStage] Could not prepare portrait outfit ({})", error.what());
+                    }
+                    actor->FinalizeMenu3D(true);
+                }
+            }
+
+            inline static REL::TEntryHook Original{ RE::Entry::CopyPlayerInventory, Modified };
+        };
     }
 
     NpcPreviewStage& NpcPreviewStage::Get() noexcept
@@ -371,32 +462,14 @@ namespace Runtime
 
     void NpcPreviewStage::InstallHooks()
     {
-        // Preflight all four detour targets and trampoline space before patching any bytes
-        // so preview hooks install all-or-nothing.
-        constexpr std::size_t kRequiredTrampolineBytes = 4 * (16 + sizeof(REL::ASM::JMP14));
-        auto& trampoline = REL::GetTrampoline();
-        if (trampoline.free_size() < kRequiredTrampolineBytes ||
-            !CanInstallDetour(RE::ID::MenuPaperDoll::CreateMenuActor, 5) ||
-            !CanInstallDetour(RE::ID::MenuPaperDoll::CopyPlayerInventory, 5) ||
-            !CanInstallDetour(RE::ID::Actor::InitFromNPC, 5) ||
-            !CanInstallDetour(RE::ID::TESObjectCELL::ShouldAttachRef, 7)) {
-            REX::WARN("[NpcPreviewStage] 3D portrait preview unavailable (trampoline free={} or unsupported hook prologue)",
-                trampoline.free_size());
-            g_hooksReady.store(false, std::memory_order_release);
+        const auto result = REL::InstallEntryHooks(CreateMenuActor::Original, CopyPlayerInventory::Original,
+            InitFromNPC::Original, ShouldAttachRef::Original);
+        g_hooksReady.store(result.has_value(), std::memory_order_release);
+        if (!result) {
+            REX::WARN("[NpcPreviewStage] 3D portrait disabled at ID {} ({})", result.error().site.id(), result.error().reason);
             return;
         }
-
-        const bool ok =
-            InstallDetour<5>(RE::ID::MenuPaperDoll::CreateMenuActor, &NpcPreviewStage::CreateMenuActorThunk, g_origCreateMenuActor) &&
-            InstallDetour<5>(RE::ID::MenuPaperDoll::CopyPlayerInventory, &NpcPreviewStage::CopyInventoryThunk, g_origCopyInventory) &&
-            InstallDetour<5>(RE::ID::Actor::InitFromNPC, &NpcPreviewStage::InitFromNpcThunk, g_origInitFromNpc) &&
-            InstallDetour<7>(RE::ID::TESObjectCELL::ShouldAttachRef, &NpcPreviewStage::ShouldAttachRefInCellThunk, g_origShouldAttachRefInCell);
-        g_hooksReady.store(ok, std::memory_order_release);
-        if (ok) {
-            REX::INFO("[NpcPreviewStage] live 3D NPC portrait stage ready");
-        } else {
-            REX::WARN("[NpcPreviewStage] 3D portrait hook installation failed; preview disabled");
-        }
+        REX::INFO("[NpcPreviewStage] live 3D NPC portrait stage ready");
     }
 
     void NpcPreviewStage::OnWorldReset() noexcept
@@ -407,183 +480,6 @@ namespace Runtime
     void NpcPreviewStage::OnWorldLoadState(const bool a_loading) noexcept
     {
         m_worldLoading.store(a_loading, std::memory_order_release);
-    }
-
-    void NpcPreviewStage::CreateMenuActorThunk(RE::MenuPaperDoll* a_doll)
-    {
-        const auto* creating = g_hook.creatingDoll.load(std::memory_order_relaxed);
-        if (!creating || a_doll != creating) [[likely]] {
-            g_origCreateMenuActor(a_doll);
-            return;
-        }
-
-        // Temporarily alias the player's base pointer in place without altering refcounts.
-        auto* player = RE::PlayerCharacter::GetSingleton();
-        if (!player || !g_hook.targetNpc) {
-            g_origCreateMenuActor(a_doll);
-            return;
-        }
-        static_assert(sizeof(player->data.objectReference) == sizeof(RE::TESBoundObject*));
-        auto& baseSlot = reinterpret_cast<RE::TESBoundObject*&>(player->data.objectReference);
-        auto* savedBase = baseSlot;
-        g_hook.inInitFromNpc = false;
-        baseSlot = g_hook.targetNpc;
-        g_hook.createThreadId.store(::GetCurrentThreadId(), std::memory_order_release);
-
-        const REX::TScopeExit restoreBase{ [&]() noexcept {
-            g_hook.createThreadId.store(0, std::memory_order_release);
-            g_hook.inInitFromNpc = false;
-            baseSlot = savedBase;
-        } };
-
-        g_origCreateMenuActor(a_doll);
-    }
-
-    void NpcPreviewStage::InitFromNpcThunk(RE::Actor* a_actor, RE::TESNPC* a_npc, const std::uint8_t a_arg3)
-    {
-        const auto createTid = g_hook.createThreadId.load(std::memory_order_relaxed);
-        if (createTid != ::GetCurrentThreadId() || g_hook.inInitFromNpc || a_npc != g_hook.targetNpc) [[likely]] {
-            g_origInitFromNpc(a_actor, a_npc, a_arg3);
-            return;
-        }
-
-        g_hook.inInitFromNpc = true;
-        const REX::TScopeExit clearReentry{ []() noexcept { g_hook.inInitFromNpc = false; } };
-
-        g_hook.liveMenuActor.store(a_actor, std::memory_order_release);
-        g_origInitFromNpc(a_actor, a_npc, a_arg3);
-
-        if (!a_npc->templateItems.items.empty()) {
-            if (a_actor->ApplyObjectTemplate(nullptr, true)) {
-                g_origInitFromNpc(a_actor, a_npc, a_arg3);
-            }
-        }
-    }
-
-    bool NpcPreviewStage::ShouldAttachRefInCellThunk(RE::TESObjectCELL* a_cell, RE::TESObjectREFR* a_refr)
-    {
-        const auto* liveActor = g_hook.liveMenuActor.load(std::memory_order_relaxed);
-        if (liveActor && a_refr == liveActor) [[unlikely]] {
-            return true;
-        }
-        return g_origShouldAttachRefInCell(a_cell, a_refr);
-    }
-
-    void NpcPreviewStage::CopyInventoryThunk(RE::MenuPaperDoll* a_doll)
-    {
-        const auto createTid = g_hook.createThreadId.load(std::memory_order_relaxed);
-        if (createTid != ::GetCurrentThreadId() ||
-            a_doll != g_hook.creatingDoll.load(std::memory_order_relaxed)) [[likely]] {
-            g_origCopyInventory(a_doll);
-            return;
-        }
-
-        auto* menuActor = a_doll->menuActor;
-        if (!menuActor) {
-            return;
-        }
-        g_hook.liveMenuActor.store(menuActor, std::memory_order_release);
-
-        // Initialize the MenuActor's inventory from its target TESNPC's default/sleep outfit
-        // (natively resolving LVLI leveled lists and OMODs via Actor::InitInventory), then strip
-        // pure headwear/helmets so face and hair remain unobstructed, and fall back to body skin
-        // if the NPC has no body outfit.
-        menuActor->InitInventory(false, true);
-
-        if (menuActor->currentProcess) {
-            menuActor->currentProcess->DrainQueuedEquips(menuActor);
-        }
-
-        auto* suitBodyKw = RE::TESForm::LookupByID<RE::BGSKeyword>(kSpacesuitBodyKeywordFormID);
-        auto* suitHelmKw = RE::TESForm::LookupByID<RE::BGSKeyword>(kSpacesuitHelmetKeywordFormID);
-        auto* helmKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("ArmorTypeHelmet");
-        auto* apparelHeadKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("ArmorTypeApparelHead");
-        auto* apparelBodyKw = RE::TESForm::LookupByEditorID<RE::BGSKeyword>("ArmorTypeApparelBody");
-
-        std::vector<RE::BGSObjectInstance> headwearToUnequip;
-        std::size_t totalItems = 0;
-        std::size_t wornBodyItems = 0;
-        bool wornCasualBody = false;
-        bool wornSpacesuitBody = false;
-
-        {
-            const auto invLock = menuActor->inventoryList.LockRead();
-            if (const auto* list = *invLock) {
-                totalItems = list->data.size();
-                for (const auto& item : list->data) {
-                    if (!item.object || !item.IsEquipped() || item.object->GetFormType() != RE::FormType::kARMO) {
-                        continue;
-                    }
-                    auto* armor = item.object->As<RE::TESObjectARMO>();
-                    if (!armor) {
-                        continue;
-                    }
-                    const auto bipedMask = armor->bipedModelData.bipedObjectSlots;
-                    const bool isSkin = (bipedMask & kSkinBipedMask) != 0 && (bipedMask & ~kSkinBipedMask) == 0;
-                    const auto has = [&](RE::BGSKeyword* a_keyword) { return a_keyword && armor->HasKeyword(a_keyword); };
-                    const bool isSuitBody = has(suitBodyKw);
-                    const bool isApparelBody = has(apparelBodyKw) || (bipedMask & kBodyApparelBipedMask) != 0;
-                    const bool isHeadKw = has(suitHelmKw) || has(helmKw) || has(apparelHeadKw);
-                    const bool isPureHeadwear =
-                        !isSkin && !isSuitBody && !isApparelBody &&
-                        (isHeadKw || (bipedMask & kHeadwearBipedMask) != 0);
-
-                    if (isPureHeadwear) {
-                        headwearToUnequip.push_back(RE::BGSObjectInstance::FromExisting(item.object, item.instanceData));
-                    } else {
-                        ++wornBodyItems;
-                        if (isSuitBody) {
-                            wornSpacesuitBody = true;
-                        } else if (isApparelBody) {
-                            wornCasualBody = true;
-                        }
-                    }
-                }
-            }
-        }
-
-        if (auto* equipMgr = RE::ActorEquipManager::GetSingleton()) {
-            for (const auto& inst : headwearToUnequip) {
-                equipMgr->UnequipObject(
-                    menuActor,
-                    inst,
-                    nullptr,
-                    false,
-                    true,
-                    false,
-                    false,
-                    nullptr);
-            }
-        }
-
-        if (wornBodyItems == 0 && g_hook.targetNpc) {
-            if (auto* skin = g_hook.targetNpc->GetSkin()) {
-                menuActor->EquipItem(skin, false, true);
-                if (menuActor->currentProcess) {
-                    menuActor->currentProcess->DrainQueuedEquips(menuActor);
-                }
-                ++wornBodyItems;
-            }
-        }
-
-        // Choose the 5-bit apparel visibility mask: show casual body apparel (0x08) by
-        // default, or spacesuit + pack (0x05) when the NPC only wears a spacesuit. Leave
-        // MenuActor::visibleApparelMask at 0 so MenuPaperDoll::Update executes
-        // ApplyApparelVisibility once data3D exists in state 3.
-        const std::uint32_t desiredMask =
-            (wornSpacesuitBody && !wornCasualBody) ? kApparelMaskSpacesuitBody : kApparelMaskCasualBody;
-        g_hook.desiredApparelMask.store(desiredMask, std::memory_order_release);
-        g_hook.lastInvCount.store(static_cast<std::uint32_t>(totalItems), std::memory_order_release);
-        g_hook.lastWornCount.store(static_cast<std::uint32_t>(wornBodyItems), std::memory_order_release);
-
-        if (auto* proc = menuActor->currentProcess; proc && proc->middleHigh) {
-            proc->middleHigh->apparelVisibilityMask = desiredMask;
-        }
-
-        IDENTITY_DEBUG("[NpcPreviewStage] MenuActor outfit init: inv={} wornBody={} strippedHead={} mask=0x{:02X}",
-            totalItems, wornBodyItems, headwearToUnequip.size(), desiredMask);
-
-        menuActor->FinalizeMenu3D(true);
     }
 
     void NpcPreviewStage::SelectNpc(const std::uint32_t a_npcFormID, const bool a_forceReload)
@@ -663,7 +559,6 @@ namespace Runtime
         g_hook.targetNpc = nullptr;
         m_spawnedFormID = 0;
         m_spawnedWorldGen = 0;
-        m_lastDollState = 0xFF;
         m_state1StartMs = 0;
         m_state2StartMs = 0;
         m_state2Data3DStartMs = 0;
@@ -671,10 +566,7 @@ namespace Runtime
         m_apparelWaitStartMs = 0;
         m_nudgedState2 = false;
         m_hairRecoveryAttempted = false;
-        m_loggedStageReady = false;
         g_hook.desiredApparelMask.store(kApparelMaskCasualBody, std::memory_order_release);
-        g_hook.lastInvCount.store(0, std::memory_order_release);
-        g_hook.lastWornCount.store(0, std::memory_order_release);
         m_capturedDefaultCam = false;
         m_hasLatchedAnchor = false;
         m_cameraApplied = false;
@@ -721,7 +613,6 @@ namespace Runtime
         m_spawnedRevision = m_desiredRevision.load(std::memory_order_acquire);
         m_spawnedWorldGen = m_worldGeneration.load(std::memory_order_acquire);
         m_failedFormID = 0;
-        m_lastDollState = 0xFF;
         m_sceneAttached = false;
         m_attachedMenu = a_menu;
         m_state1StartMs = 0;
@@ -731,10 +622,7 @@ namespace Runtime
         m_apparelWaitStartMs = 0;
         m_nudgedState2 = false;
         m_hairRecoveryAttempted = false;
-        m_loggedStageReady = false;
         g_hook.desiredApparelMask.store(kApparelMaskCasualBody, std::memory_order_release);
-        g_hook.lastInvCount.store(0, std::memory_order_release);
-        g_hook.lastWornCount.store(0, std::memory_order_release);
         m_capturedDefaultCam = false;
         m_hasLatchedAnchor = false;
         m_cameraApplied = false;
@@ -1036,9 +924,7 @@ namespace Runtime
             doll->Update();
         }
 
-        const auto postState = doll->state;
-        m_lastDollState = postState;
-        if (postState == 3) {
+        if (doll->state == 3) {
             auto* scene = doll->scene.ptr;
             auto* menuActor = doll->menuActor;
             auto data3D = GetRefData3D(menuActor);
@@ -1064,24 +950,6 @@ namespace Runtime
                 m_attachedMenu = a_menu;
                 m_state3StartMs = nowMs;
                 m_stageState.store(PreviewStageState::kReady, std::memory_order_release);
-            }
-            if (!m_loggedStageReady && menuActor && data3D) {
-                m_loggedStageReady = true;
-                const auto visMask = menuActor->visibleApparelMask;
-                const auto reqMask = menuActor->requestedApparelMask;
-                std::uint32_t cachedMask = 0;
-                if (auto* proc = menuActor->currentProcess; proc && proc->middleHigh) {
-                    cachedMask = proc->middleHigh->apparelVisibilityMask;
-                }
-                const auto rootChildren = DescribeRootChildren(data3D.get());
-                REX::INFO("[NpcPreviewStage] stage ready: npc=0x{:08X} inv={} worn={} mask=0x{:02X}/0x{:02X}/0x{:02X} root=[{}]",
-                    m_spawnedFormID,
-                    g_hook.lastInvCount.load(std::memory_order_relaxed),
-                    g_hook.lastWornCount.load(std::memory_order_relaxed),
-                    visMask,
-                    reqMask,
-                    cachedMask,
-                    rootChildren);
             }
             if (!m_hairRecoveryAttempted &&
                 nowMs - m_state3StartMs >= kHairCheckDelayMs &&
