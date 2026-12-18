@@ -4,7 +4,7 @@
 #include "Config/ManagerConfig.h"
 #include "Config/PackScanner.h"
 #include "Config/PreparedAssignment.h"
-#include "OverlayPlan.h"
+#include "ServiceSnapshot.h"
 
 #include <expected>
 #include <cstddef>
@@ -16,23 +16,9 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace Runtime
 {
-    struct ServiceSnapshot
-    {
-        Config::IdentityCatalog catalog;
-        Config::ManagerConfig config;
-        std::unordered_map<std::uint32_t, OverlayPlan::Stage> runtimeStages;
-        std::unordered_map<std::uint32_t, AppearanceError> failures;
-        std::unordered_set<std::uint32_t> nearbyBases;
-        std::unordered_set<std::uint32_t> pendingReconcileBases;
-        std::size_t pendingLiveChanges{ 0 };
-        bool runtimeOperational{ false };
-        std::string statusBanner;
-    };
-
     class IdentityService
     {
     public:
@@ -45,7 +31,7 @@ namespace Runtime
 
         [[nodiscard]] bool IsInitialized() const noexcept;
         void OnWorldReset() noexcept;
-        [[nodiscard]] ServiceSnapshot Snapshot(const std::unordered_set<std::uint32_t>& nearbyBases) const;
+        [[nodiscard]] ServiceSnapshot Snapshot() const;
 
         bool TogglePackEnabled(std::string_view packID);
         bool MovePack(std::string_view packID, int delta);

@@ -76,9 +76,10 @@ namespace Runtime
         m_edited = false;
     }
 
-    ServiceSnapshot IdentityService::Snapshot(const std::unordered_set<std::uint32_t>& nearbyBases) const
+    ServiceSnapshot IdentityService::Snapshot() const
     {
         ServiceSnapshot snap{};
+        snap.nearbyBases = GetOverlayRuntime().SnapshotNearbyConfiguredBases();
         {
             const std::scoped_lock lock{ m_mutex };
             snap.catalog = m_catalog;
@@ -93,7 +94,6 @@ namespace Runtime
             }
         }
         GetOverlayRuntime().SnapshotLiveState(snap);
-        snap.nearbyBases = nearbyBases;
         return snap;
     }
 

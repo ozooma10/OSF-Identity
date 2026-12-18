@@ -1,16 +1,12 @@
 #pragma once
 
-#include "Config/IdentityCatalog.h"
-#include "Config/ManagerConfig.h"
-#include "Runtime/OverlayPlan.h"
+#include "Runtime/ServiceSnapshot.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace UI
@@ -83,7 +79,6 @@ namespace UI
         std::size_t peopleCount{ 0 };
         std::size_t packCount{ 0 };
         std::size_t attentionCount{ 0 };
-        std::size_t nearbyCount{ 0 };
 
         // List view window (used when mode == kList)
         std::size_t flatTotal{ 0 };
@@ -98,7 +93,6 @@ namespace UI
         std::string backLabel;
         std::string detailTitle;
         std::string detailSubtitle;
-        StatusKind detailSubtitleKind{ StatusKind::kMuted };
         std::string attentionBanner; // Why the selected or open entry can't load, in plain English
         std::string feedbackBanner;  // Why the last action failed, or a startup problem
         bool feedbackIsError{ false };
@@ -119,26 +113,13 @@ namespace UI
         bool previewHasAvmPending{ false };
     };
 
-    struct ManagerDataSource
-    {
-        Config::IdentityCatalog catalog;
-        Config::ManagerConfig config;
-        std::unordered_map<std::uint32_t, Runtime::OverlayPlan::Stage> runtimeStages;
-        std::unordered_map<std::uint32_t, Runtime::AppearanceError> failures;
-        std::unordered_set<std::uint32_t> nearbyBases;
-        std::unordered_set<std::uint32_t> pendingReconcileBases;
-        std::size_t pendingLiveChanges{ 0 };
-        bool runtimeOperational{ true };
-        std::string statusBanner;
-    };
-
     struct ManagerCallbacks
     {
         std::function<bool(std::string_view packID)> togglePack;
         std::function<bool(std::string_view packID, int delta)> movePack;
         std::function<bool()> resetPackOrder;
         std::function<bool(std::string_view canonicalKey, const Config::NpcOverride& override)> setNpcOverride;
-        std::function<ManagerDataSource()> refreshData;
+        std::function<Runtime::ServiceSnapshot()> refreshData;
     };
 
     class ManagerViewModel
@@ -150,7 +131,7 @@ namespace UI
 
         explicit ManagerViewModel(ManagerCallbacks callbacks = {});
 
-        void SetData(ManagerDataSource data);
+        void SetData(Runtime::ServiceSnapshot data);
         void Refresh();
         [[nodiscard]] std::size_t DataRevision() const noexcept { return m_dataRevision; }
         void PreviewFailed(std::uint32_t id, Runtime::AppearanceError error);
@@ -200,7 +181,7 @@ namespace UI
         bool ExecuteChoice();
 
         ManagerCallbacks m_callbacks;
-        ManagerDataSource m_data;
+        Runtime::ServiceSnapshot m_data;
         std::size_t m_dataRevision{};
         ManagerTab m_tab{ ManagerTab::kPeople };
         ViewMode m_mode{ ViewMode::kList };
@@ -208,7 +189,6 @@ namespace UI
 
         std::vector<ListItem> m_items;
         std::size_t m_attentionCount{};
-        std::size_t m_nearbyCount{};
         std::size_t m_selectedItem{ 0 };
         std::size_t m_flatOffset{ 0 };
 

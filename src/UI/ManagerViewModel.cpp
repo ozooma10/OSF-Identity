@@ -44,7 +44,7 @@ namespace UI
             }
         };
 
-        NpcProblem ProblemFor(const Config::CatalogNpc& npc, const ManagerDataSource& data)
+        NpcProblem ProblemFor(const Config::CatalogNpc& npc, const Runtime::ServiceSnapshot& data)
         {
             if (!npc.targetResolved) return { .reason = "This character's mod isn't loaded." };
             const auto stage = data.runtimeStages.find(npc.runtimeFormID);
@@ -227,7 +227,7 @@ namespace UI
         : m_callbacks(std::move(callbacks))
     {}
 
-    void ManagerViewModel::SetData(ManagerDataSource data)
+    void ManagerViewModel::SetData(Runtime::ServiceSnapshot data)
     {
         // A priority change can reorder packs or move a person into another group.
         const auto key = m_items.empty() ? std::string{} : ItemKey(m_items[m_selectedItem]);
@@ -288,16 +288,13 @@ namespace UI
     {
         m_items.clear();
         m_attentionCount = 0;
-        m_nearbyCount = 0;
         std::vector<std::size_t> attention;
         std::vector<std::size_t> nearby;
         std::vector<std::size_t> elsewhere;
         for (std::size_t i = 0; i < m_data.catalog.npcs.size(); ++i) {
             const auto& npc = m_data.catalog.npcs[i];
             const bool problem = ProblemFor(npc, m_data).NeedsAttention();
-            const bool close = npc.targetResolved && m_data.nearbyBases.contains(npc.runtimeFormID);
             if (problem) ++m_attentionCount;
-            if (close) ++m_nearbyCount;
             if (m_tab != ManagerTab::kPeople) continue;
             if (!m_packFilter.empty()) {
                 const auto inPack = [&](const auto& candidate) { return Util::EqualsASCIIFolded(candidate.packID, m_packFilter); };
@@ -305,7 +302,7 @@ namespace UI
             }
 
             if (problem) attention.push_back(i);
-            else if (close) nearby.push_back(i);
+            else if (npc.targetResolved && m_data.nearbyBases.contains(npc.runtimeFormID)) nearby.push_back(i);
             else elsewhere.push_back(i);
         }
 
@@ -729,7 +726,6 @@ namespace UI
         snap.showTechnical = m_showTechnical;
 
         snap.attentionCount = m_attentionCount;
-        snap.nearbyCount = m_nearbyCount;
 
         if (!m_feedback.empty()) {
             snap.feedbackBanner = m_feedback;
@@ -918,14 +914,11 @@ namespace UI
             snap.detailTitle = npc.displayName;
             if (problem.NeedsAttention()) {
                 snap.detailSubtitle = "Needs attention";
-                snap.detailSubtitleKind = StatusKind::kWarning;
                 snap.attentionBanner = problem.Description();
             } else if (nearby) {
                 snap.detailSubtitle = "Nearby";
-                snap.detailSubtitleKind = StatusKind::kActive;
             } else {
                 snap.detailSubtitle = "Elsewhere";
-                snap.detailSubtitleKind = StatusKind::kMuted;
             }
 
             snap.choicesHeading = npc.targetResolved ? "Look" : "Details";
@@ -971,7 +964,6 @@ namespace UI
             snap.detailTitle = FriendlyDisplayName(pack.id);
             snap.detailSubtitle = std::format("Priority #{} of {}  ·  {}", pack.priorityIndex + 1, m_data.catalog.packs.size(),
                 pack.enabled ? std::format("{} active", pack.activeCount) : "Turned off");
-            snap.detailSubtitleKind = pack.enabled ? StatusKind::kMuted : StatusKind::kWarning;
 
             snap.attentionBanner = PackProblem(pack);
 

@@ -26,41 +26,22 @@ namespace UI
 {
     namespace
     {
-        ManagerDataSource CaptureDataSource()
-        {
-            const auto nearby = Runtime::GetOverlayRuntime().SnapshotNearbyConfiguredBases();
-            auto snap = Runtime::GetIdentityService().Snapshot(nearby);
-            return ManagerDataSource{
-                .catalog = std::move(snap.catalog),
-                .config = std::move(snap.config),
-                .runtimeStages = std::move(snap.runtimeStages),
-                .failures = std::move(snap.failures),
-                .nearbyBases = std::move(snap.nearbyBases),
-                .pendingReconcileBases = std::move(snap.pendingReconcileBases),
-                .pendingLiveChanges = snap.pendingLiveChanges,
-                .runtimeOperational = snap.runtimeOperational,
-                .statusBanner = std::move(snap.statusBanner)
-            };
-        }
-
         ManagerCallbacks MakeServiceCallbacks()
         {
             return ManagerCallbacks{
-                .togglePack = [](std::string_view a_packID) {
-                    return Runtime::GetIdentityService().TogglePackEnabled(a_packID);
+                .togglePack = [](std::string_view packID) {
+                    return Runtime::GetIdentityService().TogglePackEnabled(packID);
                 },
-                .movePack = [](std::string_view a_packID, int a_delta) {
-                    return Runtime::GetIdentityService().MovePack(a_packID, a_delta);
+                .movePack = [](std::string_view packID, int delta) {
+                    return Runtime::GetIdentityService().MovePack(packID, delta);
                 },
                 .resetPackOrder = []() {
                     return Runtime::GetIdentityService().ResetPackOrder();
                 },
-                .setNpcOverride = [](std::string_view a_key, const Config::NpcOverride& a_override) {
-                    return Runtime::GetIdentityService().SetNpcOverride(a_key, a_override);
+                .setNpcOverride = [](std::string_view key, const Config::NpcOverride& choice) {
+                    return Runtime::GetIdentityService().SetNpcOverride(key, choice);
                 },
-                .refreshData = []() {
-                    return CaptureDataSource();
-                }
+                .refreshData = [] { return Runtime::GetIdentityService().Snapshot(); }
             };
         }
 
@@ -383,7 +364,6 @@ namespace UI
                     setText(out, "backLabel", snap.backLabel);
                     setText(out, "detailTitle", snap.detailTitle);
                     setText(out, "detailSubtitle", snap.detailSubtitle);
-                    out.SetMember("detailSubtitleKind", Value(double(static_cast<std::uint8_t>(snap.detailSubtitleKind))));
                     setText(out, "attentionBanner", snap.attentionBanner);
                     setText(out, "feedbackBanner", snap.feedbackBanner);
                     out.SetMember("feedbackError", Value(snap.feedbackIsError));
@@ -480,7 +460,7 @@ namespace UI
                         .nextTab = BoundKeyName("RShoulder"),
                         .details = BoundKeyName("YButton")
                     };
-                    m_viewModel.SetData(CaptureDataSource());
+                    m_viewModel.Refresh();
                     initialPreview = m_viewModel.PreviewNpcFormID();
                 }
                 SyncAndSelectPreview(initialPreview);

@@ -511,7 +511,7 @@ namespace
         EXPECT(npc.activeCandidateIndex && npc.candidates[*npc.activeCandidateIndex].packID == "B");
 
         UI::ManagerViewModel vm;
-        UI::ManagerDataSource data;
+        Runtime::ServiceSnapshot data;
         data.catalog = catalog;
         data.pendingReconcileBases.insert(npc.runtimeFormID);
         vm.SetData(data);
@@ -554,7 +554,7 @@ namespace
 
     void TestManagerDiagnostics()
     {
-        UI::ManagerDataSource data;
+        Runtime::ServiceSnapshot data;
         auto& npc = data.catalog.npcs.emplace_back();
         npc.canonicalKey = "Starfield.esm:00005983";
         npc.runtimeFormID = 0x5983;
@@ -629,7 +629,7 @@ namespace
 
     void TestPackProblems()
     {
-        UI::ManagerDataSource data;
+        Runtime::ServiceSnapshot data;
         auto& catalog = data.catalog;
         catalog.packs.push_back({ .id = "Example" });
         catalog.discoveryIssues.push_back({ .code = "invalid_reference", .packID = "Example" });
@@ -753,7 +753,7 @@ namespace
         std::size_t pendingChanges = 0;
         const auto buildData = [&]() {
             Config::RecomputeCatalogState(catalog, cfg);
-            UI::ManagerDataSource ds{};
+            Runtime::ServiceSnapshot ds{};
             ds.catalog = catalog;
             ds.config = cfg;
             ds.nearbyBases.insert(0x00005983);
@@ -794,7 +794,6 @@ namespace
         EXPECT(snap.packCount == 3);
         EXPECT(snap.peopleCount == 3);
         EXPECT(snap.attentionCount == 1);
-        EXPECT(snap.nearbyCount == 1);
         EXPECT(snap.selectableCount == 3);
         EXPECT(snap.rows.size() == 6); // 3 section headers + 3 people
         EXPECT(snap.rows[0].isHeader && snap.rows[0].title == "Needs attention");
@@ -960,7 +959,7 @@ namespace
 
     void TestChoiceFeedback()
     {
-        UI::ManagerDataSource data;
+        Runtime::ServiceSnapshot data;
         data.statusBanner = "Session only.";
         auto& catalog = data.catalog;
         catalog.packs = { { .id = "Alpha" }, { .id = "Beta" } };
@@ -1024,7 +1023,7 @@ namespace
 
     void TestListNavigation()
     {
-        UI::ManagerDataSource data;
+        Runtime::ServiceSnapshot data;
         for (std::uint32_t id = 1; id <= 26; ++id) {
             auto& npc = data.catalog.npcs.emplace_back();
             npc.canonicalKey = Config::CanonicalTargetKey("Starfield.esm", id);
@@ -1141,7 +1140,7 @@ namespace
 
         const auto buildData = [&]() {
             Config::RecomputeCatalogState(catalog, cfg);
-            UI::ManagerDataSource ds{};
+            Runtime::ServiceSnapshot ds{};
             ds.catalog = catalog;
             ds.config = cfg;
             ds.runtimeStages.emplace(0x00005983, Runtime::OverlayPlan::Stage::Ready);
