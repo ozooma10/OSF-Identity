@@ -20,25 +20,21 @@ namespace
 
         const auto configPath = Config::DefaultManagerConfigPath();
         auto configLoad = Config::LoadManagerConfig(configPath);
-        const bool configWritable = !configLoad.unsupportedVersion;
-        if (configLoad.existed && !configLoad.loaded) {
-            REX::WARN("[ManagerConfig] could not load '{}': {}", configPath.string(), configLoad.error);
-        }
-
         auto scan = Config::RunScanWithCatalog(
             Config::DefaultPacksDirectory(),
             Config::DefaultChargenPresetsDirectory(),
             configLoad.config);
 
-        if (configLoad.unsupportedVersion) {
+        if (!configLoad.CanSave()) {
+            REX::WARN("[ManagerConfig] session only, leaving '{}' untouched. {}", configPath.string(), configLoad.error);
+            const auto code = configLoad.unsupportedVersion ? "manager_config_unsupported" : "manager_config_invalid";
             scan.catalog.discoveryIssues.push_back(Config::CatalogIssue{
                 .severity = Config::IssueSeverity::kWarning,
-                .code = "manager_config_unsupported",
+                .code = code,
                 .fileLabel = configPath.filename().string(),
                 .message = configLoad.error,
-                .hint = Config::DiagnosticHintForCode("manager_config_unsupported")
+                .hint = Config::DiagnosticHintForCode(code)
             });
-            Config::RecomputeCatalogState(scan.catalog, configLoad.config);
         }
 
         bool runtimeOperational = false;
@@ -105,9 +101,8 @@ namespace
 
         Runtime::GetIdentityService().Initialize(
             std::move(scan),
-            std::move(configLoad.config),
+            std::move(configLoad),
             configPath,
-            configWritable,
             runtimeOperational,
             std::move(runtimeWarning));
     }

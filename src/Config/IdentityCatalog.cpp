@@ -96,7 +96,10 @@ namespace Config
             return "Face texture composition timed out or failed for this NPC. Restart or reload to retry.";
         }
         if (a_code == "manager_config_unsupported") {
-            return "manager.json was written by a newer version of OSF Identity and was left untouched.";
+            return "Use an Identity version that supports this manager.json. Changes apply only to this session.";
+        }
+        if (a_code == "manager_config_invalid") {
+            return "Check manager.json and restart Starfield. Changes apply only to this session.";
         }
         return "Inspect this preset in Pack Maker or check OSF Identity.log for full details.";
     }

@@ -12,6 +12,8 @@ User pack order, disabled packs, and per-NPC look overrides are stored separatel
 Documents/My Games/Starfield/SFSE/OSFIdentity/manager.json
 ```
 
+If the manager says **Session only**, you can still switch looks. Identity leaves the file untouched. Check the warning in the log, then exit Starfield and back up the file before repairing it. For an unsupported version, use a compatible build. For a read error, check file permissions and close any app locking the file. Restart Starfield to load the settings again.
+
 You can also drop `OSF Identity.log` into the **Log Inspector** tab of the [web Pack Maker](https://ozooma10.github.io/OSF-Identity/). It explains which presets were skipped and how to fix them.
 
 Packs are scanned once during startup. Fully exit and restart Starfield after installing, removing, renaming, or changing a pack.

@@ -12,6 +12,10 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef _WIN32
+#include <Windows.h>
+#endif
+
 namespace
 {
     int g_failures = 0;
@@ -61,6 +65,20 @@ namespace
         const auto dir = MakeTempDir("persistence");
         const auto path = dir / "manager.json";
 
+        const auto firstRun = Config::LoadManagerConfig(path);
+        EXPECT(firstRun.CanSave() && firstRun.config.Empty());
+        EXPECT(!Config::LoadManagerConfig({}).CanSave());
+        EXPECT(!Config::LoadManagerConfig(dir).CanSave());
+
+        const auto broken = dir / "broken.json";
+        for (const auto* json : { "", R"({"schemaVersion":1,"packOrder":["Pack_A")" }) {
+            std::ofstream{ broken, std::ios::binary } << json;
+            const auto result = Config::LoadManagerConfig(broken);
+            EXPECT(!result.CanSave() && !result.unsupportedVersion);
+            EXPECT(result.error.contains("manager.json"));
+        }
+        std::filesystem::remove(broken);
+
         Config::ManagerConfig cfg{};
         cfg.packOrder = { "Pack_B", "Pack_A", "pack_b" };
         cfg.SetPackDisabled("Pack_C", true);
@@ -72,6 +90,16 @@ namespace
         std::string err;
         EXPECT(Config::SaveManagerConfigAtomic(path, cfg, err));
         EXPECT(err.empty());
+
+#ifdef _WIN32
+        const auto locked = ::CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        EXPECT(locked != INVALID_HANDLE_VALUE);
+        if (locked != INVALID_HANDLE_VALUE) {
+            const auto blocked = Config::LoadManagerConfig(path);
+            EXPECT(!blocked.CanSave() && !blocked.unsupportedVersion);
+            ::CloseHandle(locked);
+        }
+#endif
 
         // Confirm no stray temporary files remain after atomic replace.
         std::size_t fileCount = 0;
@@ -85,7 +113,7 @@ namespace
         EXPECT(emptyCfg.GetNpcOverride("Starfield.esm:00005983").mode == Config::NpcOverrideMode::kAuto);
 
         const auto loaded = Config::LoadManagerConfig(path);
-        EXPECT(loaded.existed && loaded.loaded && !loaded.unsupportedVersion);
+        EXPECT(loaded.CanSave());
         EXPECT(loaded.config.packOrder.size() == 2);
         EXPECT(loaded.config.packOrder[0] == "Pack_B");
         EXPECT(loaded.config.packOrder[1] == "Pack_A");
@@ -102,7 +130,7 @@ namespace
             out << R"({"schemaVersion": 99, "packOrder": []})";
         }
         const auto futureRes = Config::LoadManagerConfig(futurePath);
-        EXPECT(futureRes.existed && !futureRes.loaded && futureRes.unsupportedVersion);
+        EXPECT(!futureRes.CanSave() && futureRes.unsupportedVersion);
 
         const auto futureBreakingPath = dir / "future_breaking.json";
         {
@@ -110,7 +138,7 @@ namespace
             out << R"({"schemaVersion": 2, "packOrder": [{"id": "Pack_A"}], "npcOverrides": [1, 2, 3]})";
         }
         const auto futureBreakingRes = Config::LoadManagerConfig(futureBreakingPath);
-        EXPECT(futureBreakingRes.existed && !futureBreakingRes.loaded && futureBreakingRes.unsupportedVersion);
+        EXPECT(!futureBreakingRes.CanSave() && futureBreakingRes.unsupportedVersion);
 
         // Async coalesced writer must flush the latest config cleanly.
         const auto asyncPath = dir / "async_manager.json";
@@ -124,7 +152,7 @@ namespace
             EXPECT(writer.LastError().empty());
         }
         const auto asyncLoaded = Config::LoadManagerConfig(asyncPath);
-        EXPECT(asyncLoaded.loaded);
+        EXPECT(asyncLoaded.CanSave());
         EXPECT(!asyncLoaded.config.IsPackDisabled("Pack_C"));
         EXPECT(asyncLoaded.config.IsPackDisabled("Pack_A"));
 
@@ -139,7 +167,7 @@ namespace
             }
         }
         const auto burstLoaded = Config::LoadManagerConfig(burstPath);
-        EXPECT(burstLoaded.loaded);
+        EXPECT(burstLoaded.CanSave());
         EXPECT(burstLoaded.config.packOrder.size() == 1);
         EXPECT(burstLoaded.config.packOrder[0] == "Pack_15");
 

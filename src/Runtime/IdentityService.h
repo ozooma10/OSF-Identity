@@ -30,7 +30,6 @@ namespace Runtime
         std::unordered_set<std::uint32_t> pendingReconcileBases;
         std::size_t pendingLiveChanges{ 0 };
         bool runtimeOperational{ false };
-        bool configWritable{ true };
         std::string statusBanner;
     };
 
@@ -39,9 +38,8 @@ namespace Runtime
     public:
         void Initialize(
             Config::ScanResult scan,
-            Config::ManagerConfig config,
+            Config::ManagerConfigLoadResult configLoad,
             std::filesystem::path configPath,
-            bool configWritable,
             bool runtimeOperational,
             std::string runtimeWarning = {});
 
@@ -74,8 +72,7 @@ namespace Runtime
         bool m_edited{};
         bool m_initialized{ false };
         bool m_runtimeOperational{ false };
-        bool m_configWritable{ true };
-        std::string m_runtimeWarning;
+        std::string m_statusBanner;
         Config::IdentityCatalog m_catalog;
         Config::ManagerConfig m_config;
         std::unordered_map<std::string, std::shared_ptr<const Config::AppearancePreset>> m_parsedPresetCache;

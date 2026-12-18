@@ -71,15 +71,14 @@ namespace Config
     struct ManagerConfigLoadResult
     {
         ManagerConfig config;
-        bool existed{ false };
-        bool loaded{ false };
         bool unsupportedVersion{ false };
         std::string error;
+
+        [[nodiscard]] bool CanSave() const noexcept { return error.empty(); }
     };
 
-    [[nodiscard]] bool ParseManagerConfig(std::string_view a_json, ManagerConfig& a_out, bool& a_unsupportedVersion, std::string& a_error);
     [[nodiscard]] std::string SerializeManagerConfig(const ManagerConfig& a_config);
-    [[nodiscard]] ManagerConfigLoadResult LoadManagerConfig(const std::filesystem::path& a_path);
+    [[nodiscard]] ManagerConfigLoadResult LoadManagerConfig(const std::filesystem::path& path);
     [[nodiscard]] bool SaveManagerConfigAtomic(const std::filesystem::path& a_path, const ManagerConfig& a_config, std::string& a_error);
 
     class AsyncManagerConfigWriter

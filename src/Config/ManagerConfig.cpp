@@ -330,70 +330,43 @@ namespace Config
         return packOrder.empty() && disabledPacks.empty() && npcOverrides.empty();
     }
 
-    bool ParseManagerConfig(
-        const std::string_view a_json,
-        ManagerConfig& a_out,
-        bool& a_unsupportedVersion,
-        std::string& a_error)
-    {
-        a_unsupportedVersion = false;
-        a_error.clear();
-
-        if (a_json.size() > kMaxManagerConfigBytes) {
-            a_error = "manager config exceeds maximum size";
-            return false;
-        }
-
-        // Probe schemaVersion before strict field parsing so a future schema version
-        // with incompatible field shapes is still flagged unsupportedVersion and
-        // preserved read-only rather than overwritten.
-        SchemaVersionProbe probe{};
-        if (!glz::read<kReadOpts>(probe, a_json) &&
-            probe.schemaVersion.has_value() &&
-            *probe.schemaVersion != static_cast<std::int64_t>(kManagerConfigSchemaVersion)) {
-            a_unsupportedVersion = true;
-            a_error = std::format("unsupported manager.json schemaVersion {}", *probe.schemaVersion);
-            return false;
-        }
-
-        SerializedManagerConfig raw{};
-        const auto ec = glz::read<kReadOpts>(raw, a_json);
-        if (ec) {
-            a_error = glz::format_error(ec, a_json);
-            return false;
-        }
-
-        if (raw.schemaVersion != static_cast<std::int64_t>(kManagerConfigSchemaVersion)) {
-            a_unsupportedVersion = true;
-            a_error = std::format("unsupported manager.json schemaVersion {}", raw.schemaVersion);
-            return false;
-        }
-
-        ManagerConfig parsed{};
-        parsed.packOrder = std::move(raw.packOrder);
-        DeduplicateStrings(parsed.packOrder);
-
-        parsed.disabledPacks = std::move(raw.disabledPacks);
-        DeduplicateStrings(parsed.disabledPacks);
-
-        for (const auto& [key, entry] : raw.npcOverrides) {
-            Target target{};
-            if (!ParseCanonicalTargetKey(key, target)) {
-                continue;
-            }
-            if (Util::EqualsASCIIFolded(entry.mode, "vanilla")) {
-                parsed.SetNpcOverride(target, NpcOverride{ NpcOverrideMode::kVanilla, {} });
-            } else if (Util::EqualsASCIIFolded(entry.mode, "pack") && entry.pack && !entry.pack->empty()) {
-                parsed.SetNpcOverride(target, NpcOverride{ NpcOverrideMode::kPack, *entry.pack });
-            }
-        }
-
-        a_out = std::move(parsed);
-        return true;
-    }
-
     namespace
     {
+        ManagerConfigLoadResult ParseManagerConfig(const std::string_view json)
+        {
+            // A future version can change the types of fields we know.
+            SchemaVersionProbe probe{};
+            if (!glz::read<kReadOpts>(probe, json) && probe.schemaVersion && *probe.schemaVersion != kManagerConfigSchemaVersion) {
+                return { .unsupportedVersion = true, .error = std::format("Unsupported manager.json schemaVersion {}.", *probe.schemaVersion) };
+            }
+
+            SerializedManagerConfig raw{};
+            if (const auto ec = glz::read<kReadOpts>(raw, json)) {
+                return { .error = std::format("Invalid manager.json at byte {}.", ec.count) };
+            }
+
+            ManagerConfig parsed{};
+            parsed.packOrder = std::move(raw.packOrder);
+            DeduplicateStrings(parsed.packOrder);
+
+            parsed.disabledPacks = std::move(raw.disabledPacks);
+            DeduplicateStrings(parsed.disabledPacks);
+
+            for (const auto& [key, entry] : raw.npcOverrides) {
+                Target target{};
+                if (!ParseCanonicalTargetKey(key, target)) {
+                    continue;
+                }
+                if (Util::EqualsASCIIFolded(entry.mode, "vanilla")) {
+                    parsed.SetNpcOverride(target, NpcOverride{ NpcOverrideMode::kVanilla, {} });
+                } else if (Util::EqualsASCIIFolded(entry.mode, "pack") && entry.pack && !entry.pack->empty()) {
+                    parsed.SetNpcOverride(target, NpcOverride{ NpcOverrideMode::kPack, *entry.pack });
+                }
+            }
+
+            return { .config = std::move(parsed) };
+        }
+
         bool SerializeManagerConfigChecked(const ManagerConfig& a_config, std::string& a_out, std::string& a_error)
         {
             SerializedManagerConfig raw{};
@@ -430,50 +403,41 @@ namespace Config
         return buffer;
     }
 
-    ManagerConfigLoadResult LoadManagerConfig(const std::filesystem::path& a_path)
+    ManagerConfigLoadResult LoadManagerConfig(const std::filesystem::path& path)
     {
-        ManagerConfigLoadResult result{};
-        if (a_path.empty()) {
-            return result;
+        if (path.empty()) {
+            return { .error = "Manager config path is unavailable." };
         }
 
         std::error_code ec;
-        if (!std::filesystem::exists(a_path, ec) || ec) {
-            return result;
+        const auto status = std::filesystem::symlink_status(path, ec);
+        if (status.type() == std::filesystem::file_type::not_found) {
+            return {};
         }
-        result.existed = true;
-
-        const auto size = std::filesystem::file_size(a_path, ec);
-        if (ec || size > kMaxManagerConfigBytes) {
-            result.error = ec ? ec.message() : "manager config file is too large";
-            return result;
+        if (ec || !std::filesystem::is_regular_file(status)) {
+            return { .error = ec ? "Cannot inspect manager.json. " + ec.message() : "Expected a regular manager.json file." };
         }
 
-        std::ifstream stream{ a_path, std::ios::binary };
-        if (!stream.is_open()) {
-            result.error = "could not open manager config file";
-            return result;
+        std::ifstream stream{ path, std::ios::binary | std::ios::ate };
+        if (!stream) {
+            return { .error = "Cannot open manager.json." };
+        }
+        const std::streamoff size = stream.tellg();
+        if (size < 0 || !stream.seekg(0)) {
+            return { .error = "Cannot read manager.json." };
+        }
+        if (static_cast<std::uintmax_t>(size) > kMaxManagerConfigBytes) {
+            return { .error = "manager.json exceeds 4 MiB." };
         }
 
         std::string text(static_cast<std::size_t>(size), '\0');
-        if (size > 0) {
-            stream.read(text.data(), static_cast<std::streamsize>(size));
-            if (stream.bad()) {
-                result.error = "could not read manager config file";
-                return result;
-            }
-            text.resize(static_cast<std::size_t>(stream.gcount()));
+        if (!stream.read(text.data(), size) || stream.peek() != std::char_traits<char>::eof() || stream.bad()) {
+            return { .error = "Incomplete read of manager.json." };
         }
 
-        if (text.size() >= 3 &&
-            static_cast<unsigned char>(text[0]) == 0xEF &&
-            static_cast<unsigned char>(text[1]) == 0xBB &&
-            static_cast<unsigned char>(text[2]) == 0xBF) {
-            text.erase(0, 3);
-        }
-
-        result.loaded = ParseManagerConfig(text, result.config, result.unsupportedVersion, result.error);
-        return result;
+        std::string_view json = text;
+        if (json.starts_with("\xEF\xBB\xBF")) json.remove_prefix(3);
+        return ParseManagerConfig(json);
     }
 
     bool SaveManagerConfigAtomic(

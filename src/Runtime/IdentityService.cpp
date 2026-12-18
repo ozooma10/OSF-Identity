@@ -26,18 +26,16 @@ namespace Runtime
 
     void IdentityService::Initialize(
         Config::ScanResult scan,
-        Config::ManagerConfig config,
+        Config::ManagerConfigLoadResult configLoad,
         std::filesystem::path configPath,
-        const bool configWritable,
         const bool runtimeOperational,
         std::string runtimeWarning)
     {
         const std::scoped_lock lock{ m_mutex };
         m_catalog = std::move(scan.catalog);
-        m_config = std::move(config);
-        m_configWritable = configWritable;
+        m_config = std::move(configLoad.config);
         m_runtimeOperational = runtimeOperational;
-        m_runtimeWarning = std::move(runtimeWarning);
+        m_statusBanner = std::move(runtimeWarning);
         m_parsedPresetCache.clear();
         m_preparedCache.clear();
 
@@ -53,8 +51,11 @@ namespace Runtime
         }
 
         m_writer.reset();
-        if (m_configWritable && !configPath.empty()) {
+        if (configLoad.CanSave()) {
             m_writer = std::make_shared<Config::AsyncManagerConfigWriter>(std::move(configPath));
+        } else {
+            if (!m_statusBanner.empty()) m_statusBanner += " ";
+            m_statusBanner += "Session only. " + configLoad.error;
         }
 
         m_initialized = true;
@@ -83,9 +84,8 @@ namespace Runtime
             snap.catalog = m_catalog;
             snap.config = m_config;
             snap.runtimeOperational = m_runtimeOperational && GetOverlayRuntime().IsArmed();
-            snap.configWritable = m_configWritable;
-            if (!m_runtimeWarning.empty()) {
-                snap.statusBanner = m_runtimeWarning;
+            if (!m_statusBanner.empty()) {
+                snap.statusBanner = m_statusBanner;
             } else if (m_writer) {
                 if (const auto err = m_writer->LastError(); !err.empty()) {
                     snap.statusBanner = "Couldn't save manager.json: " + err;
@@ -170,7 +170,7 @@ namespace Runtime
     void IdentityService::PersistConfigLocked()
     {
         m_edited = true;
-        if (m_writer && m_configWritable) {
+        if (m_writer) {
             m_writer->ScheduleSave(m_config);
         }
     }
