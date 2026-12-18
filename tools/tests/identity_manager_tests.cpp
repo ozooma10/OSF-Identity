@@ -117,6 +117,45 @@ namespace
         std::filesystem::remove_all(dir);
     }
 
+    void TestManagerSaveLimit()
+    {
+        constexpr std::size_t kLimit = 4 * 1024 * 1024;
+        const auto dir = MakeTempDir("size");
+        const auto path = dir / "manager.json";
+        const auto bytes = [&] {
+            std::ifstream stream{ path, std::ios::binary };
+            return std::string{ std::istreambuf_iterator<char>{ stream }, {} };
+        };
+        Config::ManagerConfig config;
+        config.disabledPacks = { "X" };
+        std::string error;
+        EXPECT(Config::SaveManagerConfigAtomic(path, config, error));
+        config.disabledPacks.front().append(kLimit - std::filesystem::file_size(path), 'X');
+        EXPECT(Config::SaveManagerConfigAtomic(path, config, error));
+        const auto original = bytes();
+        EXPECT(original.size() == kLimit && original.back() == '\n');
+        const auto loaded = Config::LoadManagerConfig(path);
+        EXPECT(loaded.CanSave() && loaded.config == config);
+
+        {
+            Config::AsyncManagerConfigWriter writer{ path };
+            config.disabledPacks.front() += 'X';
+            writer.ScheduleSave(std::move(config));
+            writer.Flush();
+            EXPECT(writer.LastError().contains("4 MiB"));
+            EXPECT(bytes() == original);
+            for (const auto& file : std::filesystem::directory_iterator(dir)) EXPECT(file.path() == path);
+
+            writer.ScheduleSave({ .disabledPacks = { "Retry" } });
+            writer.Flush();
+            EXPECT(writer.LastError().empty());
+            EXPECT(Config::LoadManagerConfig(path).config.IsPackDisabled("Retry"));
+        }
+        std::ofstream{ path, std::ios::binary | std::ios::app } << std::string(kLimit, ' ');
+        EXPECT(!Config::LoadManagerConfig(path).CanSave());
+        std::filesystem::remove_all(dir);
+    }
+
     void TestManagerConfigPersistence()
     {
         const auto dir = MakeTempDir("persistence");
@@ -918,6 +957,7 @@ int main()
     TestCanonicalTargetKey();
     TestNpcOverrideKeys();
     TestManagerConfigParsing();
+    TestManagerSaveLimit();
     TestManagerConfigPersistence();
     TestPriorityAndSelection();
     TestOverlayPlanLiveTransitionsAndMenuSuspend();

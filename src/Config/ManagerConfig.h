@@ -81,7 +81,6 @@ namespace Config
         [[nodiscard]] bool CanSave() const noexcept { return error.empty(); }
     };
 
-    [[nodiscard]] std::string SerializeManagerConfig(const ManagerConfig& config);
     [[nodiscard]] ManagerConfigLoadResult LoadManagerConfig(const std::filesystem::path& path);
     [[nodiscard]] bool SaveManagerConfigAtomic(const std::filesystem::path& path, const ManagerConfig& config, std::string& error);
 

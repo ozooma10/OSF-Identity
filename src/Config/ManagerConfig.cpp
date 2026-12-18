@@ -7,9 +7,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <expected>
 #include <format>
 #include <fstream>
-#include <limits>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -43,9 +43,9 @@ namespace Config::ManagerSchema
     struct SerializedManagerConfig
     {
         std::int64_t schemaVersion{ kManagerConfigSchemaVersion };
-        std::vector<std::string> packOrder;
-        std::vector<std::string> disabledPacks;
-        std::map<std::string, SerializedNpcOverride> npcOverrides;
+        std::span<const std::string> packOrder;
+        std::span<const std::string> disabledPacks;
+        std::map<std::string_view, SerializedNpcOverride> npcOverrides;
     };
 }
 
@@ -366,12 +366,9 @@ namespace Config
             return result;
         }
 
-        bool SerializeManagerConfigChecked(const ManagerConfig& config, std::string& out, std::string& error)
+        std::expected<std::string, std::string> SerializeManagerConfig(const ManagerConfig& config)
         {
-            SerializedManagerConfig raw{};
-            raw.schemaVersion = kManagerConfigSchemaVersion;
-            raw.packOrder = config.packOrder;
-            raw.disabledPacks = config.disabledPacks;
+            SerializedManagerConfig raw{ .packOrder = config.packOrder, .disabledPacks = config.disabledPacks };
             for (const auto& [key, entry] : config.npcOverrides) {
                 if (entry.mode == NpcOverrideMode::kVanilla) {
                     raw.npcOverrides.emplace(key, SerializedNpcOverride{ "vanilla", std::nullopt });
@@ -380,26 +377,16 @@ namespace Config
                 }
             }
 
-            out.clear();
-            const auto ec = glz::write<kWriteOpts>(raw, out);
-            if (ec) {
-                out.clear();
-                error = "could not serialize manager config";
-                return false;
+            std::string json;
+            if (glz::write<kWriteOpts>(raw, json)) {
+                return std::unexpected("Could not serialize manager.json.");
             }
-            out.push_back('\n');
-            return true;
+            json.push_back('\n');
+            if (json.size() > kMaxManagerConfigBytes) {
+                return std::unexpected("Settings exceed 4 MiB. Reduce the number of saved choices.");
+            }
+            return json;
         }
-    }
-
-    std::string SerializeManagerConfig(const ManagerConfig& config)
-    {
-        std::string buffer;
-        std::string error;
-        if (!SerializeManagerConfigChecked(config, buffer, error)) {
-            return {};
-        }
-        return buffer;
     }
 
     ManagerConfigLoadResult LoadManagerConfig(const std::filesystem::path& path)
@@ -451,6 +438,11 @@ namespace Config
         }
 
         std::error_code ec;
+        const auto json = SerializeManagerConfig(config);
+        if (!json) {
+            error = json.error();
+            return false;
+        }
         if (path.has_parent_path()) {
             std::filesystem::create_directories(path.parent_path(), ec);
             if (ec) {
@@ -459,10 +451,6 @@ namespace Config
             }
         }
 
-        std::string json;
-        if (!SerializeManagerConfigChecked(config, json, error)) {
-            return false;
-        }
         const auto tempPath = MakeTempPath(path);
         {
             std::ofstream stream{ tempPath, std::ios::binary | std::ios::trunc };
@@ -470,10 +458,9 @@ namespace Config
                 error = "could not open temporary manager config file";
                 return false;
             }
-            stream.write(json.data(), static_cast<std::streamsize>(json.size()));
-            stream.flush();
-            if (!stream.good()) {
-                stream.close();
+            stream.write(json->data(), static_cast<std::streamsize>(json->size()));
+            stream.close();
+            if (!stream) {
                 std::filesystem::remove(tempPath, ec);
                 error = "could not write temporary manager config file";
                 return false;
