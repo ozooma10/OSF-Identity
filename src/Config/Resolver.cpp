@@ -409,53 +409,44 @@ namespace Config
             a_result.avmReferencesComplete = ok && a_result.avmLayers.size() == a_preset.postBlendLayers.size();
         }
 
-        void ResolveColorReferences(ResolvedAppearanceDependencies& a_result, const AppearancePreset& a_preset)
+        void ResolveColorReferences(ResolvedAppearanceDependencies& result, const AppearancePreset& preset)
         {
-            const auto& hairCategory = RE::BSFaceDB::GetHairColorCategory();
-            const auto& facialHairCategory = RE::BSFaceDB::GetFacialHairColorCategory();
-            const auto& teethCategory = RE::BSFaceDB::GetTeethCategory();
-            const auto& jewelryCategory = RE::BSFaceDB::GetJewelryColorCategory();
-            const auto& eyeCategory = RE::BSFaceDB::GetEyeColorCategory();
-
-            bool ok = true;
-            const auto checkSimple = [&](const std::string_view a_field, const std::string& a_atom, const std::uint32_t a_storeIndex, const RE::BSFixedString& a_category) {
-                if (a_atom.empty()) {
-                    return;
-                }
-                RE::BSFixedString candidate{ a_atom };
-                if (RE::BSFaceDB::FindSimpleColorIndex(a_storeIndex, a_category, candidate) == 0xFFFFFFFF) {
-                    ok = false;
-                    AddIssue(a_result, std::string{ a_field }, a_atom, "color_catalog_atom_not_found", "name is absent from the engine FaceDB AVMD catalog");
-                }
+            using enum RE::BGSHeadPart::HeadPartType;
+            const auto issuesBefore = result.issues.size();
+            const auto partAt = [&](RE::BGSHeadPart::HeadPartType type) -> const RE::BGSHeadPart* {
+                const auto index = static_cast<std::size_t>(type);
+                return index < result.uniqueHeadParts.size() ? result.uniqueHeadParts[index] : nullptr;
             };
-            const auto checkMapped = [&](const std::string_view a_field, const std::string& a_atom, const RE::BGSHeadPart* a_part, const RE::BSFixedString* a_primary, const bool a_useHeadPartMask) {
-                if (a_atom.empty()) {
-                    return;
-                }
-                if (!a_part) {
-                    // Producer exports can retain a color for an absent optional headpart. The value is inert once that slot is removed; an explicitly requested headpart that failed resolution is already fatal through its headpart issue.
-                    return;
-                }
-                RE::BSFixedString candidate{ a_atom };
-                const auto& first = a_useHeadPartMask ? a_part->colorMapping : *a_primary;
-                const auto& second = a_useHeadPartMask ? a_part->mask : a_part->colorMapping;
-                if (RE::BSFaceDB::FindMappedColorIndex(first, second, candidate) == 0xFFFFFFFF) {
-                    ok = false;
-                    AddIssue(a_result, std::string{ a_field }, a_atom, "color_catalog_atom_not_found", "name is absent from the selected headpart's FaceDB AVMD palette");
+            const auto checkMapped = [&](const char* field, const std::string& atom,
+                                         const RE::BSFixedString& primary, const RE::BSFixedString& secondary) {
+                if (atom.empty()) return;
+                if (RE::BSFaceDB::FindMappedColorIndex(primary, secondary, RE::BSFixedString{ atom }) == 0xFFFFFFFF) {
+                    AddIssue(result, field, atom, "color_catalog_atom_not_found", "name is absent from the selected headpart's FaceDB AVMD palette");
                 }
             };
 
-            const auto partAt = [&](const std::size_t a_index) -> const RE::BGSHeadPart* {
-                return a_index < a_result.uniqueHeadParts.size() ? a_result.uniqueHeadParts[a_index] : nullptr;
-            };
-            checkMapped("HairColor", a_preset.hairColor, partAt(3), std::addressof(hairCategory), false);
-            checkMapped("FacialHairColor", a_preset.facialHairColor, partAt(4), std::addressof(facialHairCategory), false);
-            checkMapped("BrowHairColor", a_preset.browHairColor, partAt(6), nullptr, true);
-            checkSimple("EyeColor", a_preset.eyeColor, 1, eyeCategory);
-            checkSimple("JewelryColor", a_preset.jewelryColor, 3, jewelryCategory);
-            checkSimple("TeethCustomization", a_preset.teethCustomization, 1, teethCategory);
+            // Exports may retain an inert color for an absent optional head part.
+            if (const auto* hair = partAt(kHair)) {
+                checkMapped("HairColor", preset.hairColor, RE::BSFaceDB::GetHairColorCategory(), hair->colorMapping);
+            }
+            if (const auto* beard = partAt(kFacialHair)) {
+                checkMapped("FacialHairColor", preset.facialHairColor, RE::BSFaceDB::GetFacialHairColorCategory(), beard->colorMapping);
+            }
+            if (const auto* brows = partAt(kEyebrows)) {
+                checkMapped("BrowHairColor", preset.browHairColor, brows->colorMapping, brows->mask);
+            }
 
-            a_result.colorReferencesComplete = ok;
+            const auto checkSimple = [&](const char* field, const std::string& atom,
+                                         std::uint32_t storeIndex, const RE::BSFixedString& category) {
+                if (atom.empty()) return;
+                if (RE::BSFaceDB::FindSimpleColorIndex(storeIndex, category, RE::BSFixedString{ atom }) == 0xFFFFFFFF) {
+                    AddIssue(result, field, atom, "color_catalog_atom_not_found", "name is absent from the engine FaceDB AVMD catalog");
+                }
+            };
+            checkSimple("EyeColor", preset.eyeColor, 1, RE::BSFaceDB::GetEyeColorCategory());
+            checkSimple("JewelryColor", preset.jewelryColor, 3, RE::BSFaceDB::GetJewelryColorCategory());
+            checkSimple("TeethCustomization", preset.teethCustomization, 1, RE::BSFaceDB::GetTeethCategory());
+            result.colorReferencesComplete = result.issues.size() == issuesBefore;
         }
     }
 

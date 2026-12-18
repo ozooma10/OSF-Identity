@@ -37,7 +37,10 @@ reopen, Sarah's unchanged record, orbit, zoom and resumed gameplay.
 Sarah falls back from a malformed file in 00Problems to the companion pack.
 The scanner must skip her broken file in zzUnread. Andreja's duplicate files
 in 00Problems include a missing reference. The Packs banner must report just
-one failed look. The runner captures six portrait frames and the Packs tab.
+one failed look. Sarah also has higher priority presets with a missing group,
+conflicting decimal IDs and invalid hair and eye colors. The log must identify both
+bad palettes and ignore the color of her absent beard. The probe checks her
+fallback appearance. The runner captures six portrait frames and the Packs tab.
 Review those frames and all steps in portrait.log alongside the two confirmed writes in
 OSF Identity.log. A ready portrait alone cannot establish which look was
 applied. The runner isolates manager.json and restores its prior state after exit.

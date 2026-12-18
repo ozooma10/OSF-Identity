@@ -7,6 +7,24 @@ function Add-IdentitySelectionConflicts([string]$PacksRoot) {
     # Andreja's duplicate contributes file diagnostics but no failed looks.
     Copy-Item -LiteralPath "$PacksRoot\osf.identity-companion-smoke\Starfield.esm\000059A7.npc" -Destination $first
     Set-Content -LiteralPath "$first\59A7.ref" -Value 'OSFMissingAndrejaFixture.npc' -Encoding ascii
+
+    # Each higher-priority Sarah preset must fail before the companion look is applied.
+    foreach ($name in '01NoGroup','02Alias','03Palette') {
+        $null = New-Item -ItemType Directory -Path "$PacksRoot\$name\Starfield.esm" -Force
+    }
+    $ck = Get-Content -LiteralPath "$PacksRoot\osf.identity-companion-smoke\Starfield.esm\00005983.npc" -Raw | ConvertFrom-Json
+    $slider = $ck.FacialBoneRegionDataA[0].SlidersA[0]
+    $group = $slider.GroupName
+    $slider.GroupName = ''
+    $ck | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$PacksRoot\01NoGroup\Starfield.esm\5983.npc" -Encoding ascii
+    $json = Get-Content -LiteralPath "$PSScriptRoot\..\..\fixtures\osf-identity\Packs\osf.identity-chargen-smoke\Starfield.esm\00005638.json" -Raw
+    $json.Replace('"2": 0.1', '"02": 0.5, "2": 0.1') | Set-Content -LiteralPath "$PacksRoot\02Alias\Starfield.esm\5983.json" -Encoding ascii
+
+    $slider.GroupName = $group
+    $ck.HairColor = 'MissingHairColor'
+    $ck.EyeColor = 'MissingEyeColor'
+    $ck.FacialHairColor = 'AbsentBeardColor'
+    $ck | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$PacksRoot\03Palette\Starfield.esm\5983.npc" -Encoding ascii
 }
 
 # The private probe invokes the manager and reads fresh NPCs on the native drain.
@@ -145,6 +163,12 @@ function Invoke-IdentityManagerSwitch {
     Assert-Test ($identityLog -match 'preset issue: .*00Problems' -and $identityLog -notmatch 'preset issue: .*zzUnread' -and
         $identityLog -match "pack='zzUnread'.*reason=alphabetical" -and
         $identityLog.Contains('preset selection overview: 2 winning, 1 unevaluated')) 'Sarah fell back without reading the shadowed file'
+    Assert-Test ($identityLog -match 'preset issue: 01NoGroup.*missing_slider_group' -and
+        $identityLog -match 'preset issue: 02Alias.*duplicate_numeric_id') 'Rejected missing groups and conflicting IDs at parse time'
+    $colors = [regex]::Matches($identityLog, "preset rejected: preset='03Palette.*code='color_catalog_atom_not_found'")
+    Assert-Test ($colors.Count -eq 2 -and $colors.Value -match "field='HairColor' value='MissingHairColor'" -and
+        $colors.Value -match "field='EyeColor' value='MissingEyeColor'") 'Checked hair and eye palettes and skipped the absent beard'
+    Assert-Test ($before[0] -match '00005983 .*layers=9 hair=\[Blonde\] skin=2') 'Applied the valid fallback to Sarah' $before
     $writes = [regex]::Matches($identityLog, "live switched base=0x000059A7 to pack='([^']+)'")
     Assert-Test ($writes.Count -eq 2 -and $writes[0].Groups[1].Value -eq 'vanilla' -and
         $writes[1].Groups[1].Value -eq 'osf.identity-companion-smoke') 'Only the two committed choices reached the drain'
