@@ -45,6 +45,15 @@ Review those frames and all steps in portrait.log alongside the two confirmed wr
 OSF Identity.log. A ready portrait alone cannot establish which look was
 applied. The runner isolates manager.json and restores its prior state after exit.
 
+Run one preferences case per launch. For example, pass
+`-ScriptArgs @('-ManagerSwitch','-ManagerConfigCase','Partial')`.
+The default `Missing` and `Healthy` cases read the saved choices after both
+commits. `Healthy` also checks that an uninstalled pack keeps its pin.
+`Truncated`, `Future`, `Locked`, `Partial` and `Conflict` require a specific
+session-only warning and unchanged file hashes through both edits and reopen.
+`Locked` releases the startup lock before the first edit. `Partial` also
+requires the valid pack order to decide Sarah's fallback.
+
 | Fresh session | Save loaded | Expected observation |
 | --- | --- | --- |
 | Baseline | Pinned seed | Framework absent. Summon the companions and mark one generated clone at scale 1.25. Save this setup. |

@@ -27,8 +27,66 @@ function Add-IdentitySelectionConflicts([string]$PacksRoot) {
     $ck | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath "$PacksRoot\03Palette\Starfield.esm\5983.npc" -Encoding ascii
 }
 
+# Called only after Stash-IdentityManagerConfig has isolated the user's preferences.
+function New-IdentityManagerFixture([string]$Case) {
+    $path = Assert-ChildPath $script:GameDocuments (Join-Path $script:GameDocuments 'SFSE\OSFIdentity\manager.json')
+    $fixture = @{ path=$path; case=$Case; warning=''; reason='alphabetical'; lock=$null }
+    $json = switch ($Case) {
+        Missing   { return $fixture }
+        Healthy   { '{"schemaVersion":1,"disabledPacks":["KeepMe"],"npcOverrides":{"Absent.esm:123":{"mode":"pack","pack":"Uninstalled"}}}' }
+        Truncated {
+            $fixture.warning = 'Invalid manager.json at byte'
+            '{"schemaVersion":1,"packOrder":['
+        }
+        Locked {
+            $fixture.warning = 'Cannot open manager.json.'
+            '{"schemaVersion":1,"disabledPacks":["KeepMe"]}'
+        }
+        Future {
+            $fixture.warning = 'Unsupported manager.json schemaVersion 99.'
+            '{"schemaVersion":99,"packOrder":[{"name":"KeepMe"}]}'
+        }
+        Partial {
+            $fixture.warning = 'Invalid mode or pack for Absent.esm:00000123.'
+            $fixture.reason = 'priority'
+            '{"schemaVersion":1,"packOrder":["00Problems","01NoGroup","02Alias","03Palette","osf.identity-companion-smoke"],"npcOverrides":{"Absent.esm:123":{"mode":"pack"}}}'
+        }
+        Conflict {
+            $fixture.warning = 'Duplicate override for Starfield.esm:000059A7.'
+            '{"schemaVersion":1,"npcOverrides":{"Starfield.esm:59a7":{"mode":"vanilla"},"STARFIELD.ESM:000059A7":{"mode":"pack","pack":"Uninstalled"}}}'
+        }
+        default { throw "[blocked] Unknown manager fixture $Case" }
+    }
+    $null = [IO.Directory]::CreateDirectory((Split-Path $path))
+    $stream = [IO.File]::Open($path, [IO.FileMode]::CreateNew)
+    try { $stream.Write([Text.Encoding]::UTF8.GetBytes($json)) } finally { $stream.Dispose() }
+    $fixture.hash = (Get-FileHash -LiteralPath $path).Hash
+    if ($Case -eq 'Locked') {
+        $fixture.lock = [IO.File]::Open($path, 'Open', 'Read', 'None')
+    }
+    return $fixture
+}
+
 # The private probe invokes the manager and reads fresh NPCs on the native drain.
-function Invoke-IdentityManagerSwitch {
+function Invoke-IdentityManagerSwitch($Fixture) {
+    # Release the startup lock before editing. A stray writer would now succeed.
+    if ($Fixture.lock) { $Fixture.lock.Dispose() }
+    $feedback = if ($Fixture.warning) { [regex]::Escape('Session only. ' + $Fixture.warning) } else { '' }
+    if ($Fixture.case -eq 'Truncated') { $feedback += ' \d+\.' }
+    function Assert-ManagerFile([string]$Mode) {
+        $hash = (Get-FileHash -LiteralPath $Fixture.path).Hash
+        if ($Fixture.warning) {
+            Assert-Test ($hash -ceq $Fixture.hash) "Preserved $($Fixture.case) manager.json after $Mode" $hash
+            return
+        }
+        $prefs = Get-Content -LiteralPath $Fixture.path -Raw | ConvertFrom-Json -AsHashtable
+        $choice = $prefs.npcOverrides['Starfield.esm:000059A7']
+        Assert-Test ($choice.mode -eq $Mode -and ($Mode -eq 'vanilla' -or $choice.pack -eq 'osf.identity-companion-smoke')) "Saved $Mode to manager.json" $prefs
+        if ($Fixture.case -eq 'Healthy') {
+            Assert-Test ($prefs.disabledPacks -contains 'KeepMe' -and
+                $prefs.npcOverrides['Absent.esm:00000123'].pack -eq 'Uninstalled') 'Preserved absent pack preferences' $prefs
+        }
+    }
     $gameProc = Get-OwnedGame
     $runPath = $script:Run.path
     function Send-PortraitRequest([string]$Action) {
@@ -96,7 +154,7 @@ function Invoke-IdentityManagerSwitch {
         $off = (Get-ProbeText).Length
         $target = Test-PortraitFrame $Step
         $fresh = (Get-ProbeText).Substring($off)
-        Assert-Test ($target -eq $firstName -and $fresh -match "look=\[$Look\] pending=$Pending feedback=\[\]") "Live selection $Step" $fresh
+        Assert-Test ($target -eq $firstName -and $fresh -match "look=\[$Look\] pending=$Pending feedback=\[$feedback\]") "Live selection $Step" $fresh
         $observed = [regex]::Matches($fresh,'Base [0-9A-F]{8} morph=[^\n\r]+') | ForEach-Object Value | Select-Object -Last 2
         Assert-Test (@($observed).Count -eq 2) 'Both NPC bases observed' $fresh
         return ($observed -join '|')
@@ -118,6 +176,7 @@ function Invoke-IdentityManagerSwitch {
     $again = Test-IdentitySwitch 'vanilla-repeat' 'Original look' 1
     Assert-Test ($again -eq $vanilla) 'Repeated preview restored the same vanilla appearance' @($vanilla,$again)
     Close-Portrait
+    Assert-ManagerFile vanilla
     Open-Andreja
     $revert = Test-IdentitySwitch 'vanilla-reopen' 'Original look' 0
     Assert-Test ($revert -eq $vanilla) 'Committed vanilla still matches after reopen' @($vanilla,$revert)
@@ -127,6 +186,7 @@ function Invoke-IdentityManagerSwitch {
     $reapply = Test-IdentitySwitch 'pack-return' 'osf\.identity companion smoke' 1
     Assert-Test ($reapply -eq $active) 'Pack reapplied after live restore' @($active,$reapply)
     Close-Portrait
+    Assert-ManagerFile pack
     Open-Andreja
     $committed = Test-IdentitySwitch 'pack-reopen' 'osf\.identity companion smoke' 0
     Assert-Test ($committed -eq $active) 'Pack matches after close and reopen' @($active,$committed)
@@ -144,6 +204,7 @@ function Invoke-IdentityManagerSwitch {
     $null = Save-Capture 'pack-problems'
     Assert-Test ($packs.Contains("attention=[1 look can't load.]")) 'Pack banner counts failed looks separately from file issues' $packs
     Close-Portrait
+    Assert-ManagerFile pack
     Send-PortraitRequest End
     $probe = Get-ProbeText
     $probe | Set-Content -LiteralPath (Join-Path $runPath 'portrait.log')
@@ -158,10 +219,14 @@ function Invoke-IdentityManagerSwitch {
     Assert-Test ($current.loaded -and -not $current.snapshotStale -and $current.tickCount -gt $resumed.tickCount) 'Gameplay responsive after closing manager' $current
     $identityLog = Get-Content -LiteralPath (Join-Path $script:Run.logs 'OSF Identity.log') -Raw
     Assert-IdentityLog $identityLog
+    if ($Fixture.warning) {
+        Assert-Test ($identityLog.Contains('[ManagerConfig] session only') -and
+            $identityLog.Contains($Fixture.warning)) 'Logged why the config is protected' $Fixture.warning
+    }
     Assert-Test ($identityLog.Contains('referenced_preset_missing') -and
         [regex]::Matches($identityLog,'duplicate_target').Count -eq 2) 'A missing reference still conflicts with its sibling'
     Assert-Test ($identityLog -match 'preset issue: .*00Problems' -and $identityLog -notmatch 'preset issue: .*zzUnread' -and
-        $identityLog -match "pack='zzUnread'.*reason=alphabetical" -and
+        $identityLog -match "pack='zzUnread'.*reason=$($Fixture.reason)" -and
         $identityLog.Contains('preset selection overview: 2 winning, 1 unevaluated')) 'Sarah fell back without reading the shadowed file'
     Assert-Test ($identityLog -match 'preset issue: 01NoGroup.*missing_slider_group' -and
         $identityLog -match 'preset issue: 02Alias.*duplicate_numeric_id') 'Rejected missing groups and conflicting IDs at parse time'

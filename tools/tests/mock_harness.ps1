@@ -68,7 +68,7 @@ function Start-TestGame {
     if ($Phase -eq 'fallback' -and !(Test-Path "$pluginsDir\OSF\Identity\Packs\$fallbackPack\Starfield.esm\00005983.*")) {
         throw 'Expected Sarah fallback missing'
     }
-    if ($Phase -eq 'active' -and (Test-Path -LiteralPath "$script:GameDocuments\SFSE\OSFIdentity\manager.json")) {
+    if ($Phase -eq 'active' -and $ManagerConfigCase -eq 'Missing' -and (Test-Path -LiteralPath "$script:GameDocuments\SFSE\OSFIdentity\manager.json")) {
         throw 'User manager.json leaked into active test session'
     }
     if ($ManagerSwitch) {
@@ -76,8 +76,14 @@ function Start-TestGame {
             throw 'Missing duplicate reference fixture'
         }
         $configFile = Join-Path $script:GameDocuments 'SFSE\OSFIdentity\manager.json'
-        $null = New-Item -ItemType Directory -Force (Split-Path $configFile)
-        Set-Content -LiteralPath $configFile -Value '{"schemaVersion":1}'
+        if ($ManagerConfigCase -eq 'Missing') {
+            $null = New-Item -ItemType Directory -Force (Split-Path $configFile)
+            Set-Content -LiteralPath $configFile -Value '{"schemaVersion":1}'
+        } elseif ($ManagerConfigCase -eq 'Locked') {
+            if (!$managerFixture.lock.CanRead) { throw 'Startup lock missing' }
+        } elseif ((Get-FileHash -LiteralPath $configFile).Hash -cne $managerFixture.hash) {
+            throw 'Expected temporary manager config'
+        }
         throw '[failed] Interrupted manager switch'
     }
     $phaseFile = if ($Phase -eq 'baseline') { 'fresh' } else { $Phase }

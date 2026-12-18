@@ -9,6 +9,7 @@ param(
     [string]$PackPortraits,
     [switch]$LodgePortraits,
     [switch]$ManagerSwitch,
+    [ValidateSet('Missing','Healthy','Truncated','Locked','Future','Partial','Conflict')][string]$ManagerConfigCase = 'Missing',
     [ValidateSet('Off','Empty','Vanilla','On','ScaleEmpty','ScaleActive','ScaleTrace', IgnoreCase=$false)][string]$CityFrames,
     [string]$CityBaseline,
     [ValidatePattern('^[0-9A-F]{64}$')][string]$FrameHash,
@@ -188,6 +189,7 @@ if ($portraits) { . (Join-Path $PSScriptRoot 'runtime\Portraits.ps1') }
 
 $saveOwner = $null
 $managerConfigBackup = $null
+$managerFixture = $null
 $script:SaveRoot = $null
 
 $lock = $null
@@ -214,6 +216,9 @@ try {
     $script:Run.lifecycleRequested = [bool]$Lifecycle
     $optimized = [bool]($ReleasePackage -or $ProfileHash)
     $scale = $CityFrames -like 'Scale*'
+    if (!$ManagerSwitch -and $ManagerConfigCase -ne 'Missing') {
+        throw '[blocked] ManagerConfigCase requires ManagerSwitch.'
+    }
     if ($ManagerSwitch) {
         if ($ReleasePackage -or $portraits -or $CompatibilityMaster -or $CityFrames -or $ControlForRun -or
             $ProfileHash -or $Lifecycle -or $AllSaveTypes -or $SkipRevertCheck -or $AlternateSave) {
@@ -431,8 +436,10 @@ try {
 
     if ($ManagerSwitch) {
         Set-IdentityPayload active
+        $script:Run.managerConfigCase = $ManagerConfigCase
+        $managerFixture = New-IdentityManagerFixture $ManagerConfigCase
         Start-IdentitySession active $true
-        Invoke-IdentityManagerSwitch
+        Invoke-IdentityManagerSwitch $managerFixture
         Stop-TestGame
     } elseif ($portraits) {
         Invoke-IdentityPortraits
@@ -727,6 +734,7 @@ try {
     try { if ($script:Session -and (Get-OwnedGame)) { $null = Save-Capture 'failure' } } catch { Write-Warning "Failure capture unavailable: $_" }
 } finally {
     try {
+        if ($managerFixture -and $managerFixture.lock) { $managerFixture.lock.Dispose() }
         $stopped = $true
         try { if ($script:Session) { Stop-TestGame } } catch {
             $stopped = $false
