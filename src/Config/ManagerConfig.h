@@ -95,8 +95,10 @@ namespace Config
         void ScheduleSave(ManagerConfig config);
         void Flush();
         [[nodiscard]] std::string LastError() const;
+        [[nodiscard]] std::size_t ErrorRevision() const noexcept { return m_errorRevision.load(); }
 
     private:
+        void SetErrorLocked(std::string error);
 #ifdef _WIN32
         void DrainWork() noexcept;
 #else
@@ -108,6 +110,7 @@ namespace Config
         std::condition_variable m_cv;
         std::optional<ManagerConfig> m_pending;
         std::string m_lastError;
+        std::atomic_size_t m_errorRevision{};
         bool m_writing{ false };
         bool m_stopping{ false };
 #ifdef _WIN32

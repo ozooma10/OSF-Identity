@@ -267,9 +267,10 @@ namespace UI
 
     bool ManagerViewModel::ConsumeChanged() noexcept
     {
-        const bool was = m_changed;
-        m_changed = false;
-        return was;
+        // A background save may finish after the last command refreshed the catalog.
+        const auto revision = m_data.configWriter ? m_data.configWriter->ErrorRevision() : 0;
+        const bool statusChanged = std::exchange(m_saveErrorRevision, revision) != revision;
+        return std::exchange(m_changed, false) || statusChanged;
     }
 
     void ManagerViewModel::RejectChoice(const DetailChoiceRow* row)
@@ -736,6 +737,11 @@ namespace UI
         } else if (!m_data.statusBanner.empty()) {
             snap.feedbackBanner = m_data.statusBanner;
             snap.feedbackIsError = !m_data.runtimeOperational;
+        } else if (m_data.configWriter && m_data.configWriter->ErrorRevision()) {
+            if (const auto error = m_data.configWriter->LastError(); !error.empty()) {
+                snap.feedbackBanner = "Couldn't save manager.json: " + error;
+                snap.feedbackIsError = true;
+            }
         }
 
         const auto populatePreviewFromNpc = [&](const Config::CatalogNpc& npc) {

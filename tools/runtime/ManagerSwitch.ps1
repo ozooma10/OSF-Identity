@@ -168,8 +168,6 @@ function Invoke-IdentityManagerSwitch($Fixture) {
         $fresh = (Get-ProbeText).Substring($off)
         if ($Fixture.case -eq 'Limit' -and $Step -ne 'active') {
             $feedback = [regex]::Escape("Couldn't save manager.json: Settings exceed 4 MiB. Reduce the number of saved choices.")
-            # The async error may first appear on the next refresh. Close always flushes.
-            if ($Step -in 'vanilla','undo','vanilla-repeat') { $feedback = "(?:$feedback)?" }
         }
         Assert-Test ($target -eq $firstName -and $fresh -match "look=\[$Look\] pending=$Pending feedback=\[$feedback\]") "Live selection $Step" $fresh
         $observed = [regex]::Matches($fresh,'Base [0-9A-F]{8} morph=[^\n\r]+') | ForEach-Object Value | Select-Object -Last 2

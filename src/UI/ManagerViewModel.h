@@ -183,6 +183,7 @@ namespace UI
         ManagerCallbacks m_callbacks;
         Runtime::ServiceSnapshot m_data;
         std::size_t m_dataRevision{};
+        std::size_t m_saveErrorRevision{};
         ManagerTab m_tab{ ManagerTab::kPeople };
         ViewMode m_mode{ ViewMode::kList };
         std::string m_packFilter;

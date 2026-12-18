@@ -85,13 +85,8 @@ namespace Runtime
             snap.catalog = m_catalog;
             snap.config = m_config;
             snap.runtimeOperational = m_runtimeOperational && GetOverlayRuntime().IsArmed();
-            if (!m_statusBanner.empty()) {
-                snap.statusBanner = m_statusBanner;
-            } else if (m_writer) {
-                if (const auto err = m_writer->LastError(); !err.empty()) {
-                    snap.statusBanner = "Couldn't save manager.json: " + err;
-                }
-            }
+            snap.statusBanner = m_statusBanner;
+            snap.configWriter = m_writer;
         }
         GetOverlayRuntime().SnapshotLiveState(snap);
         return snap;

@@ -62,8 +62,8 @@ commits. `Healthy` also checks that an uninstalled pack keeps its pin.
 session-only warning and unchanged file hashes through both edits and reopen.
 `Locked` releases the startup lock before the first edit. `Partial` also
 requires the valid pack order to decide Sarah's fallback. `Limit` starts
-with a valid 4 MiB file and checks for a save error after reopening, with
-the original file intact.
+with a valid 4 MiB file. The save error must be visible on the first idle
+preview, before another command, and after reopening. The file stays intact.
 
 | Fresh session | Save loaded | Expected observation |
 | --- | --- | --- |

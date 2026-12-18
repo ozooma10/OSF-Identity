@@ -507,6 +507,25 @@ namespace Config
         return true;
     }
 
+    void AsyncManagerConfigWriter::Flush()
+    {
+        std::unique_lock lock{ m_mutex };
+        m_cv.wait(lock, [this] { return !m_pending.has_value() && !m_writing; });
+    }
+
+    std::string AsyncManagerConfigWriter::LastError() const
+    {
+        const std::scoped_lock lock{ m_mutex };
+        return m_lastError;
+    }
+
+    void AsyncManagerConfigWriter::SetErrorLocked(std::string error)
+    {
+        if (error == m_lastError) return;
+        m_lastError = std::move(error);
+        ++m_errorRevision;
+    }
+
 #ifdef _WIN32
     AsyncManagerConfigWriter::AsyncManagerConfigWriter(std::filesystem::path path)
         : m_path(std::move(path))
@@ -519,7 +538,7 @@ namespace Config
                 this,
                 nullptr);
             if (!m_work) {
-                m_lastError = std::format("could not create threadpool work item (Win32 error {})", ::GetLastError());
+                SetErrorLocked(std::format("could not create threadpool work item (Win32 error {})", ::GetLastError()));
             }
         }
     }
@@ -558,18 +577,6 @@ namespace Config
         }
     }
 
-    void AsyncManagerConfigWriter::Flush()
-    {
-        std::unique_lock lock{ m_mutex };
-        m_cv.wait(lock, [this] { return !m_pending.has_value() && !m_writing; });
-    }
-
-    std::string AsyncManagerConfigWriter::LastError() const
-    {
-        const std::scoped_lock lock{ m_mutex };
-        return m_lastError;
-    }
-
     void AsyncManagerConfigWriter::DrainWork() noexcept
     {
         for (;;) {
@@ -595,7 +602,7 @@ namespace Config
 
             {
                 const std::scoped_lock lock{ m_mutex };
-                m_lastError = saved ? std::string{} : std::move(error);
+                SetErrorLocked(saved ? std::string{} : std::move(error));
             }
         }
     }
@@ -635,18 +642,6 @@ namespace Config
         m_cv.notify_one();
     }
 
-    void AsyncManagerConfigWriter::Flush()
-    {
-        std::unique_lock lock{ m_mutex };
-        m_cv.wait(lock, [this] { return !m_pending.has_value() && !m_writing; });
-    }
-
-    std::string AsyncManagerConfigWriter::LastError() const
-    {
-        const std::scoped_lock lock{ m_mutex };
-        return m_lastError;
-    }
-
     void AsyncManagerConfigWriter::Run()
     {
         for (;;) {
@@ -671,7 +666,7 @@ namespace Config
             {
                 const std::scoped_lock lock{ m_mutex };
                 m_writing = false;
-                m_lastError = saved ? std::string{} : std::move(error);
+                SetErrorLocked(saved ? std::string{} : std::move(error));
             }
             m_cv.notify_all();
         }

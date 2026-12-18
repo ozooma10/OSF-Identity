@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -149,17 +150,28 @@ namespace
         EXPECT(loaded.CanSave() && loaded.config == config);
 
         {
-            Config::AsyncManagerConfigWriter writer{ path };
+            auto writer = std::make_shared<Config::AsyncManagerConfigWriter>(path);
+            UI::ManagerViewModel vm;
+            vm.SetData({ .runtimeOperational = true, .configWriter = writer });
+            const auto revision = vm.DataRevision();
+            EXPECT(vm.ConsumeChanged() && !vm.ConsumeChanged());
+            EXPECT(vm.BuildSnapshot().feedbackBanner.empty());
+
+            // The worker finishes after the last movie poll, with no further menu command.
             config.disabledPacks.front() += 'X';
-            writer.ScheduleSave(std::move(config));
-            writer.Flush();
-            EXPECT(writer.LastError().contains("4 MiB"));
+            writer->ScheduleSave(std::move(config));
+            writer->Flush();
+            EXPECT(vm.ConsumeChanged() && !vm.ConsumeChanged());
+            const auto failed = vm.BuildSnapshot();
+            EXPECT(failed.feedbackIsError && failed.feedbackBanner.contains("4 MiB"));
             EXPECT(bytes() == original);
             for (const auto& file : std::filesystem::directory_iterator(dir)) EXPECT(file.path() == path);
 
-            writer.ScheduleSave({ .disabledPacks = { "Retry" } });
-            writer.Flush();
-            EXPECT(writer.LastError().empty());
+            writer->ScheduleSave({ .disabledPacks = { "Retry" } });
+            writer->Flush();
+            EXPECT(vm.ConsumeChanged() && !vm.ConsumeChanged());
+            EXPECT(vm.BuildSnapshot().feedbackBanner.empty());
+            EXPECT(vm.DataRevision() == revision);
             EXPECT(Config::LoadManagerConfig(path).config.IsPackDisabled("Retry"));
         }
         std::ofstream{ path, std::ios::binary | std::ios::app } << std::string(kLimit, ' ');

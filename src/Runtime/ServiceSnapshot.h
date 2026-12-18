@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -22,5 +23,6 @@ namespace Runtime
         std::size_t pendingLiveChanges{ 0 };
         bool runtimeOperational{ false };
         std::string statusBanner;
+        std::shared_ptr<const Config::AsyncManagerConfigWriter> configWriter;
     };
 }
