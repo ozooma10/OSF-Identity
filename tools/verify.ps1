@@ -23,7 +23,8 @@ try {
         'OSFPortraitProbe',
         'npc-appearance-config-tests',
         'npc-appearance-preset-tests',
-        'identity-manager-tests'
+        'identity-manager-tests',
+        'identity-portrait-tests'
     )) {
         & xmake build $target
         if ($LASTEXITCODE -ne 0) {
@@ -34,7 +35,8 @@ try {
     $configTests = Join-Path $repoRoot 'build\windows\x64\debug\npc-appearance-config-tests.exe'
     $presetTests = Join-Path $repoRoot 'build\windows\x64\debug\npc-appearance-preset-tests.exe'
     $managerTests = Join-Path $repoRoot 'build\windows\x64\debug\identity-manager-tests.exe'
-    foreach ($test in @($configTests, $presetTests, $managerTests)) {
+    $portraitTests = Join-Path $repoRoot 'build\windows\x64\debug\identity-portrait-tests.exe'
+    foreach ($test in @($configTests, $presetTests, $managerTests, $portraitTests)) {
         if (-not (Test-Path -LiteralPath $test)) { throw "Missing test executable: $test" }
         & $test
         if ($LASTEXITCODE -ne 0) { throw "Test failed with exit code ${LASTEXITCODE}: $test" }

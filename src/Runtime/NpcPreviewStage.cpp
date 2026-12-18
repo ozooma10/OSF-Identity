@@ -54,18 +54,19 @@ namespace Runtime
         // nonzero mask is requested.
         constexpr std::uint32_t kApparelMaskCasualBody = 0x08u;     // clothes without hat
         constexpr std::uint32_t kApparelMaskSpacesuitBody = 0x05u;  // spacesuit + pack without helmet
-        constexpr std::uint64_t kMaxApparelMaskWaitMs = 500;
         // High bits 35..37 are body/hand/face skin pieces (never strip as headwear).
         constexpr std::uint64_t kSkinBipedMask = (1ull << 35) | (1ull << 36) | (1ull << 37);
         constexpr std::uint64_t kHeadwearBipedMask = (1ull << 0) | (1ull << 1) | (1ull << 4);
         constexpr std::uint64_t kBodyApparelBipedMask = (1ull << 3) | (1ull << 5);
         constexpr std::uint32_t kSpacesuitBodyKeywordFormID = 0x0023C7C0;
         constexpr std::uint32_t kSpacesuitHelmetKeywordFormID = 0x0023C7C1;
-        constexpr std::uint64_t kState2ReadyNudgeMs = 100;
-        constexpr std::uint64_t kState2FallbackNudgeMs = 300;
-        constexpr std::uint64_t kHairCheckDelayMs = 300;
-        constexpr std::uint64_t kCameraWriteSettleMs = 100;
-        constexpr std::uint64_t kCameraAnchorSettleMs = 175;
+        using namespace std::chrono_literals;
+        constexpr auto kReadyNudge = 100ms;
+        constexpr auto kFallbackNudge = 300ms;
+        constexpr auto kHairCheckDelay = 300ms;
+        constexpr auto kCameraWriteSettle = 100ms;
+        constexpr auto kCameraAnchorSettle = 175ms;
+        constexpr auto kSwitchDebounce = 70ms;
 
         // Right-side 3D portrait aperture matching IdentityPanel.as:
         // Left sidebar occupies [0..700], 3D stage occupies [700..1920] x [0..1080].
@@ -81,8 +82,6 @@ namespace Runtime
         constexpr float kApertureFracW = kApertureW / kStageW;
         constexpr float kApertureFracH = kApertureH / kStageH;
 
-        constexpr std::uint64_t kSwitchDebounceMs = 70;
-        constexpr std::uint64_t kMaxLoadWaitMs = 6000;
         constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
         // MenuPaperDoll spawns the actor facing +Y while its default NiCamera looks along +X,
         // putting rotation=0 at a 90 deg left profile. Positive rotation turns clockwise from
@@ -477,48 +476,48 @@ namespace Runtime
         m_worldGeneration.fetch_add(1, std::memory_order_acq_rel);
     }
 
-    void NpcPreviewStage::OnWorldLoadState(const bool a_loading) noexcept
+    void NpcPreviewStage::OnWorldLoadState(const bool loading) noexcept
     {
-        m_worldLoading.store(a_loading, std::memory_order_release);
+        m_worldLoading.store(loading, std::memory_order_release);
     }
 
-    void NpcPreviewStage::SelectNpc(const std::uint32_t a_npcFormID, const bool a_forceReload)
+    void NpcPreviewStage::SelectNpc(const std::uint32_t npcFormID, const bool forceReload)
     {
-        if (a_npcFormID == 0) {
+        if (npcFormID == 0) {
             Clear();
             return;
         }
 
-        const auto prev = m_desiredFormID.exchange(a_npcFormID, std::memory_order_acq_rel);
-        if (prev != a_npcFormID || a_forceReload) {
-            if (prev != a_npcFormID) {
+        const auto prev = m_desiredFormID.exchange(npcFormID, std::memory_order_acq_rel);
+        if (prev != npcFormID || forceReload) {
+            if (prev != npcFormID) {
                 m_yawOffset.store(0.0f, std::memory_order_release);
                 m_pitchOffset.store(0.0f, std::memory_order_release);
                 m_zoomOffset.store(0.0f, std::memory_order_release);
             }
             m_desiredRevision.fetch_add(1, std::memory_order_acq_rel);
-            m_selectTickMs.store(::GetTickCount64(), std::memory_order_release);
+            m_selectedAt.store(Portrait::Clock::now(), std::memory_order_release);
             m_stageState.store(PreviewStageState::kLoading, std::memory_order_release);
         }
     }
 
-    void NpcPreviewStage::ApplyOrbitDelta(const float a_deltaYaw, const float a_deltaPitch, const float a_deltaZoom)
+    void NpcPreviewStage::ApplyOrbitDelta(const float deltaYaw, const float deltaPitch, const float deltaZoom)
     {
-        if (std::isfinite(a_deltaYaw) && std::abs(a_deltaYaw) > 1e-5f) {
-            const float next = WrapRadians(m_yawOffset.load(std::memory_order_relaxed) + a_deltaYaw);
+        if (std::isfinite(deltaYaw) && std::abs(deltaYaw) > 1e-5f) {
+            const float next = WrapRadians(m_yawOffset.load(std::memory_order_relaxed) + deltaYaw);
             m_yawOffset.store(next, std::memory_order_release);
         }
-        if (std::isfinite(a_deltaPitch) && std::abs(a_deltaPitch) > 1e-5f) {
+        if (std::isfinite(deltaPitch) && std::abs(deltaPitch) > 1e-5f) {
             const float next = std::clamp(
-                m_pitchOffset.load(std::memory_order_relaxed) + a_deltaPitch,
+                m_pitchOffset.load(std::memory_order_relaxed) + deltaPitch,
                 kMinPitchOffset,
                 kMaxPitchOffset);
             m_pitchOffset.store(next, std::memory_order_release);
         }
-        if (std::isfinite(a_deltaZoom) && std::abs(a_deltaZoom) > 1e-5f) {
+        if (std::isfinite(deltaZoom) && std::abs(deltaZoom) > 1e-5f) {
             // 0 = full standing body; positive zooms smoothly up onto the face and hair.
             const float next = std::clamp(
-                m_zoomOffset.load(std::memory_order_relaxed) + a_deltaZoom,
+                m_zoomOffset.load(std::memory_order_relaxed) + deltaZoom,
                 -0.35f,
                 2.20f);
             m_zoomOffset.store(next, std::memory_order_release);
@@ -534,17 +533,13 @@ namespace Runtime
         m_stageState.store(PreviewStageState::kIdle, std::memory_order_release);
     }
 
-    void NpcPreviewStage::DestroyDoll(RE::IMenu* a_menu, const bool a_clearAttachedScenes)
+    void NpcPreviewStage::DestroyDoll(RE::IMenu& menu)
     {
-        if (m_sceneAttached && a_clearAttachedScenes) {
-            // Only clear scenes on a caller-supplied live menu pointer matching m_attachedMenu;
-            // never dereference a stale m_attachedMenu pointer if a prior menu exited unexpectedly.
-            if (a_menu && a_menu == m_attachedMenu) {
-                a_menu->ClearScenes();
-            }
+        // A previous menu may already be gone. Only touch the live caller's scenes.
+        if (m_portrait.attachedAt && m_ownerMenu == &menu) {
+            menu.ClearScenes();
         }
-        m_sceneAttached = false;
-        m_attachedMenu = nullptr;
+        m_ownerMenu = nullptr;
 
         if (m_doll) {
             auto* doll = m_doll;
@@ -559,13 +554,7 @@ namespace Runtime
         g_hook.targetNpc = nullptr;
         m_spawnedFormID = 0;
         m_spawnedWorldGen = 0;
-        m_state1StartMs = 0;
-        m_state2StartMs = 0;
-        m_state2Data3DStartMs = 0;
-        m_state3StartMs = 0;
-        m_apparelWaitStartMs = 0;
-        m_nudgedState2 = false;
-        m_hairRecoveryAttempted = false;
+        m_portrait = {};
         g_hook.desiredApparelMask.store(kApparelMaskCasualBody, std::memory_order_release);
         m_capturedDefaultCam = false;
         m_hasLatchedAnchor = false;
@@ -579,53 +568,26 @@ namespace Runtime
         m_sceneName = RE::BSFixedString{};
     }
 
-    void NpcPreviewStage::SpawnDoll(RE::IMenu* a_menu, const std::uint32_t a_npcFormID)
+    bool NpcPreviewStage::SpawnDoll(RE::IMenu& menu, const std::uint32_t npcFormID, const std::uint64_t revision)
     {
-        auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(a_npcFormID);
-        if (!npc) {
-            m_failedFormID = a_npcFormID;
-            m_failedRevision = m_desiredRevision.load(std::memory_order_acquire);
-            m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
-            return;
-        }
+        auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(npcFormID);
+        if (!npc) return false;
 
         auto* renderCellDO = RE::BGSDefaultObject::GetMenuContainerPaperDollRenderCell();
-        if (!renderCellDO) {
-            m_failedFormID = a_npcFormID;
-            m_failedRevision = m_desiredRevision.load(std::memory_order_acquire);
-            m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
-            return;
-        }
+        if (!renderCellDO) return false;
 
         auto* doll = RE::MenuPaperDoll::Allocate();
-        if (!doll) {
-            m_failedFormID = a_npcFormID;
-            m_failedRevision = m_desiredRevision.load(std::memory_order_acquire);
-            m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
-            return;
-        }
+        if (!doll) return false;
 
         m_sceneName = "OSFIdentity3D";
         RE::BSMenu3D::SceneDesc desc{};
         desc.name = m_sceneName;
 
-        m_spawnedFormID = a_npcFormID;
-        m_spawnedRevision = m_desiredRevision.load(std::memory_order_acquire);
+        m_spawnedFormID = npcFormID;
+        m_spawnedRevision = revision;
         m_spawnedWorldGen = m_worldGeneration.load(std::memory_order_acquire);
         m_failedFormID = 0;
-        m_sceneAttached = false;
-        m_attachedMenu = a_menu;
-        m_state1StartMs = 0;
-        m_state2StartMs = 0;
-        m_state2Data3DStartMs = 0;
-        m_state3StartMs = 0;
-        m_apparelWaitStartMs = 0;
-        m_nudgedState2 = false;
-        m_hairRecoveryAttempted = false;
-        g_hook.desiredApparelMask.store(kApparelMaskCasualBody, std::memory_order_release);
-        m_capturedDefaultCam = false;
-        m_hasLatchedAnchor = false;
-        m_cameraApplied = false;
+        m_ownerMenu = &menu;
         m_stageState.store(PreviewStageState::kLoading, std::memory_order_release);
 
         g_hook.targetNpc = npc;
@@ -638,20 +600,16 @@ namespace Runtime
             doll->Construct(renderCellDO, nullptr, desc, 0);
         }
         m_doll = doll;
+        return true;
     }
 
     void NpcPreviewStage::UpdateCameraFraming(
-        RE::BSMenu3D::Scene* a_scene,
-        RE::NiAVObject* a_data3D,
-        const std::uint64_t a_nowMs)
+        RE::BSMenu3D::Scene& scene,
+        RE::NiAVObject& data3D,
+        const Portrait::Clock::duration elapsed)
     {
-        if (!a_scene || !a_data3D || !a_scene->camera) {
-            return;
-        }
-
-        const std::uint64_t state3ElapsedMs = a_nowMs - m_state3StartMs;
-        auto* camera = a_scene->camera;
-        bool needsCameraWrite = !m_cameraApplied || state3ElapsedMs <= kCameraWriteSettleMs;
+        auto* camera = scene.camera;
+        bool needsCameraWrite = !m_cameraApplied || elapsed <= kCameraWriteSettle;
 
         if (!m_capturedDefaultCam) {
             const RE::NiPoint3 defFwd{ camera->local.rotate[0].x, camera->local.rotate[0].y, camera->local.rotate[0].z };
@@ -689,11 +647,11 @@ namespace Runtime
             needsCameraWrite = true;
         }
 
-        if (!m_hasLatchedAnchor || state3ElapsedMs <= kCameraAnchorSettleMs) {
+        if (!m_hasLatchedAnchor || elapsed <= kCameraAnchorSettle) {
             RE::NiPoint3 anchor{};
             float radius = 0.0f;
             float headZ = 0.0f;
-            if (ComputeBodyAnchor(a_data3D, anchor, radius, headZ)) {
+            if (ComputeBodyAnchor(&data3D, anchor, radius, headZ)) {
                 m_frameCenter = anchor;
                 m_frameRadius = radius;
                 m_headFocusZ = headZ;
@@ -774,7 +732,7 @@ namespace Runtime
         camera->local.scale = 1.0f;
 
         PropagateNiObjectTransform(camera, camera);
-        a_scene->Refresh();
+        scene.Refresh();
 
         m_cachedTanHalfX = tanHalfX;
         m_cachedTanHalfY = tanHalfY;
@@ -783,26 +741,26 @@ namespace Runtime
         m_cameraApplied = true;
     }
 
-    void NpcPreviewStage::Tick(RE::IMenu* a_menu)
+    void NpcPreviewStage::Tick(RE::IMenu& menu)
     {
-        if (m_attachedMenu && m_attachedMenu != a_menu) {
-            DestroyDoll(nullptr, false);
+        if (m_ownerMenu && m_ownerMenu != &menu) {
+            DestroyDoll(menu);
         }
         if (!g_hooksReady.load(std::memory_order_acquire) || m_worldLoading.load(std::memory_order_acquire)) {
             if (m_doll) {
-                DestroyDoll(a_menu);
+                DestroyDoll(menu);
             }
             m_stageState.store(PreviewStageState::kUnavailable, std::memory_order_release);
             return;
         }
         if (m_doll && m_spawnedWorldGen != m_worldGeneration.load(std::memory_order_acquire)) {
-            DestroyDoll(a_menu);
+            DestroyDoll(menu);
         }
 
         auto* player = RE::PlayerCharacter::GetSingleton();
         if (!player || !player->parentCell) {
             if (m_doll) {
-                DestroyDoll(a_menu);
+                DestroyDoll(menu);
             }
             m_stageState.store(PreviewStageState::kUnavailable, std::memory_order_release);
             return;
@@ -812,105 +770,66 @@ namespace Runtime
         const auto desiredRev = m_desiredRevision.load(std::memory_order_acquire);
         if (desired == 0) {
             if (m_doll) {
-                DestroyDoll(a_menu);
+                DestroyDoll(menu);
             }
             m_stageState.store(PreviewStageState::kIdle, std::memory_order_release);
             return;
         }
 
-        const auto nowMs = ::GetTickCount64();
-
-        if (desired != m_spawnedFormID || desiredRev != m_spawnedRevision) {
-            if (desired == m_failedFormID && desiredRev == m_failedRevision) {
-                return;
-            }
-            const auto selectMs = m_selectTickMs.load(std::memory_order_acquire);
-            if (!m_doll || nowMs >= selectMs + kSwitchDebounceMs) {
-                DestroyDoll(a_menu);
-                SpawnDoll(a_menu, desired);
-            }
+        if (desired == m_failedFormID && desiredRev == m_failedRevision) {
+            m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
+            return;
         }
 
-        if (!m_doll) {
-            return;
+        const auto fail = [&] {
+            m_failedFormID = desired;
+            m_failedRevision = desiredRev;
+            DestroyDoll(menu);
+            m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
+        };
+        const auto now = Portrait::Clock::now();
+        if (desired != m_spawnedFormID || desiredRev != m_spawnedRevision) {
+            if (m_doll && now - m_selectedAt.load(std::memory_order_acquire) < kSwitchDebounce) return;
+            DestroyDoll(menu);
+            if (!SpawnDoll(menu, desired, desiredRev)) return fail();
         }
 
         auto* doll = m_doll;
         const auto preState = doll->state;
         auto* preActor = doll->menuActor;
-
-        if (preState == 1 && preActor) {
-            if (m_state1StartMs == 0) {
-                m_state1StartMs = nowMs;
-            }
-            if (nowMs - m_state1StartMs >= kMaxLoadWaitMs) {
-                REX::WARN("[NpcPreviewStage] timed out in state 1 for npc=0x{:08X}", m_spawnedFormID);
-                m_failedFormID = m_spawnedFormID;
-                m_failedRevision = m_spawnedRevision;
-                DestroyDoll(a_menu);
-                m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
-                return;
-            }
-        }
-
-        const std::uint32_t desiredMask = g_hook.desiredApparelMask.load(std::memory_order_acquire);
+        const auto desiredMask = g_hook.desiredApparelMask.load(std::memory_order_acquire);
         if (preState == 2 && preActor) {
-            if (m_state2StartMs == 0) {
-                m_state2StartMs = nowMs;
-            }
-            if (auto data3D = GetRefData3D(preActor)) {
-                if (m_state2Data3DStartMs == 0) {
-                    m_state2Data3DStartMs = nowMs;
-                }
-                // MenuActor::GetLoadState() normally stays below 3 in this menu even after
-                // data3D finishes building. Once FaceGen and skeleton nodes are attached,
-                // settle briefly and nudge loadState to 3 (with a fallback for non-humanoids).
-                if (!m_nudgedState2 && preActor->GetLoadState() != 3u) {
-                    const std::uint64_t data3DElapsedMs = nowMs - m_state2Data3DStartMs;
-                    const bool readyToNudge =
-                        data3DElapsedMs >= kState2FallbackNudgeMs ||
-                        (data3DElapsedMs >= kState2ReadyNudgeMs &&
-                            data3D->GetObjectByName(RE::BSFixedString("BSFaceGenNiNodeSkinned")) != nullptr &&
-                            data3D->GetObjectByName(RE::BSFixedString("C_Head")) != nullptr);
-                    if (readyToNudge) {
+            if (const auto data3D = GetRefData3D(preActor)) {
+                if (!m_portrait.data3DSeenAt) m_portrait.data3DSeenAt = now;
+                // MenuActor often stays below 3 even after its skeleton and FaceGen are live.
+                // Non-humanoids may never have both nodes.
+                if (!m_portrait.nudgedLoadState && preActor->GetLoadState() != 3u) {
+                    const auto elapsed = now - *m_portrait.data3DSeenAt;
+                    if (elapsed >= kFallbackNudge ||
+                        (elapsed >= kReadyNudge &&
+                            data3D->GetObjectByName(RE::BSFixedString("BSFaceGenNiNodeSkinned")) &&
+                            data3D->GetObjectByName(RE::BSFixedString("C_Head")))) {
                         preActor->SetLoadState(3u);
-                        m_nudgedState2 = true;
+                        m_portrait.nudgedLoadState = true;
                     }
                 }
                 if (preActor->GetLoadState() == 3u && preActor->visibleApparelMask != desiredMask) {
                     preActor->requestedApparelMask = desiredMask;
                 }
             }
-            if (nowMs - m_state2StartMs >= kMaxLoadWaitMs) {
-                REX::WARN("[NpcPreviewStage] timed out in state 2 for npc=0x{:08X}", m_spawnedFormID);
-                m_failedFormID = m_spawnedFormID;
-                m_failedRevision = m_spawnedRevision;
-                DestroyDoll(a_menu);
-                m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
-                return;
-            }
         }
 
         if (preState == 3) {
             doll->rotation = kInitialPortraitYaw - m_yawOffset.load(std::memory_order_acquire);
-            if (preActor && GetRefData3D(preActor)) {
-                // Request the nonzero 5-bit apparel mask before MenuPaperDoll::Update so it runs
-                // ApplyApparelVisibility while data3D is live and un-culls the worn body outfit.
-                if (preActor->visibleApparelMask != desiredMask) {
-                    preActor->requestedApparelMask = desiredMask;
-                }
+            // ApplyApparelVisibility needs a nonzero mask before Update or it culls the outfit.
+            if (preActor && preActor->visibleApparelMask != desiredMask && GetRefData3D(preActor)) {
+                preActor->requestedApparelMask = desiredMask;
             }
         }
 
         if (preState == 0) {
             auto* targetNpc = RE::TESForm::LookupByID<RE::TESNPC>(m_spawnedFormID);
-            if (!targetNpc) {
-                m_failedFormID = m_spawnedFormID;
-                m_failedRevision = m_spawnedRevision;
-                DestroyDoll(a_menu);
-                m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
-                return;
-            }
+            if (!targetNpc) return fail();
             g_hook.targetNpc = targetNpc;
             g_hook.creatingDoll.store(doll, std::memory_order_release);
         }
@@ -924,61 +843,57 @@ namespace Runtime
             doll->Update();
         }
 
-        if (doll->state == 3) {
-            auto* scene = doll->scene.ptr;
-            auto* menuActor = doll->menuActor;
-            auto data3D = GetRefData3D(menuActor);
-            if (!m_sceneAttached) {
-                if (menuActor && data3D) {
-                    if (menuActor->visibleApparelMask != desiredMask) {
-                        if (m_apparelWaitStartMs == 0) {
-                            m_apparelWaitStartMs = nowMs;
-                        }
-                        if (nowMs - m_apparelWaitStartMs < kMaxApparelMaskWaitMs) {
-                            menuActor->requestedApparelMask = desiredMask;
-                            return;
-                        }
+        auto* menuActor = doll->state == 3 ? doll->menuActor : nullptr;
+        auto data3D = GetRefData3D(menuActor);
+        if (data3D && m_portrait.attachedAt && !m_portrait.hairRecoveryAttempted &&
+            now - *m_portrait.attachedAt >= kHairCheckDelay) {
+            m_portrait.hairRecoveryAttempted = true;
+            auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(m_spawnedFormID);
+            bool expectsHair = false;
+            const auto expectedHairNames = CollectExpectedHairNames(npc, expectsHair);
+            if (expectsHair) {
+                std::string fgChildren;
+                if (!FaceGenNodeHasHairGeometry(data3D.get(), expectedHairNames, fgChildren)) {
+                    REX::INFO("[NpcPreviewStage] hair missing on MenuActor for npc=0x{:08X} (facegen=[{}]); requesting UpdateAppearance rebuild",
+                        m_spawnedFormID, fgChildren);
+                    if (auto* proc = menuActor->currentProcess; proc && proc->middleHigh) {
+                        proc->middleHigh->appearanceDirtyFlags |= 4u;
                     }
-                }
-                a_menu->ClearScenes();
-                a_menu->PushScene(doll->scene);
-                doll->UpdateClearColor();
-                if (scene) {
-                    scene->compositeFlag = 1;
-                }
-                m_sceneAttached = true;
-                m_attachedMenu = a_menu;
-                m_state3StartMs = nowMs;
-                m_stageState.store(PreviewStageState::kReady, std::memory_order_release);
-            }
-            if (!m_hairRecoveryAttempted &&
-                nowMs - m_state3StartMs >= kHairCheckDelayMs &&
-                menuActor && data3D) {
-                m_hairRecoveryAttempted = true;
-                auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(m_spawnedFormID);
-                bool expectsHair = false;
-                const auto expectedHairNames = CollectExpectedHairNames(npc, expectsHair);
-                if (expectsHair) {
-                    std::string fgChildren;
-                    if (!FaceGenNodeHasHairGeometry(data3D.get(), expectedHairNames, fgChildren)) {
-                        REX::INFO("[NpcPreviewStage] hair missing on MenuActor for npc=0x{:08X} (facegen=[{}]); requesting UpdateAppearance rebuild",
-                            m_spawnedFormID, fgChildren);
-                        if (auto* proc = menuActor->currentProcess; proc && proc->middleHigh) {
-                            proc->middleHigh->appearanceDirtyFlags |= 4u;
-                        }
-                        menuActor->UpdateAppearance(false, 0, true);
-                        data3D = GetRefData3D(menuActor);
-                    }
+                    menuActor->UpdateAppearance(false, 0, true);
+                    data3D = GetRefData3D(menuActor);
                 }
             }
-            UpdateCameraFraming(scene, data3D.get(), nowMs);
         }
+
+        auto* scene = doll->scene.ptr;
+        const bool canFrame = data3D && scene && scene->camera;
+        const bool apparelVisible = menuActor && menuActor->visibleApparelMask == desiredMask;
+        const auto state = m_portrait.CheckReadiness(doll->state, canFrame, apparelVisible, now);
+        if (state == PreviewStageState::kFailed) {
+            REX::WARN("[NpcPreviewStage] timed out in state {} for npc=0x{:08X}", doll->state, desired);
+            return fail();
+        }
+        if (state == PreviewStageState::kLoading) {
+            if (canFrame && !apparelVisible) menuActor->requestedApparelMask = desiredMask;
+            m_stageState.store(state, std::memory_order_release);
+            return;
+        }
+
+        if (!m_portrait.attachedAt) {
+            menu.ClearScenes();
+            menu.PushScene(doll->scene);
+            doll->UpdateClearColor();
+            scene->compositeFlag = 1;
+            m_portrait.attachedAt = now;
+        }
+        UpdateCameraFraming(*scene, *data3D, now - *m_portrait.attachedAt);
+        m_stageState.store(PreviewStageState::kReady, std::memory_order_release);
     }
 
-    void NpcPreviewStage::DetachAndClear(RE::IMenu* a_menu)
+    void NpcPreviewStage::DetachAndClear(RE::IMenu& menu)
     {
         Clear();
-        DestroyDoll(a_menu);
+        DestroyDoll(menu);
         m_failedFormID = 0;
         m_failedRevision = 0;
     }

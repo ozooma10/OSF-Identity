@@ -121,6 +121,13 @@ target("identity-manager-tests")
     add_includedirs("src")
     add_packages("glaze")
 
+-- Native portrait regressions run without loading the game.
+target("identity-portrait-tests")
+    set_kind("binary")
+    set_default(false)
+    add_includedirs("src")
+    add_files("tools/tests/portrait_tests.cpp")
+
 -- Separate read-only observer for disposable test sessions. No install rule.
 target("OSFIdentityObserver")
     set_kind("shared")

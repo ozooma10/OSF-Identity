@@ -165,7 +165,7 @@ namespace UI
                 if (!IsSessionWorldCurrent()) {
                     m_stickYaw.store(0.0f, std::memory_order_relaxed);
                     m_stickPitch.store(0.0f, std::memory_order_relaxed);
-                    Runtime::NpcPreviewStage::Get().DetachAndClear(this);
+                    Runtime::NpcPreviewStage::Get().DetachAndClear(*this);
                     if (!m_resetHideRequested.exchange(true, std::memory_order_acq_rel)) {
                         if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
                             queue->AddMessage(RE::BSFixedString(MENU_NAME.data()), RE::UI_MESSAGE_TYPE::kHide);
@@ -189,7 +189,7 @@ namespace UI
                     if (std::abs(rx) > 0.18f || std::abs(ry) > 0.18f) {
                         Runtime::NpcPreviewStage::Get().ApplyOrbitDelta(rx * 2.7f * dt, ry * 1.5f * dt, 0.0f);
                     }
-                    Runtime::NpcPreviewStage::Get().Tick(this);
+                    Runtime::NpcPreviewStage::Get().Tick(*this);
 
                     const auto stageState = Runtime::NpcPreviewStage::Get().State();
                     if (stageState != m_lastStageState.exchange(stageState, std::memory_order_acq_rel)) {
@@ -499,7 +499,7 @@ namespace UI
                 m_stickYaw.store(0.0f, std::memory_order_relaxed);
                 m_stickPitch.store(0.0f, std::memory_order_relaxed);
                 m_hasLastTick = false;
-                Runtime::NpcPreviewStage::Get().DetachAndClear(this);
+                Runtime::NpcPreviewStage::Get().DetachAndClear(*this);
                 try {
                     Runtime::GetIdentityService().CommitPendingLiveChanges(m_sessionWorldGen.load());
                 } catch (const std::exception& e) {

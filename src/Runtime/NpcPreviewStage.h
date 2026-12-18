@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Portrait.h"
 #include "RE/B/BSFixedString.h"
 #include "RE/N/NiPoint.h"
 
@@ -20,15 +21,6 @@ namespace RE
 
 namespace Runtime
 {
-    enum class PreviewStageState : std::uint8_t
-    {
-        kUnavailable = 0,
-        kIdle = 1,
-        kLoading = 2,
-        kReady = 3,
-        kFailed = 4
-    };
-
     // Renders any TESNPC as a live 3D bust/portrait inside OSFIdentityManagerMenu using
     // Starfield's MenuPaperDoll / BSMenu3D pipeline (chains with OSF Bestiary's detours).
     class NpcPreviewStage
@@ -40,33 +32,33 @@ namespace Runtime
         static void InstallHooks();
 
         // Requests a TESNPC FormID for 3D portrait preview (0 clears).
-        void SelectNpc(std::uint32_t a_npcFormID, bool a_forceReload = false);
+        void SelectNpc(std::uint32_t npcFormID, bool forceReload = false);
 
         // User orbit (yaw, vertical pitch) and zoom deltas from mouse drag / wheel / gamepad stick.
-        void ApplyOrbitDelta(float a_deltaYaw, float a_deltaPitch, float a_deltaZoom);
+        void ApplyOrbitDelta(float deltaYaw, float deltaPitch, float deltaZoom);
         void Clear();
 
         // Drives MenuPaperDoll construction, scene attachment, and portrait camera framing.
         // Call from IdentityManagerMenu::Unk_0B().
-        void Tick(RE::IMenu* a_menu);
+        void Tick(RE::IMenu& menu);
 
-        // Immediately detaches the BSMenu3D::Scene from a_menu and destroys the live doll.
-        void DetachAndClear(RE::IMenu* a_menu);
+        // Immediately detaches the BSMenu3D::Scene from menu and destroys the live doll.
+        void DetachAndClear(RE::IMenu& menu);
 
         // World lifecycle notifications from FaceSaveGuard (may arrive off the UI thread).
         void OnWorldReset() noexcept;
-        void OnWorldLoadState(bool a_loading) noexcept;
+        void OnWorldLoadState(bool loading) noexcept;
 
         [[nodiscard]] PreviewStageState State() const noexcept { return m_stageState.load(std::memory_order_acquire); }
 
     private:
-        void SpawnDoll(RE::IMenu* a_menu, std::uint32_t a_npcFormID);
-        void DestroyDoll(RE::IMenu* a_menu, bool a_clearAttachedScenes = true);
-        void UpdateCameraFraming(RE::BSMenu3D::Scene* a_scene, RE::NiAVObject* a_data3D, std::uint64_t a_nowMs);
+        [[nodiscard]] bool SpawnDoll(RE::IMenu& menu, std::uint32_t npcFormID, std::uint64_t revision);
+        void DestroyDoll(RE::IMenu& menu);
+        void UpdateCameraFraming(RE::BSMenu3D::Scene& scene, RE::NiAVObject& data3D, Portrait::Clock::duration elapsed);
 
         std::atomic<std::uint32_t> m_desiredFormID{ 0 };
         std::atomic<std::uint64_t> m_desiredRevision{ 0 };
-        std::atomic<std::uint64_t> m_selectTickMs{ 0 };
+        std::atomic<Portrait::Clock::time_point> m_selectedAt{};
         std::atomic<float> m_yawOffset{ 0.0f };
         std::atomic<float> m_pitchOffset{ 0.0f };
         std::atomic<float> m_zoomOffset{ 0.0f };
@@ -75,21 +67,14 @@ namespace Runtime
         std::atomic<PreviewStageState> m_stageState{ PreviewStageState::kIdle };
 
         // UI-thread-only live doll state
-        RE::IMenu* m_attachedMenu{ nullptr };
+        RE::IMenu* m_ownerMenu{ nullptr };
         RE::MenuPaperDoll* m_doll{ nullptr };
         std::uint32_t m_spawnedFormID{ 0 };
         std::uint64_t m_spawnedRevision{ 0 };
         std::uint64_t m_spawnedWorldGen{ 0 };
         std::uint32_t m_failedFormID{ 0 };
         std::uint64_t m_failedRevision{ 0 };
-        bool m_sceneAttached{ false };
-        std::uint64_t m_state1StartMs{ 0 };
-        std::uint64_t m_state2StartMs{ 0 };
-        std::uint64_t m_state2Data3DStartMs{ 0 };
-        std::uint64_t m_state3StartMs{ 0 };
-        std::uint64_t m_apparelWaitStartMs{ 0 };
-        bool m_nudgedState2{ false };
-        bool m_hairRecoveryAttempted{ false };
+        Portrait m_portrait;
         RE::BSFixedString m_sceneName;
 
         // Portrait camera framing state (UI thread only)
