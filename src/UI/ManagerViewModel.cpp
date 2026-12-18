@@ -1022,7 +1022,7 @@ namespace UI
                         row.rightTagKind = StatusKind::kMuted;
                     } else if (pack.failedCount > 0 || pack.issueCount > 0) {
                         const auto issueTotal = std::max(pack.failedCount, pack.issueCount);
-                        row.subtitle = std::format("{} {} Ã‚Â· {} can't load",
+                        row.subtitle = std::format("{} {} · {} can't load",
                             pack.activeCount, pack.activeCount == 1 ? "person" : "people",
                             issueTotal);
                         row.subtitleKind = StatusKind::kWarning;
@@ -1030,7 +1030,7 @@ namespace UI
                         row.rightTagKind = StatusKind::kWarning;
                     } else {
                         row.subtitle = pack.shadowedCount > 0
-                            ? std::format("{} active Ã‚Â· {} overridden", pack.activeCount, pack.shadowedCount)
+                            ? std::format("{} active · {} overridden", pack.activeCount, pack.shadowedCount)
                             : std::format("{} {}", pack.activeCount, pack.activeCount == 1 ? "person" : "people");
                         row.subtitleKind = StatusKind::kMuted;
                         row.rightTag = std::format("#{}", pack.priorityIndex + 1);
@@ -1159,7 +1159,7 @@ namespace UI
                 snap.technicalRows.push_back({ "Pack folder", win.packID });
                 snap.technicalRows.push_back({ "Preset file", TechPresetPath(win) });
                 if (win.parsed) {
-                    snap.technicalRows.push_back({ "Layers / Parts", std::format("{}  Ã‚Â·  {} AVM  Ã‚Â·  {} headparts",
+                    snap.technicalRows.push_back({ "Layers / Parts", std::format("{}  ·  {} AVM  ·  {} headparts",
                         win.format, win.avmLayerCount, win.headPartCount) });
                 }
             }
@@ -1201,7 +1201,7 @@ namespace UI
             }
 
             snap.detailTitle = FriendlyDisplayName(pack.id);
-            snap.detailSubtitle = std::format("Priority #{} of {}  Ã‚Â·  {}", pack.priorityIndex + 1, m_data.catalog.packs.size(),
+            snap.detailSubtitle = std::format("Priority #{} of {}  ·  {}", pack.priorityIndex + 1, m_data.catalog.packs.size(),
                 pack.enabled ? std::format("{} active", pack.activeCount) : "Turned off");
             snap.detailSubtitleKind = pack.enabled ? StatusKind::kMuted : StatusKind::kWarning;
 
@@ -1269,7 +1269,7 @@ namespace UI
 
             snap.hasTechnical = true;
             snap.technicalRows.push_back({ "Folder name", pack.id });
-            snap.technicalRows.push_back({ "Entries", std::format("{} total  Ã‚Â·  {} active  Ã‚Â·  {} overridden  Ã‚Â·  {} failed",
+            snap.technicalRows.push_back({ "Entries", std::format("{} total  ·  {} active  ·  {} overridden  ·  {} failed",
                 pack.totalEntries, pack.activeCount, pack.shadowedCount, pack.failedCount) });
             for (const auto& issue : m_data.catalog.CollectAllIssues()) {
                 if (Util::EqualsASCIIFolded(issue.packID, pack.id)) {
