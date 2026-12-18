@@ -114,6 +114,7 @@ target("identity-manager-tests")
         "src/Config/ConfigDetail.cpp",
         "src/Config/IdentityCatalog.cpp",
         "src/Config/ManagerConfig.cpp",
+        "src/Integration/SettingsHandoff.cpp",
         "src/Integration/SettingsIssues.cpp",
         "src/UI/ManagerViewModel.cpp"
     )

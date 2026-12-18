@@ -1,104 +1,147 @@
 #include "SettingsBridge.h"
 
-#include "OSFSettings.h"
 #include "OSFSettings_Diagnostics.h"
+#include "Runtime/FaceSaveGuard.h"
 #include "UI/IdentityManagerMenu.h"
-#include "Util/Log.h"
 
 #include "RE/U/UI.h"
 #include "RE/U/UIMessageQueue.h"
 
-#include <atomic>
+#include <bit>
+#include <chrono>
 #include <exception>
-#include <mutex>
-#include <string>
-#include <utility>
+#include <Windows.h>
+#undef ERROR
 
 namespace Integration
 {
     namespace
     {
-        constexpr const char* kModId = "osf.identity";
+        using OSFSettings::API::Invocation;
+        using OSFSettings::API::Status;
 
+        constexpr auto kModId = "osf.identity";
+        constexpr auto kSettingsMenu = "OSFSettingsMenu";
         OSFSettings::API::Client g_settings;
         OSFSettings::API::Diagnostics::Client g_diagnostics;
-        std::mutex g_openMutex;
-        OSFSettings::API::Invocation g_pendingOpen{ 0 };
-        std::atomic<bool> g_handoffSinkRegistered{ false };
 
-        void OnOpenManager(OSFSettings::API::Invocation a_invocation, const char*, const char*, void*) noexcept
+        void Complete(Invocation invocation, const char* error) noexcept
         {
-            try {
-                auto* ui = RE::UI::GetSingleton();
-                auto* queue = RE::UIMessageQueue::GetSingleton();
-                if (!ui || !queue ||
-                    !g_handoffSinkRegistered.load(std::memory_order_acquire) ||
-                    !ui->IsMenuRegistered(RE::BSFixedString(UI::kIdentityManagerMenuName)) ||
-                    !ui->IsMenuOpen(RE::BSFixedString("OSFSettingsMenu")) ||
-                    ui->IsMenuOpen(RE::BSFixedString("LoadingMenu"))) {
-                    g_settings.CompleteAction(a_invocation, false, "Identity Manager is unavailable right now.");
-                    return;
-                }
-
-                OSFSettings::API::Invocation displaced{ 0 };
-                {
-                    const std::scoped_lock lock{ g_openMutex };
-                    displaced = std::exchange(g_pendingOpen, a_invocation);
-                }
-                if (displaced != 0) {
-                    g_settings.CompleteAction(displaced, false, "Superseded by a newer request.");
-                }
-                if (ui->IsMenuOpen(RE::BSFixedString("PauseMenu"))) {
-                    queue->AddMessage(RE::BSFixedString("PauseMenu"), RE::UI_MESSAGE_TYPE::kHide);
-                }
-                queue->AddMessage(RE::BSFixedString("OSFSettingsMenu"), RE::UI_MESSAGE_TYPE::kHide);
-            } catch (...) {
-                REX::ERROR("[SettingsBridge] exception during openManager action");
+            const auto status = g_settings.CompleteAction(invocation, !error, error);
+            // Settings retires outstanding invocations when it clears the session.
+            if (status != Status::Ok && status != Status::UnknownInvocation) {
+                REX::WARN("[SettingsBridge] could not complete openManager {} (status {})",
+                    invocation, static_cast<unsigned>(status));
             }
         }
 
-        class SettingsMenuHandoffSink final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+        SettingsHandoff g_handoff{ Complete };
+
+        void CALLBACK Timeout(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER timer) noexcept
+        {
+            ::CloseThreadpoolTimer(timer);
+            // The SDK allows completion on a worker. No engine or movie access here.
+            g_handoff.Finish(reinterpret_cast<Invocation>(context), "Identity Manager did not open in time.");
+        }
+
+        bool HideSettings(Invocation invocation)
+        {
+            using namespace std::chrono_literals;
+            auto* ui = RE::UI::GetSingleton();
+            auto* queue = RE::UIMessageQueue::GetSingleton();
+            if (!ui || !queue || !ui->IsMenuOpen(kSettingsMenu) || ui->IsMenuOpen("LoadingMenu") ||
+                ui->IsMenuOpen(UI::kIdentityManagerMenuName)) {
+                return false;
+            }
+
+            // The callback owns the one-shot timer. Carry only the non-reusable SDK token.
+            static_assert(sizeof(Invocation) == sizeof(void*));
+            auto* timer = ::CreateThreadpoolTimer(Timeout, reinterpret_cast<void*>(invocation), nullptr);
+            if (!timer) {
+                REX::ERROR("[SettingsBridge] could not schedule openManager timeout (Win32 error {})", ::GetLastError());
+                return false;
+            }
+            // Negative FILETIME values are relative delays in 100 ns ticks.
+            using Tick = std::chrono::duration<std::int64_t, std::ratio<1, 10'000'000>>;
+            constexpr Tick timeout = 5s;
+            auto due = std::bit_cast<FILETIME>(-timeout.count());
+            ::SetThreadpoolTimer(timer, &due, 0, 0);
+
+            if (ui->IsMenuOpen("PauseMenu")) queue->AddMessage("PauseMenu", RE::UI_MESSAGE_TYPE::kHide);
+            queue->AddMessage(kSettingsMenu, RE::UI_MESSAGE_TYPE::kHide);
+            return true;
+        }
+
+        bool ShowManager(Invocation invocation)
+        {
+            auto* ui = RE::UI::GetSingleton();
+            auto* queue = RE::UIMessageQueue::GetSingleton();
+            if (!ui || !queue || ui->IsMenuOpen("LoadingMenu") ||
+                !ui->IsMenuRegistered(UI::kIdentityManagerMenuName) || g_handoff.Opening() != invocation) {
+                return false;
+            }
+            queue->AddMessage(UI::kIdentityManagerMenuName, RE::UI_MESSAGE_TYPE::kShow);
+            return true;
+        }
+
+        void OnOpenManager(Invocation invocation, const char*, const char*, void*) noexcept
+        {
+            try {
+                g_handoff.Open(invocation, HideSettings);
+            } catch (const std::exception& e) {
+                REX::ERROR("[SettingsBridge] openManager failed: {}", e.what());
+            } catch (...) {
+                REX::ERROR("[SettingsBridge] unknown exception during openManager");
+            }
+        }
+
+        class SettingsMenuHandoffSink final :
+            public RE::BSTEventSink<RE::MenuOpenCloseEvent>,
+            public RE::BSTEventSink<RE::GameResetEvent>,
+            public RE::BSTEventSink<RE::SaveLoadEvent>,
+            public RE::BSTEventSink<RE::TESLoadGameEvent>
         {
         public:
-            RE::BSEventNotifyControl ProcessEvent(
-                const RE::MenuOpenCloseEvent& a_event,
+            RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& event,
                 RE::BSTEventSource<RE::MenuOpenCloseEvent>*) noexcept override
             {
                 try {
-                    OSFSettings::API::Invocation invocation{ 0 };
-                    if (a_event.menuName != RE::BSFixedString("OSFSettingsMenu")) {
-                        return RE::BSEventNotifyControl::kContinue;
+                    if (event.menuName == kSettingsMenu) {
+                        if (event.opening) g_handoff.Cancel("Settings reopened before Identity Manager was ready.");
+                        else g_handoff.SettingsClosed(ShowManager);
+                    } else if (event.opening && (event.menuName == "MainMenu" || event.menuName == "LoadingMenu")) {
+                        g_handoff.Cancel("Game session changed.");
+                    } else if (!event.opening && event.menuName == UI::kIdentityManagerMenuName) {
+                        g_handoff.Cancel("Identity Manager closed before it was ready.");
                     }
-                    if (a_event.opening) {
-                        {
-                            const std::scoped_lock lock{ g_openMutex };
-                            invocation = std::exchange(g_pendingOpen, OSFSettings::API::Invocation{ 0 });
-                        }
-                        if (invocation != 0) {
-                            g_settings.CompleteAction(invocation, false, "Settings menu reopened before handoff completed.");
-                        }
-                        return RE::BSEventNotifyControl::kContinue;
-                    }
-
-                    {
-                        const std::scoped_lock lock{ g_openMutex };
-                        invocation = std::exchange(g_pendingOpen, OSFSettings::API::Invocation{ 0 });
-                    }
-                    if (!invocation) {
-                        return RE::BSEventNotifyControl::kContinue;
-                    }
-
-                    auto* ui = RE::UI::GetSingleton();
-                    auto* queue = RE::UIMessageQueue::GetSingleton();
-                    const bool ready = ui && queue &&
-                        ui->IsMenuRegistered(RE::BSFixedString(UI::kIdentityManagerMenuName)) &&
-                        !ui->IsMenuOpen(RE::BSFixedString("LoadingMenu"));
-                    if (g_settings.CompleteAction(invocation, ready) == OSFSettings::API::Status::Ok && ready) {
-                        queue->AddMessage(RE::BSFixedString(UI::kIdentityManagerMenuName), RE::UI_MESSAGE_TYPE::kShow);
-                    }
+                } catch (const std::exception& e) {
+                    REX::ERROR("[SettingsBridge] menu handoff failed: {}", e.what());
                 } catch (...) {
-                    REX::ERROR("[SettingsBridge] exception during MenuOpenCloseEvent");
+                    REX::ERROR("[SettingsBridge] unknown exception during menu handoff");
                 }
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            RE::BSEventNotifyControl ProcessEvent(const RE::SaveLoadEvent& event,
+                RE::BSTEventSource<RE::SaveLoadEvent>*) noexcept override
+            {
+                if (event.status == RE::SaveLoadEvent::Status::kBegin && Runtime::IsLoadOperation(event.opType)) {
+                    g_handoff.Cancel("Game loading.");
+                }
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            RE::BSEventNotifyControl ProcessEvent(const RE::GameResetEvent&,
+                RE::BSTEventSource<RE::GameResetEvent>*) noexcept override
+            {
+                g_handoff.Cancel("Game session reset.");
+                return RE::BSEventNotifyControl::kContinue;
+            }
+
+            RE::BSEventNotifyControl ProcessEvent(const RE::TESLoadGameEvent&,
+                RE::BSTEventSource<RE::TESLoadGameEvent>*) noexcept override
+            {
+                g_handoff.Cancel("Game loaded.");
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
@@ -106,7 +149,6 @@ namespace Integration
 
     void InitSettingsBridge()
     {
-        using OSFSettings::API::Status;
         g_diagnostics.Init();
         if (!g_settings.Init()) {
             if (!g_diagnostics) REX::INFO("[SettingsBridge] OSF Settings unavailable, running standalone");
@@ -122,39 +164,35 @@ namespace Integration
         }
     }
 
-    void InstallSettingsMenuHandoff() noexcept
+    void InstallSettingsMenuHandoff()
     {
-        if (!g_settings) {
+        if (!g_settings) return;
+
+        // Empty installations have a usable manager but no appearance save guard.
+        auto* ui = RE::UI::GetSingleton();
+        auto* reset = RE::GameResetEvent::GetEventSource();
+        auto* load = RE::SaveLoadEvent::GetEventSource();
+        auto* loaded = RE::TESLoadGameEvent::GetEventSource();
+        if (!ui || !reset || !load || !loaded) {
+            REX::WARN("[SettingsBridge] lifecycle events unavailable, openManager disabled");
             return;
         }
-        try {
-            auto* ui = RE::UI::GetSingleton();
-            if (!ui) {
-                REX::WARN("[SettingsBridge] RE::UI unavailable; settings menu handoff disabled");
-                return;
-            }
-            static SettingsMenuHandoffSink sink;
-            ui->RegisterSink(&sink);
-            g_handoffSinkRegistered.store(true, std::memory_order_release);
-        } catch (...) {
-            REX::ERROR("[SettingsBridge] exception installing settings menu handoff");
-        }
+        static SettingsMenuHandoffSink sink;
+        ui->RegisterSink<RE::MenuOpenCloseEvent>(&sink);
+        reset->RegisterSink(&sink);
+        load->RegisterSink(&sink);
+        loaded->RegisterSink(&sink);
+        g_handoff.Enable();
     }
 
-    void CancelPendingSettingsHandoff() noexcept
+    SettingsHandoff::Invocation ManagerOpening()
     {
-        try {
-            OSFSettings::API::Invocation pending{ 0 };
-            {
-                const std::scoped_lock lock{ g_openMutex };
-                pending = std::exchange(g_pendingOpen, OSFSettings::API::Invocation{ 0 });
-            }
-            if (pending != 0) {
-                g_settings.CompleteAction(pending, false, "Cancelled by world reset.");
-            }
-        } catch (...) {
-            REX::ERROR("[SettingsBridge] exception cancelling pending settings handoff");
-        }
+        return g_handoff.Opening();
+    }
+
+    void ManagerResponded(SettingsHandoff::Invocation invocation)
+    {
+        g_handoff.Finish(invocation);
     }
 
     void PublishStartupDiagnostics(

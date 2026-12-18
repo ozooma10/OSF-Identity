@@ -3,7 +3,6 @@
 #include "Util/Performance.h"
 #include "GeneratedFaceFlags.h"
 #include "IdentityService.h"
-#include "Integration/SettingsBridge.h"
 #include "NpcPreviewStage.h"
 #include "OverlayRuntime.h"
 
@@ -104,7 +103,6 @@ namespace Runtime
                     // Reset can arrive off-thread. Touch only plugin-owned state.
                     GetIdentityService().OnWorldReset();
                     NpcPreviewStage::Get().OnWorldReset();
-                    Integration::CancelPendingSettingsHandoff();
                 } catch (...) {
                     REX::ERROR("[FaceSaveGuard] exception during GameResetEvent");
                 }
@@ -120,11 +118,9 @@ namespace Runtime
                 RE::BSTEventSource<RE::SaveLoadEvent>*) noexcept override
             {
                 try {
-                    using Op = RE::SaveLoadEvent::OpType;
                     using Status = RE::SaveLoadEvent::Status;
                     using T = OverlayPlan::Transition;
-                    if (event.opType == Op::kQuickload || event.opType == Op::kLoad ||
-                        event.opType == Op::kLoadMostRecent || event.opType == Op::kLoadNamedFile) {
+                    if (IsLoadOperation(event.opType)) {
                         auto& runtime = GetOverlayRuntime();
                         if (event.status == Status::kBegin) {
                             NpcPreviewStage::Get().OnWorldLoadState(true);

@@ -2,18 +2,47 @@
 
 #include "Config/IdentityCatalog.h"
 
+#include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
 namespace Integration
 {
     void InitSettingsBridge();
+    void InstallSettingsMenuHandoff();
 
-    // Registers the MenuOpenCloseEvent sink used to hand off from OSFSettingsMenu to OSFIdentityManagerMenu.
-    void InstallSettingsMenuHandoff() noexcept;
+    // Settings keeps an action busy until completion. A late timer or a retired
+    // movie can finish only the invocation that started it.
+    class SettingsHandoff
+    {
+    public:
+        using Invocation = std::uint64_t;
+        using Complete = void (*)(Invocation, const char* error) noexcept;
+        using Dispatch = bool (*)(Invocation);
 
-    // Cancels and completes any pending OSF Settings menu handoff invocation (safe from any thread).
-    void CancelPendingSettingsHandoff() noexcept;
+        explicit SettingsHandoff(Complete complete) : m_complete(complete) {}
+
+        void Enable();
+        void Open(Invocation invocation, Dispatch hideSettings);
+        void SettingsClosed(Dispatch showManager);
+        [[nodiscard]] Invocation Opening() const;
+        void Finish(Invocation invocation, const char* error = nullptr);
+        void Cancel(const char* reason);
+
+    private:
+        enum class Stage { kUnavailable, kIdle, kClosingSettings, kOpeningManager };
+
+        void Send(Invocation invocation, Dispatch dispatch, const char* failure);
+
+        Complete m_complete;
+        mutable std::mutex m_mutex;
+        Stage m_stage{ Stage::kUnavailable };
+        Invocation m_pending{};
+    };
+
+    [[nodiscard]] SettingsHandoff::Invocation ManagerOpening();
+    void ManagerResponded(SettingsHandoff::Invocation invocation);
 
     struct StartupIssue
     {

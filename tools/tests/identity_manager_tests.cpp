@@ -5,13 +5,17 @@
 #include "UI/ManagerViewModel.h"
 
 #include <algorithm>
+#include <atomic>
+#include <barrier>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -78,6 +82,117 @@ namespace
         config.SetNpcOverride("STARFIELD.ESM:059a7", {});
         EXPECT(config.GetNpcOverride("Starfield.esm:000059A7").mode == kAuto);
         EXPECT(config.GetNpcOverride("OTHER.esm:59a7").mode == kVanilla);
+    }
+
+    void TestSettingsHandoff()
+    {
+        using Handoff = Integration::SettingsHandoff;
+        using Invocation = Handoff::Invocation;
+        struct Result
+        {
+            Invocation token;
+            bool success;
+        };
+        static std::vector<Result> results;
+        static int shows = 0;
+        const auto hide = [](Invocation) { return true; };
+        const auto show = [](Invocation) { ++shows; return true; };
+        const auto refused = [](Invocation) { return false; };
+        const auto broken = [](Invocation) -> bool { throw std::runtime_error("dispatch failed"); };
+        Handoff handoff{ [](Invocation token, const char* error) noexcept {
+            results.push_back({ token, !error });
+        } };
+        const auto expectResult = [](Invocation token, bool success) {
+            EXPECT(results.size() == 1 && results.front().token == token && results.front().success == success);
+            results.clear();
+        };
+
+        // Registration is only enabled after a usable manager has been published.
+        handoff.Open(1, broken);
+        expectResult(1, false);
+        handoff.Enable();
+        handoff.Open(2, hide);
+        handoff.Finish(2);  // no show yet
+        EXPECT(results.empty() && !handoff.Opening());
+        handoff.Finish(2, "timeout");
+        handoff.SettingsClosed(show);
+        EXPECT(shows == 0);
+        expectResult(2, false);
+
+        handoff.Open(3, hide);
+        handoff.SettingsClosed(show);
+        handoff.SettingsClosed(show);
+        EXPECT(results.empty() && shows == 1 && handoff.Opening() == 3);
+        handoff.Cancel("load started");
+        handoff.Finish(3);
+        expectResult(3, false);
+
+        handoff.Open(4, hide);
+        handoff.SettingsClosed(show);
+        handoff.Finish(3, "late timeout");
+        handoff.Finish(3);  // retired movie
+        EXPECT(results.empty() && handoff.Opening() == 4);
+        handoff.Finish(4);
+        handoff.Finish(4, "late timeout");
+        expectResult(4, true);
+
+        handoff.Open(5, hide);
+        handoff.Cancel("Settings reopened");
+        handoff.SettingsClosed(show);
+        EXPECT(shows == 2);
+        expectResult(5, false);
+        handoff.Open(6, refused);
+        expectResult(6, false);
+        handoff.Open(7, hide);
+        handoff.SettingsClosed(refused);
+        expectResult(7, false);
+
+        for (Invocation token : { 8, 9 }) {
+            try {
+                if (token == 8) handoff.Open(token, broken);
+                else {
+                    handoff.Open(token, hide);
+                    handoff.SettingsClosed(broken);
+                }
+                EXPECT(false);
+            } catch (const std::runtime_error& error) {
+                EXPECT(std::string_view(error.what()) == "dispatch failed");
+            }
+            expectResult(token, false);
+        }
+
+        handoff.Open(10, hide);
+        handoff.SettingsClosed(show);
+        handoff.Finish(10, "movie never responded");
+        handoff.Finish(10);
+        expectResult(10, false);
+    }
+
+    void TestSettingsCompletionRace()
+    {
+        using Handoff = Integration::SettingsHandoff;
+        static std::atomic<int> completions{};
+        Handoff handoff{ [](Handoff::Invocation, const char*) noexcept { ++completions; } };
+        handoff.Enable();
+        const auto send = [](Handoff::Invocation) { return true; };
+        std::barrier race{ 2 };
+        constexpr int rounds = 100;
+        std::jthread timer([&] {
+            for (int i = 1; i <= rounds; ++i) {
+                race.arrive_and_wait();
+                handoff.Finish(i, "timeout");
+                race.arrive_and_wait();
+            }
+        });
+        for (int i = 1; i <= rounds; ++i) {
+            handoff.Open(i, send);
+            handoff.SettingsClosed(send);
+            EXPECT(handoff.Opening() == static_cast<Handoff::Invocation>(i));
+            race.arrive_and_wait();
+            handoff.Finish(i);
+            race.arrive_and_wait();
+            EXPECT(completions == i && !handoff.Opening());
+        }
     }
 
     void TestSettingsIssues()
@@ -1252,6 +1367,8 @@ int main()
     TestNpcOverrideKeys();
     TestManagerConfigParsing();
     TestSettingsIssues();
+    TestSettingsHandoff();
+    TestSettingsCompletionRace();
     TestManagerSaveLimit();
     TestManagerConfigPersistence();
     TestPriorityAndSelection();

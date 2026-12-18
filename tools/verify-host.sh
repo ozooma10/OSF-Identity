@@ -42,6 +42,7 @@ echo "[verify-host] building host test suites with $cxx"
     src/Config/ConfigDetail.cpp \
     src/Config/IdentityCatalog.cpp \
     src/Config/ManagerConfig.cpp \
+    src/Integration/SettingsHandoff.cpp \
     src/Integration/SettingsIssues.cpp \
     src/UI/ManagerViewModel.cpp \
     -o "$build_dir/identity-manager-tests"

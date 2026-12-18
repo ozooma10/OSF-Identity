@@ -1,6 +1,7 @@
 #include "IdentityManagerMenu.h"
 
 #include "ManagerViewModel.h"
+#include "Integration/SettingsBridge.h"
 #include "Runtime/IdentityService.h"
 #include "Runtime/NpcPreviewStage.h"
 #include "Runtime/OverlayRuntime.h"
@@ -21,6 +22,7 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 namespace UI
 {
@@ -292,6 +294,7 @@ namespace UI
                     const bool forceAll = (a_params.argCount >= 1 && a_params.args &&
                         a_params.args[0].IsBoolean() && a_params.args[0].GetBoolean());
                     bool dirty = false;
+                    Integration::SettingsHandoff::Invocation invocation{};
                     ManagerViewSnapshot snap{};
                     ShortcutKeyNames keyNames;
                     {
@@ -303,6 +306,7 @@ namespace UI
                         if (dirty) {
                             snap = m_viewModel.BuildSnapshot();
                             keyNames = m_keyNames;
+                            invocation = std::exchange(m_settingsInvocation, 0);
                         }
                     }
 
@@ -406,6 +410,9 @@ namespace UI
                     setText(out, "previewNpcName", snap.previewNpcName);
                     setText(out, "previewLookName", snap.previewLookName);
                     out.SetMember("previewAvmPending", Value(snap.previewHasAvmPending));
+
+                    // A full response proves the movie loaded and reached its native bridge.
+                    if (invocation && IsSessionWorldCurrent()) Integration::ManagerResponded(invocation);
                 } catch (...) {
                     REX::ERROR("[IdentityManagerMenu] exception in native Call()");
                 }
@@ -452,6 +459,7 @@ namespace UI
                 m_lastSelectedPreviewID = 0;
                 m_hasLastTick = false;
                 Runtime::GetOverlayRuntime().SetMenuSuspended(true);
+                const auto invocation = Integration::ManagerOpening();
                 std::uint32_t initialPreview = 0;
                 {
                     const std::scoped_lock lock{ m_lock };
@@ -461,6 +469,7 @@ namespace UI
                         .details = BoundKeyName("YButton")
                     };
                     m_viewModel.Refresh();
+                    m_settingsInvocation = invocation;
                     initialPreview = m_viewModel.PreviewNpcFormID();
                 }
                 SyncAndSelectPreview(initialPreview);
@@ -491,6 +500,7 @@ namespace UI
             std::mutex m_lock;
             ManagerViewModel m_viewModel;
             ShortcutKeyNames m_keyNames;
+            Integration::SettingsHandoff::Invocation m_settingsInvocation{};
             std::uint32_t m_retryPreview{};
             std::uint32_t m_lastSelectedPreviewID{ 0 };
             std::chrono::steady_clock::time_point m_lastTick{};
