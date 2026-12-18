@@ -77,6 +77,8 @@ Open the manager from the OSF Settings Home screen, its settings page or a hotke
 - Turn packs on or off and choose which pack wins.
 - See which NPCs need attention and why their preset didn't load.
 
+If a pinned preset fails, **Technical details** shows the failed pack and file separately from the active fallback. Click **Next** or press Right to see more rows. **First** returns to the first page.
+
 Nearby NPCs update when you close the manager. Your choices are saved in `Documents/My Games/Starfield/SFSE/OSFIdentity/manager.json`. Without OSF Settings, packs still work, but you can't open the manager.
 
 ## How it behaves

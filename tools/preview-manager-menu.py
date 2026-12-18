@@ -17,6 +17,8 @@ PREVIEW_HOST_AS = r"""
 package
 {
     import flash.display.BitmapData;
+    import flash.display.DisplayObjectContainer;
+    import flash.text.TextField;
     import flash.display.MovieClip;
     import flash.display.StageScaleMode;
     import flash.events.Event;
@@ -202,7 +204,9 @@ package
             } else if (rowFor(selectedItem)[0] == "Sam Coe") {
                 list = [
                     choice("Weathered Sam", "Needs a face slider mod that isn't installed.", "Can't load", 2, false, false),
-                    choice("Original look", "")
+                    choice("Frontier Sam", "", "", 1, true),
+                    choice("Original look", ""),
+                    choice("Automatic", "Uses your pack order.")
                 ];
             } else {
                 list = [
@@ -257,17 +261,22 @@ package
                 attentionBanner: problem, feedbackBanner: "", feedbackError: false,
                 choicesHeading: currentTab == 1 ? "Options" : "Look", choiceTotal: options.length, choices: options,
                 showTechnical: showTech, technicalRows: !showTech ? [] : [
+                    { label: "Failed pack", value: "03_Weathered_Sam" },
+                    { label: "Detail", value: "Slider ID is absent from the race and sex chargen descriptor map for this appearance." },
+                    { label: "Missing IDs", value: "92, 93, 94, 95, 97, 102 (+6 more)" },
+                    { label: "Error code", value: "bone_slider_not_found" },
+                    { label: "Failed file", value: "03_Weathered_Sam/Starfield.esm/0029D488.ref -> Weathered_Sam_Final_V3.json" },
                     { label: "Form ID", value: "Starfield.esm:0029D488 (0x0029D488)" },
                     { label: "Editor ID", value: "Companion_SamCoe" },
                     { label: "Traits", value: "Human / Male / Unique" },
-                    { label: "Preset file", value: "03_Weathered_Sam/Starfield.esm/0029D488.ref -> Weathered_Sam_Final_V3.json" },
-                    { label: "Error code", value: "bone_slider_not_found" },
-                    { label: "Missing IDs", value: "92, 93, 94, 95, 97, 102 (+6 more)" },
-                    { label: "Detail", value: "ID is absent from the race/sex chargen descriptor map" }
+                    { label: "Active pack", value: "Frontier Sam" },
+                    { label: "Preset file", value: "Frontier Sam/Starfield.esm/0029D488.npc" },
+                    { label: "Layers / Parts", value: "CK  \u00B7  0 AVM  \u00B7  8 headparts" },
+                    { label: "Runtime state", value: "Ready" }
                 ],
                 previewState: 3, previewHasNpc: true,
                 previewNpcName: currentTab == 1 ? "Sarah Morgan" : selected[0],
-                previewLookName: currentTab == 1 ? "Frontier Sarah" : (sam ? "Needs attention" : selected[1]),
+                previewLookName: currentTab == 1 ? "Frontier Sarah" : (sam ? "Frontier Sam" : selected[1]),
                 previewAvmPending: false
             };
         }
@@ -283,14 +292,28 @@ package
                 ["person-detail-tech", function():void {
                     handleCommand("back");
                     handleCommand("openRow", "0");
-                    handleCommand("move", "2");
+                    handleCommand("move", "4");
                     handleCommand("activate");
                 }],
+                ["technical-last", function():void { menu.ProcessUserEvent("Right", true); }],
+                ["technical-return", function():void { menu.ProcessUserEvent("Right", true); }],
                 ["packs-list", function():void { handleCommand("tab", "1"); }],
                 ["pack-detail", function():void { handleCommand("openRow", "1"); }],
                 ["people-filtered", function():void { handleCommand("clickChoice", "3"); }],
                 ["gamepad", function():void { gamepad = true; handleCommand("openRow", "1"); }]
             ];
+        }
+
+        private function visibleText(parent:DisplayObjectContainer):String
+        {
+            var result:String = "";
+            for (var i:int = 0; i < parent.numChildren; ++i) {
+                var child:Object = parent.getChildAt(i);
+                if (!child.visible) continue;
+                if (child is TextField) result += child.text + "|";
+                if (child is DisplayObjectContainer) result += visibleText(child as DisplayObjectContainer);
+            }
+            return result;
         }
 
         private function onFrame(e:Event):void
@@ -304,7 +327,18 @@ package
             } else if (phase == 0) {
                 pages[page][1]();
             } else if (phase == 3) {
-                if (captureMode) capturePng(pages[page][0]);
+                var name:String = pages[page][0];
+                if (name == "person-detail-tech" || name == "technical-last" || name == "technical-return") {
+                    var text:String = visibleText(menu);
+                    var first:Boolean = text.indexOf("FAILED PACK|03_Weathered_Sam|DETAIL|Slider ID") >= 0 &&
+                        text.indexOf("MISSING IDS|92, 93") >= 0;
+                    var last:Boolean = text.indexOf("RUNTIME STATE|Ready|") >= 0;
+                    if (first == last || last != (name == "technical-last")) {
+                        trace("[verify] FAIL " + name + " " + text);
+                        return;
+                    }
+                }
+                if (captureMode) capturePng(name);
                 trace("[verify] OK " + pages[page][0]);
             }
         }

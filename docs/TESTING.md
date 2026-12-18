@@ -10,6 +10,16 @@ the pinned CommonLibSF types. The separate
 `OSFIdentityMenuLoad.dll` can request one fixed alternate fixture at the main
 menu. Neither has an install rule. The framework DLL is the only plugin in the release archive.
 
+Run both offline menu checks with the local Flex, JDK, Ruffle and game fonts.
+The preview opens twelve technical rows, checks the visible error, pages to
+the runtime state with Right and returns to the first page. Add `--capture`
+to save the rendered frames in `build/preview`.
+
+```powershell
+python -B tools/preview-manager-menu.py
+python -B tools/preview-manager-menu.py --large
+```
+
 The live test targets Steam 1.16.244.0. It needs the sibling OSF Test Harness,
 its built plugin and capture helper, the pinned fixture, Auto Load and a
 running desktop watcher. Leave Starfield and MO2 closed. This background

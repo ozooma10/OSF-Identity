@@ -38,7 +38,7 @@ package
         private static const CHECK_W:int = 48;
         private static const PAD:int = 16;
 
-        private static const TECH_ROWS:int = 9;
+        private static const TECH_NAV_H:int = 36;
         private static const TECH_VALUE_X:int = 176;
 
         private var code:Object;
@@ -76,6 +76,10 @@ package
         private var choiceSlots:Array = [];
         private var techPanel:Sprite;
         private var techRows:Array = [];
+        private var techFirst:int = 0;
+        private var techNext:int = 0;
+        private var techNav:Sprite;
+        private var techCaption:TextField;
 
         private var scrollBar:Sprite;
         private var helpText:TextField;
@@ -149,6 +153,7 @@ package
                     break;
                 case "Right":
                     if (state && !inDetail) dispatch("activate");
+                    else if (techPanel.visible && techNav.visible) nextTechnicalPage();
                     break;
                 case "LShoulder":
                 case "RShoulder":
@@ -355,14 +360,12 @@ package
 
             techPanel = new Sprite();
             techPanel.x = LEFT;
+            techPanel.visible = false;
             detailView.addChild(techPanel);
-            for (var t:int = 0; t < TECH_ROWS; ++t) {
-                var key:TextField = IdentityStyle.field("", 0, 0, TECH_VALUE_X - 8, 28, IdentityStyle.TAG_SIZE, IdentityStyle.MUTED, IdentityStyle.LABEL);
-                var text:TextField = IdentityStyle.field("", TECH_VALUE_X, 0, WIDTH - TECH_VALUE_X, 60, IdentityStyle.CAPTION_SIZE, IdentityStyle.TEXT, IdentityStyle.BODY, true);
-                techPanel.addChild(key);
-                techPanel.addChild(text);
-                techRows.push({ key: key, text: text });
-            }
+            techNav = button(techPanel, nextTechnicalPage);
+            IdentityStyle.rect(techNav.graphics, 0, 0, WIDTH, TECH_NAV_H, IdentityStyle.ROW, IdentityStyle.ROW_ALPHA);
+            techCaption = IdentityStyle.field("", PAD, 0, WIDTH - 2 * PAD, TECH_NAV_H, IdentityStyle.CAPTION_SIZE, IdentityStyle.TEXT, IdentityStyle.LABEL);
+            techNav.addChild(techCaption);
         }
 
         // One description line for whatever is highlighted, like the native Settings menu.
@@ -533,6 +536,7 @@ package
             paintFooter();
             listView.visible = !inDetail;
             detailView.visible = inDetail;
+            if (!inDetail || !state.showTechnical) techFirst = 0;
             if (inDetail) renderDetail();
             else renderList();
             renderStage();
@@ -707,6 +711,12 @@ package
             IdentityStyle.centerLabel(slot.label, ROW_H);
         }
 
+        private function nextTechnicalPage(event:MouseEvent = null):void
+        {
+            techFirst = techNext;
+            renderTechnical(techPanel.y);
+        }
+
         private function renderTechnical(top:Number):void
         {
             var rows:Array = state.technicalRows as Array;
@@ -714,26 +724,44 @@ package
             if (!techPanel.visible) return;
             techPanel.y = top;
             techPanel.graphics.clear();
+            if (techFirst >= rows.length) techFirst = 0;
+
+            // Page at row boundaries using the actual wrapped height in the current font.
+            var available:Number = HELP_Y - top - TECH_NAV_H - 8;
             var y:Number = 0;
-            var full:Boolean = false;
-            for (var i:int = 0; i < techRows.length; ++i) {
-                var row:Object = techRows[i];
-                var shown:Boolean = !full && i < rows.length;
-                if (shown) {
-                    IdentityStyle.fit(row.key, String(rows[i].label || "").toUpperCase());
-                    IdentityStyle.fit(row.text, String(rows[i].value || ""), IdentityStyle.CAPTION_SIZE * 2.7);
-                    var h:Number = Math.max(32, Math.ceil(row.text.textHeight) + 12);
-                    if (top + y + h > HELP_Y - 6) {
-                        full = true;
-                        shown = false;
-                    } else {
-                        row.text.y = y + 4;
-                        row.key.y = y + 4 + Math.round((IdentityStyle.CAPTION_SIZE - IdentityStyle.TAG_SIZE) / 2);
-                        y += h;
-                        IdentityStyle.rect(techPanel.graphics, 0, y - 1, WIDTH, 1, IdentityStyle.LINE_DIM);
-                    }
+            var count:int = 0;
+            for (var i:int = techFirst; i < rows.length; ++i) {
+                if (count == techRows.length) {
+                    var key:TextField = IdentityStyle.field("", 0, 0, TECH_VALUE_X - 8, 28, IdentityStyle.TAG_SIZE, IdentityStyle.MUTED, IdentityStyle.LABEL);
+                    var text:TextField = IdentityStyle.field("", TECH_VALUE_X, 0, WIDTH - TECH_VALUE_X, available, IdentityStyle.CAPTION_SIZE, IdentityStyle.TEXT, IdentityStyle.BODY, true);
+                    techPanel.addChild(key);
+                    techPanel.addChild(text);
+                    techRows.push({ key: key, text: text });
                 }
-                row.key.visible = row.text.visible = shown;
+                var row:Object = techRows[count];
+                IdentityStyle.fit(row.text, String(rows[i].value || ""), available - 12);
+                var h:Number = Math.max(32, Math.ceil(row.text.textHeight) + 12);
+                if (y + h > available) break;
+                IdentityStyle.fit(row.key, String(rows[i].label || "").toUpperCase());
+                row.key.visible = row.text.visible = true;
+                row.text.y = y + 4;
+                row.text.height = h - 4;
+                row.key.y = y + 4 + Math.round((IdentityStyle.CAPTION_SIZE - IdentityStyle.TAG_SIZE) / 2);
+                y += h;
+                IdentityStyle.rect(techPanel.graphics, 0, y - 1, WIDTH, 1, IdentityStyle.LINE_DIM);
+                ++count;
+            }
+            for (var j:int = count; j < techRows.length; ++j) {
+                techRows[j].key.visible = techRows[j].text.visible = false;
+            }
+
+            techNext = i < rows.length ? i : 0;
+            techNav.visible = techFirst > 0 || techNext > 0;
+            if (techNav.visible) {
+                techNav.y = available + 2;
+                var range:String = (techFirst + 1) + " - " + i + " / " + rows.length;
+                IdentityStyle.setText(techCaption, range + (techNext ? "    NEXT" : "    FIRST") + "    [RIGHT]  >");
+                IdentityStyle.centerLabel(techCaption, TECH_NAV_H);
             }
         }
 
