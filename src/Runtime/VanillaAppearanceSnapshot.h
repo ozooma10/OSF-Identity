@@ -1,6 +1,9 @@
 #pragma once
 
+#include "OverlayPlan.h"
+
 #include <cstdint>
+#include <expected>
 #include <string>
 #include <vector>
 
@@ -64,6 +67,7 @@ namespace Runtime
         bool originalGeneratedFace{ false };
     };
 
-    [[nodiscard]] bool CaptureVanillaAppearance(const RE::TESNPC* a_target, VanillaAppearanceSnapshot& a_out);
-    [[nodiscard]] bool RestoreVanillaAppearance(RE::TESNPC* a_target, const VanillaAppearanceSnapshot& a_snapshot);
+    [[nodiscard]] bool CaptureVanillaAppearance(RE::TESNPC& target, VanillaAppearanceSnapshot& snapshot);
+    [[nodiscard]] std::expected<void, AppearanceError> RestoreVanillaAppearance(
+        RE::TESNPC& target, const VanillaAppearanceSnapshot& snapshot);
 }

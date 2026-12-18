@@ -1,18 +1,15 @@
 #pragma once
 
-#include "Config/Preset.h"
-#include "Config/Resolver.h"
+#include "Config/PreparedAssignment.h"
 #include "OverlayPlan.h"
+
+#include <expected>
 
 namespace Runtime
 {
-    [[nodiscard]] Application ApplyPresetToNPC(
-        RE::TESNPC* a_target,
-        const Config::AppearancePreset& a_preset,
-        const Config::ResolvedAppearanceDependencies& a_dependencies,
-        bool a_allowMissingRace,
-        bool a_enableRuntimeGeneratedFace,
-        RE::TESNPC* a_faceNPC = nullptr);
+    [[nodiscard]] std::expected<void, AppearanceError> ApplyPresetToNPC(
+        RE::TESNPC& target, const Config::PreparedAssignment& assignment, RE::TESNPC* faceSource = nullptr);
 
-    void EnableRuntimeGeneratedFace(RE::TESNPC* a_target);
+    [[nodiscard]] bool SetBoneGroup(RE::TESNPC& target, std::uint32_t regionID, const RE::BSFixedStringCS& key, float value);
+    void EnableRuntimeGeneratedFace(RE::TESNPC& target);
 }

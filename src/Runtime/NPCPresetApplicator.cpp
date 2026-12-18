@@ -11,70 +11,60 @@ namespace Runtime
 {
     namespace
     {
-        void ApplyMorphs(RE::TESNPC* a_target, const Config::AppearancePreset& a_preset)
+        bool ApplyMorphs(RE::TESNPC& target, const Config::AppearancePreset& preset)
         {
-            if (a_target->shapeBlendData) {
-                a_target->shapeBlendData->clear();
+            if (target.shapeBlendData) {
+                target.shapeBlendData->clear();
             }
-            if (a_target->facialBoneValues) {
-                a_target->facialBoneValues->clear();
+            if (target.facialBoneValues) {
+                target.facialBoneValues->clear();
             }
-            if (a_target->facialBoneGroupValues) {
-                for (auto& region : *a_target->facialBoneGroupValues) {
+            if (target.facialBoneGroupValues) {
+                for (auto& region : *target.facialBoneGroupValues) {
                     if (region.value) {
                         region.value->clear();
                     }
                 }
             }
 
-            a_target->morphWeight.thin = static_cast<float>(a_preset.morphWeights.x);
-            a_target->morphWeight.muscular = static_cast<float>(a_preset.morphWeights.y);
-            a_target->morphWeight.fat = static_cast<float>(a_preset.morphWeights.z);
+            target.morphWeight.thin = static_cast<float>(preset.morphWeights.x);
+            target.morphWeight.muscular = static_cast<float>(preset.morphWeights.y);
+            target.morphWeight.fat = static_cast<float>(preset.morphWeights.z);
 
-            const auto& regions = a_preset.bodyMorphRegionValues;
-            const std::size_t existingCount = a_target->bodyMorphValues ? a_target->bodyMorphValues->size() : 0u;
+            const auto& regions = preset.bodyMorphRegionValues;
+            const std::size_t existingCount = target.bodyMorphValues ? target.bodyMorphValues->size() : 0u;
             // Omitted or empty regions mean neutral; when switching live from a longer
             // region vector to a shorter one, zero out trailing indices so previous
             // pack values do not bleed through. Avoid allocating when both are empty.
             const std::size_t count = std::max(existingCount, regions.size());
             for (std::size_t i = 0; i < count; ++i) {
                 const float value = i < regions.size() ? static_cast<float>(regions[i]) : 0.0f;
-                a_target->SetBodyMorph(static_cast<std::uint32_t>(i), value);
+                target.SetBodyMorph(static_cast<std::uint32_t>(i), value);
             }
-            for (const auto& morph : a_preset.facialMorphSliders) {
+            for (const auto& morph : preset.facialMorphSliders) {
                 const RE::BSFixedStringCS key{ morph.name.c_str() };
-                a_target->SetShapeBlend(key, static_cast<float>(morph.value));
+                target.SetShapeBlend(key, static_cast<float>(morph.value));
             }
-            for (const auto& region : a_preset.facialBoneRegions) {
+            for (const auto& region : preset.facialBoneRegions) {
                 for (const auto& slider : region.sliders) {
                     if (slider.id != 0) {
-                        a_target->SetFacialBone(slider.id, static_cast<float>(slider.value));
+                        target.SetFacialBone(slider.id, static_cast<float>(slider.value));
                         continue;
                     }
                     const RE::BSFixedStringCS key{ slider.groupName.c_str() };
-                    a_target->EnsureFacialBoneGroup(region.regionID, key);
-                    if (!a_target->facialBoneGroupValues) {
-                        continue;
-                    }
-                    const auto outer = a_target->facialBoneGroupValues->find(region.regionID);
-                    if (outer == a_target->facialBoneGroupValues->end() || !outer->value) {
-                        continue;
-                    }
-                    for (auto& entry : *outer->value) {
-                        if (entry.key == key) {
-                            entry.value = static_cast<float>(slider.value);
-                            break;
-                        }
+                    if (!SetBoneGroup(target, region.regionID, key, static_cast<float>(slider.value))) {
+                        return false;
                     }
                 }
             }
+            return true;
         }
 
         void ApplyVisuals(
-            RE::TESNPC* a_target,
-            const Config::AppearancePreset& a_preset,
-            const Config::ResolvedAppearanceDependencies& a_dependencies,
-            RE::TESNPC* a_faceNPC)
+            RE::TESNPC& target,
+            const Config::AppearancePreset& preset,
+            const Config::ResolvedAppearanceDependencies& dependencies,
+            RE::TESNPC* faceNPC)
         {
             static_assert(offsetof(RE::BGSHeadPart, extraParts) == 0x110);
             static_assert(offsetof(RE::BGSHeadPart, type) == 0x148);
@@ -87,196 +77,201 @@ namespace Runtime
             // leveled clones and zero-AVM NPCs).
             std::vector<RE::BGSHeadPart*> desiredExtraParts;
             desiredExtraParts.reserve(8);
-            auto collectExtras = [&](auto& a_self, RE::BGSHeadPart* a_parent, const std::size_t a_depth) -> void {
-                if (!a_parent || a_depth >= 8) {
+            auto collectExtras = [&](auto& self, RE::BGSHeadPart* parent, const std::size_t depth) -> void {
+                if (!parent || depth >= 8) {
                     return;
                 }
-                for (auto* extra : a_parent->extraParts) {
+                for (auto* extra : parent->extraParts) {
                     if (!extra) {
                         continue;
                     }
                     if (std::ranges::find(desiredExtraParts, extra) == desiredExtraParts.end()) {
                         desiredExtraParts.push_back(extra);
-                        a_self(a_self, extra, a_depth + 1);
+                        self(self, extra, depth + 1);
                     }
                 }
             };
-            for (auto* part : a_dependencies.uniqueHeadParts) {
+            for (auto* part : dependencies.uniqueHeadParts) {
                 collectExtras(collectExtras, part, 0);
             }
-            for (auto* part : a_dependencies.miscHeadParts) {
+            for (auto* part : dependencies.miscHeadParts) {
                 collectExtras(collectExtras, part, 0);
             }
 
             std::vector<RE::BGSHeadPart*> originalHeadParts;
             {
-                auto headParts = a_target->headParts.Lock();
+                auto headParts = target.headParts.Lock();
                 originalHeadParts.assign((*headParts).begin(), (*headParts).end());
             }
             std::size_t keptCount = 0;
             for (auto* part : originalHeadParts) {
                 if (!part) continue;
                 const auto slot = static_cast<std::size_t>(part->type.get());
-                const bool keep = slot >= a_dependencies.uniqueHeadParts.size() ||
-                                  part == a_dependencies.uniqueHeadParts[slot] ||
+                const bool keep = slot >= dependencies.uniqueHeadParts.size() ||
+                                  part == dependencies.uniqueHeadParts[slot] ||
                                   std::ranges::find(desiredExtraParts, part) != desiredExtraParts.end() ||
                                   (part->type.get() == RE::BGSHeadPart::HeadPartType::kMisc &&
-                                      std::ranges::find(a_dependencies.miscHeadParts, part) != a_dependencies.miscHeadParts.end());
+                                      std::ranges::find(dependencies.miscHeadParts, part) != dependencies.miscHeadParts.end());
                 if (keep) {
                     originalHeadParts[keptCount++] = part;
                 } else {
-                    a_target->RemoveHeadPart(part, false);
+                    target.RemoveHeadPart(part, false);
                 }
             }
             originalHeadParts.resize(keptCount);
 
-            auto hasAllExtras = [&](auto& a_self, const RE::BGSHeadPart* a_parent, const std::size_t a_depth) -> bool {
-                if (!a_parent || a_depth >= 8) {
+            auto hasAllExtras = [&](auto& self, const RE::BGSHeadPart* parent, const std::size_t depth) -> bool {
+                if (!parent || depth >= 8) {
                     return true;
                 }
-                for (auto* extra : a_parent->extraParts) {
+                for (auto* extra : parent->extraParts) {
                     if (!extra) {
                         continue;
                     }
                     if (std::ranges::find(originalHeadParts, extra) == originalHeadParts.end()) {
                         return false;
                     }
-                    if (!a_self(a_self, extra, a_depth + 1)) {
+                    if (!self(self, extra, depth + 1)) {
                         return false;
                     }
                 }
                 return true;
             };
 
-            for (auto* part : a_dependencies.uniqueHeadParts) {
+            for (auto* part : dependencies.uniqueHeadParts) {
                 if (!part) {
                     continue;
                 }
                 if (std::ranges::find(originalHeadParts, part) == originalHeadParts.end() ||
                     !hasAllExtras(hasAllExtras, part, 0)) {
-                    a_target->ChangeHeadPart(part);
+                    target.ChangeHeadPart(part);
                 }
             }
-            for (auto* part : a_dependencies.miscHeadParts) {
+            for (auto* part : dependencies.miscHeadParts) {
                 if (!part) {
                     continue;
                 }
                 if (std::ranges::find(originalHeadParts, part) == originalHeadParts.end() ||
                     !hasAllExtras(hasAllExtras, part, 0)) {
-                    a_target->ChangeHeadPart(part);
+                    target.ChangeHeadPart(part);
                 }
             }
 
-            a_target->skinToneIndex = a_preset.skinTone;
-            a_target->teeth = a_preset.teethCustomization;
-            a_target->jewelryColor = a_preset.jewelryColor;
-            a_target->eyeColor = a_preset.eyeColor;
-            a_target->hairColor = a_preset.hairColor;
-            a_target->facialColor = a_preset.facialHairColor;
-            a_target->eyebrowColor = a_preset.browHairColor;
+            target.skinToneIndex = preset.skinTone;
+            target.teeth = preset.teethCustomization;
+            target.jewelryColor = preset.jewelryColor;
+            target.eyeColor = preset.eyeColor;
+            target.hairColor = preset.hairColor;
+            target.facialColor = preset.facialHairColor;
+            target.eyebrowColor = preset.browHairColor;
 
             std::vector<RE::BSFixedString> existingCategories;
-            existingCategories.reserve(a_target->tintAVMData.size());
-            for (const auto& avm : a_target->tintAVMData) {
+            existingCategories.reserve(target.tintAVMData.size());
+            for (const auto& avm : target.tintAVMData) {
                 existingCategories.push_back(avm.category);
             }
             for (const auto& category : existingCategories) {
-                const bool desired = std::ranges::any_of(a_dependencies.avmLayers, [&](const RE::AVMData& a_expected) {
-                    return category == a_expected.category;
+                const bool desired = std::ranges::any_of(dependencies.avmLayers, [&](const RE::AVMData& expected) {
+                    return category == expected.category;
                 });
                 if (!desired) {
-                    a_target->RemoveAVMData(category);
+                    target.RemoveAVMData(category);
                 }
             }
-            for (const auto& avm : a_dependencies.avmLayers) {
-                a_target->SetAVMData(avm);
+            for (const auto& avm : dependencies.avmLayers) {
+                target.SetAVMData(avm);
             }
 
-            a_target->faceNPC = a_faceNPC;
+            target.faceNPC = faceNPC;
         }
     }
 
-    void EnableRuntimeGeneratedFace(RE::TESNPC* a_target)
+    bool SetBoneGroup(RE::TESNPC& target, std::uint32_t regionID, const RE::BSFixedStringCS& key, float value)
     {
-        if (!a_target) {
-            return;
-        }
-        SetGeneratedFace(*a_target, GeneratedFaceFlags::Read(a_target->actorData.actorBaseFlags.underlying()), true);
+        target.EnsureFacialBoneGroup(regionID, key);
+        const auto* regions = target.facialBoneGroupValues;
+        if (!regions) return false;
+        const auto region = regions->find(regionID);
+        if (region == regions->end() || !region->value) return false;
+        const auto group = region->value->find(key);
+        if (group == region->value->end()) return false;
+        group->value = value;
+        return true;
     }
 
-    Application ApplyPresetToNPC(
-        RE::TESNPC* a_target,
-        const Config::AppearancePreset& a_preset,
-        const Config::ResolvedAppearanceDependencies& a_dependencies,
-        const bool a_allowMissingRace,
-        const bool a_enableRuntimeGeneratedFace,
-        RE::TESNPC* a_faceNPC)
+    void EnableRuntimeGeneratedFace(RE::TESNPC& target)
     {
-        if (!a_target) {
-            REX::WARN("[NPCPresetApplicator] direct preset application received a null target");
-            return Application::Rejected;
-        }
-        if (!a_dependencies.Complete() || !a_dependencies.race) {
-            REX::ERROR("[NPCPresetApplicator] incomplete resolved dependencies for base=0x{:08X}", a_target->GetFormID());
-            return Application::Rejected;
+        SetGeneratedFace(target, GeneratedFaceFlags::Read(target.actorData.actorBaseFlags.underlying()), true);
+    }
+
+    std::expected<void, AppearanceError> ApplyPresetToNPC(
+        RE::TESNPC& target, const Config::PreparedAssignment& assignment, RE::TESNPC* faceSource)
+    {
+        using enum AppearanceError;
+        const auto& dependencies = assignment.dependencies;
+        const bool enableGeneratedFace = faceSource || dependencies.avmLayers.empty();
+        if (!assignment.preset || !dependencies.Complete() || !dependencies.race) {
+            REX::ERROR("[NPCPresetApplicator] incomplete resolved dependencies for base=0x{:08X}", target.GetFormID());
+            return std::unexpected(kRejected);
         }
 
 #ifdef OSF_IDENTITY_RECOVERY
         static bool injected{};
-        if (!injected && a_faceNPC && a_faceNPC->GetFormID() == 0x124AD) {
+        if (!injected && faceSource && faceSource->GetFormID() == 0x124AD) {
             injected = true;
             REX::INFO("[Recovery] injected transient clone failure");
-            return Application::Retry;
+            return std::unexpected(kRetryLater);
         }
 #endif
-        auto* targetRace = a_target->GetRace();
-        auto* inheritedRace = a_target->faceNPC ? a_target->faceNPC->GetRace() : nullptr;
-        if (targetRace != a_dependencies.race) {
-            const bool missingGeneratedRace = a_allowMissingRace && !targetRace && (!inheritedRace || inheritedRace == a_dependencies.race);
+        auto* targetRace = target.GetRace();
+        auto* inheritedRace = target.faceNPC ? target.faceNPC->GetRace() : nullptr;
+        if (targetRace != dependencies.race) {
+            const bool missingGeneratedRace = faceSource && !targetRace && (!inheritedRace || inheritedRace == dependencies.race);
             if (!missingGeneratedRace) {
                 REX::WARN("[NPCPresetApplicator] base=0x{:08X} race mismatch target=0x{:08X} inherited=0x{:08X} expected=0x{:08X}; preset skipped",
-                    a_target->GetFormID(),
+                    target.GetFormID(),
                     targetRace ? targetRace->GetFormID() : 0,
                     inheritedRace ? inheritedRace->GetFormID() : 0,
-                    a_dependencies.race->GetFormID());
-                return Application::Rejected;
-            }
-            a_target->formRace = a_dependencies.race;
-            if (!a_target->originalRace) {
-                a_target->originalRace = a_dependencies.race;
+                    dependencies.race->GetFormID());
+                return std::unexpected(kRejected);
             }
         }
 
-        const bool beforeGeneratedFace = GeneratedFaceFlags::Read(a_target->actorData.actorBaseFlags.underlying());
+        const bool beforeGeneratedFace = GeneratedFaceFlags::Read(target.actorData.actorBaseFlags.underlying());
 #ifndef NDEBUG
-        const auto beforeFormChangeFlags = a_target->formChangeFlags;
-        const auto beforeChangeFlags = a_target->changeFlags;
-        const auto beforeFaceNPC = a_target->faceNPC ? a_target->faceNPC->GetFormID() : RE::TESFormID{ 0 };
+        const auto beforeFormChangeFlags = target.formChangeFlags;
+        const auto beforeChangeFlags = target.changeFlags;
+        const auto beforeFaceNPC = target.faceNPC ? target.faceNPC->GetFormID() : RE::TESFormID{ 0 };
 #endif
 
         try {
-            IDENTITY_TIME("apply.morphs", a_target->GetFormID(), ApplyMorphs(a_target, a_preset));
-            IDENTITY_TIME("apply.visuals", a_target->GetFormID(), ApplyVisuals(a_target, a_preset, a_dependencies, a_faceNPC));
-
-            SetGeneratedFace(*a_target, beforeGeneratedFace, a_enableRuntimeGeneratedFace);
+            if (!targetRace) {
+                target.formRace = dependencies.race;
+                if (!target.originalRace) target.originalRace = dependencies.race;
+            }
+            if (!IDENTITY_TIME("apply.morphs", target.GetFormID(), ApplyMorphs(target, *assignment.preset))) {
+                return std::unexpected(kIncomplete);
+            }
+            IDENTITY_TIME("apply.visuals", target.GetFormID(), ApplyVisuals(target, *assignment.preset, dependencies, faceSource));
+            SetGeneratedFace(target, beforeGeneratedFace, enableGeneratedFace);
 
 #ifndef NDEBUG
-            const auto afterFaceNPC = a_target->faceNPC ? a_target->faceNPC->GetFormID() : RE::TESFormID{ 0 };
+            const auto afterFaceNPC = target.faceNPC ? target.faceNPC->GetFormID() : RE::TESFormID{ 0 };
             IDENTITY_DEBUG("[NPCPresetApplicator] applied preset directly to base=0x{:08X} avmLayers={} runtimeFaceFlag={} faceNPC=0x{:08X}->0x{:08X} formChangeFlags=0x{:02X}->0x{:02X} changeFlags=0x{:08X}->0x{:08X}",
-                a_target->GetFormID(),
-                a_dependencies.avmLayers.size(),
-                a_enableRuntimeGeneratedFace,
+                target.GetFormID(),
+                dependencies.avmLayers.size(),
+                enableGeneratedFace,
                 beforeFaceNPC,
                 afterFaceNPC,
                 beforeFormChangeFlags,
-                a_target->formChangeFlags,
+                target.formChangeFlags,
                 static_cast<std::uint32_t>(beforeChangeFlags),
-                static_cast<std::uint32_t>(a_target->changeFlags));
+                static_cast<std::uint32_t>(target.changeFlags));
 #endif
-            return Application::Applied;
+            return {};
         } catch (const std::exception& error) {
-            REX::ERROR("[NPCPresetApplicator] applying preset to base=0x{:08X} threw: {}", a_target->GetFormID(), error.what());
+            REX::ERROR("[NPCPresetApplicator] applying preset to base=0x{:08X} threw: {}", target.GetFormID(), error.what());
         }
-        return Application::Retry;
+        return std::unexpected(kIncomplete);
     }
 }

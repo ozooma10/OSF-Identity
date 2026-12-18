@@ -98,6 +98,25 @@ namespace Runtime
         return *instance;
     }
 
+    std::expected<void, AppearanceError> OverlayRuntime::WriteBase(RE::TESNPC& npc, const Config::PreparedAssignment* next)
+    {
+        using enum AppearanceError;
+        const auto id = npc.GetFormID();
+        const auto saved = m_vanillaSnapshots.find(id);
+        if (!next) {
+            if (saved == m_vanillaSnapshots.end()) return std::unexpected(kMissingOriginal);
+            return RestoreVanillaAppearance(npc, saved->second);
+        }
+        if (saved == m_vanillaSnapshots.end()) {
+            VanillaAppearanceSnapshot original;
+            if (!CaptureVanillaAppearance(npc, original)) return std::unexpected(kMissingOriginal);
+            m_vanillaSnapshots.emplace(id, std::move(original));
+        } else if (saved->second.npcToken != Token(&npc)) {
+            return std::unexpected(kMissingOriginal);
+        }
+        return ApplyPresetToNPC(npc, *next);
+    }
+
     bool OverlayRuntime::Arm(
         AssignmentMap a_assignments,
         const bool a_allowEmpty,
@@ -109,9 +128,8 @@ namespace Runtime
         }
         AssignmentMap bases;
         OverlayPlan plan;
-        std::unordered_map<std::uint32_t, VanillaAppearanceSnapshot> snapshots;
         bases.reserve(a_assignments.size());
-        snapshots.reserve(a_assignments.size());
+        m_vanillaSnapshots.reserve(a_assignments.size());
 
         std::size_t readyCount = 0;
         std::size_t avmPendingCount = 0;
@@ -130,17 +148,10 @@ namespace Runtime
                 continue;
             }
 
-            VanillaAppearanceSnapshot vanilla{};
-            if (CaptureVanillaAppearance(target, vanilla)) {
-                snapshots.emplace(baseID, std::move(vanilla));
-            }
-
             const bool needsComposite = !assignment->dependencies.avmLayers.empty();
-            const auto result = IDENTITY_TIME("apply.template", baseID,
-                ApplyPresetToNPC(target, *assignment->preset, assignment->dependencies, false, !needsComposite, nullptr));
-            if (result != Application::Applied) {
-                REX::WARN("[OverlayRuntime] failed to apply preset at startup for base=0x{:08X} pack='{}'; skipped", baseID, assignment->packID);
-                snapshots.erase(baseID);
+            const auto result = IDENTITY_TIME("apply.template", baseID, WriteBase(*target, assignment.get()));
+            if (!result) {
+                REX::ERROR("[OverlayRuntime] startup apply failed base=0x{:08X} pack='{}'", baseID, assignment->packID);
                 if (a_outFailedBases) a_outFailedBases->push_back(baseID);
                 ++failedCount;
                 continue;
@@ -166,7 +177,6 @@ namespace Runtime
             const std::scoped_lock lock{ m_stateMutex };
             m_assignments = std::move(bases);
             m_plan = std::move(plan);
-            m_vanillaSnapshots = std::move(snapshots);
             m_armed.store(true, std::memory_order_release);
         }
         SFSE::GetTaskInterface()->AddPermanentTask([this] {
@@ -228,34 +238,12 @@ namespace Runtime
             return false;
         }
 
-        if (!m_vanillaSnapshots.contains(a_baseFormID)) {
-            VanillaAppearanceSnapshot vanilla{};
-            if (CaptureVanillaAppearance(target, vanilla)) {
-                m_vanillaSnapshots.emplace(a_baseFormID, std::move(vanilla));
-            }
-        }
-
-        bool ok = false;
-        if (!a_assignment) {
-            if (const auto it = m_vanillaSnapshots.find(a_baseFormID); it != m_vanillaSnapshots.end()) {
-                ok = RestoreVanillaAppearance(target, it->second);
-            }
-        } else {
-            const bool needsComposite = !a_assignment->dependencies.avmLayers.empty();
-            ok = ApplyPresetToNPC(
-                target,
-                *a_assignment->preset,
-                a_assignment->dependencies,
-                false,
-                !needsComposite,
-                nullptr) == Application::Applied;
-        }
-
+        const auto ok = WriteBase(*target, a_assignment.get());
         if (ok) {
             const std::scoped_lock lock{ m_stateMutex };
             m_previewTouchedBases.insert(a_baseFormID);
         }
-        return ok;
+        return ok.has_value();
     }
 
     void OverlayRuntime::RequestLiveReconcile(AssignmentMap a_desiredAssignments)
@@ -580,7 +568,7 @@ namespace Runtime
                 auto* target = RE::TESForm::LookupByID<RE::TESNPC>(baseID);
                 if (target) {
                     if (const auto snapIt = m_vanillaSnapshots.find(baseID); snapIt != m_vanillaSnapshots.end()) {
-                        if (RestoreVanillaAppearance(target, snapIt->second)) {
+                        if (WriteBase(*target, nullptr)) {
                             revertedBases.insert(baseID);
                             REX::INFO("[OverlayRuntime] live reverted base=0x{:08X} to vanilla", baseID);
                         }
@@ -610,7 +598,7 @@ namespace Runtime
                     const auto configuredBaseID = it->second.configuredBaseFormID;
                     if (auto* cloneNpc = RE::TESForm::LookupByID<RE::TESNPC>(cloneFormID);
                         cloneNpc && cloneNpc->IsCreated()) {
-                        if (RestoreVanillaAppearance(cloneNpc, it->second.snapshot)) {
+                        if (RestoreVanillaAppearance(*cloneNpc, it->second.snapshot)) {
                             revertedBases.insert(configuredBaseID);
                             REX::INFO("[OverlayRuntime] live reverted leveled clone=0x{:08X} (base=0x{:08X}) to vanilla",
                                 cloneFormID, configuredBaseID);
@@ -631,22 +619,7 @@ namespace Runtime
                     continue;
                 }
 
-                if (!m_vanillaSnapshots.contains(baseID)) {
-                    VanillaAppearanceSnapshot vanilla{};
-                    if (CaptureVanillaAppearance(target, vanilla)) {
-                        m_vanillaSnapshots.emplace(baseID, std::move(vanilla));
-                    }
-                }
-
-                const bool needsComposite = !assignment->dependencies.avmLayers.empty();
-                const auto result = ApplyPresetToNPC(
-                    target,
-                    *assignment->preset,
-                    assignment->dependencies,
-                    false,
-                    !needsComposite,
-                    nullptr);
-                if (result != Application::Applied) {
+                if (!WriteBase(*target, assignment.get())) {
                     REX::WARN("[OverlayRuntime] live preset apply failed for base=0x{:08X} pack='{}'", baseID, assignment->packID);
                     continue;
                 }
@@ -867,15 +840,7 @@ namespace Runtime
                 .dependencies = Config::ResolveAppearanceDependencies(*prepared->preset, npc, &m_rebindCache->context)
             });
             if (!Current(step)) return Result::Wait;
-            if (!m_vanillaSnapshots.contains(step.id)) {
-                VanillaAppearanceSnapshot vanilla{};
-                if (CaptureVanillaAppearance(npc, vanilla)) {
-                    m_vanillaSnapshots.emplace(step.id, std::move(vanilla));
-                }
-            }
-            if (!fresh->dependencies.Complete() ||
-                ApplyPresetToNPC(npc, *fresh->preset, fresh->dependencies, false,
-                    fresh->dependencies.avmLayers.empty(), nullptr) != Application::Applied) {
+            if (!WriteBase(*npc, fresh.get())) {
                 REX::WARN("[OverlayRuntime] could not restore preset after reset for base=0x{:08X}", step.id);
                 return Result::Disable;
             }
@@ -893,7 +858,7 @@ namespace Runtime
         if (step.stage == Stage::Ready) return ApplyActor(step, *target, assignment);
         if (step.stage == Stage::Rebind) {
             if (!GeneratedFaceFlags::Read(target->actorData.actorBaseFlags.underlying())) {
-                EnableRuntimeGeneratedFace(target);
+                EnableRuntimeGeneratedFace(*target);
                 IDENTITY_DEBUG("[OverlayRuntime] restored generated face after load for base=0x{:08X}", step.id);
             }
             return Result::Ready;
@@ -952,7 +917,7 @@ namespace Runtime
             REX::WARN("[OverlayRuntime] face textures missing or superseded for base=0x{:08X}", step.id);
             return Result::Disable;
         }
-        IDENTITY_TIME("texture.publish", step.id, EnableRuntimeGeneratedFace(target));
+        IDENTITY_TIME("texture.publish", step.id, EnableRuntimeGeneratedFace(*target));
         IDENTITY_DEBUG("[OverlayRuntime] face-texture publication barrier cleared for base=0x{:08X} pack='{}'", step.id, assignment.packID);
         return Result::Ready;
     }
@@ -994,20 +959,21 @@ namespace Runtime
             return Result::Applied;
         }
         if (clone) {
-            if (!m_cloneVanillaSnapshots.contains(base->GetFormID())) {
-                VanillaAppearanceSnapshot cloneSnap{};
-                if (CaptureVanillaAppearance(base, cloneSnap)) {
-                    m_cloneVanillaSnapshots.emplace(
-                        base->GetFormID(),
-                        CloneVanillaEntry{ step.id, std::move(cloneSnap) });
-                }
+            const auto saved = m_cloneVanillaSnapshots.find(binding.base);
+            if (saved == m_cloneVanillaSnapshots.end()) {
+                VanillaAppearanceSnapshot original;
+                if (!CaptureVanillaAppearance(*base, original)) return Result::Rejected;
+                m_cloneVanillaSnapshots.emplace(binding.base, CloneVanillaEntry{ step.id, std::move(original) });
+            } else if (saved->second.configuredBaseFormID != step.id || saved->second.snapshot.npcToken != Token(base)) {
+                REX::WARN("[OverlayRuntime] clone identity changed base=0x{:08X}", binding.base);
+                return Result::Rejected;
             }
             // Defer the entire clone mutation until textures exist. A clone
             // unloaded during composition has no half-applied state to resume.
             const auto result = IDENTITY_TIME("apply.clone", step.id,
-                ApplyPresetToNPC(base, *assignment.preset, assignment.dependencies, true, true, &target));
-            if (result != Application::Applied) {
-                const bool retry = result == Application::Retry && step.attempt < OverlayPlan::maxAttempts;
+                ApplyPresetToNPC(*base, assignment, &target));
+            if (!result) {
+                const bool retry = result.error() == AppearanceError::kRetryLater && step.attempt < OverlayPlan::maxAttempts;
                 REX::WARN("[OverlayRuntime] clone application {} ref=0x{:08X} base=0x{:08X} attempt={}",
                     retry ? "retry" : "rejected", binding.ref, binding.base, step.attempt);
                 return retry ? Result::Retry : Result::Rejected;

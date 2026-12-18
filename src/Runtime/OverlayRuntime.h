@@ -55,6 +55,8 @@ namespace Runtime
         using Step = OverlayPlan::Step;
         using Result = OverlayPlan::Result;
 
+        [[nodiscard]] std::expected<void, AppearanceError> WriteBase(
+            RE::TESNPC& npc, const Config::PreparedAssignment* next);
         void PumpPendingBases();
         void RunLiveReconcile() noexcept;
         void Run(const Step& step) noexcept;

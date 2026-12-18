@@ -11,7 +11,7 @@
 
 namespace Runtime
 {
-    enum class Application { Applied, Rejected, Retry };
+    enum class AppearanceError { kMissingTarget, kMissingOriginal, kRejected, kRetryLater, kIncomplete };
 
     // Engine-free scheduler. The caller serializes access. Tokens are equality
     // checks against fresh lookups, never addresses to dereference.
