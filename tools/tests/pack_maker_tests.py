@@ -118,6 +118,16 @@ const catalog = JSON.parse(fs.readFileSync({json.dumps(str(PACK_MAKER_DIR / "cat
 const editor = require({json.dumps(str(PACK_MAKER_DIR / "src" / "editor.js"))});
 const outDir = {json.dumps(str(tmp_path))};
 
+// Keep the duplicate keys in the input bytes so the two readers see the same source.
+const original = fs.readFileSync({json.dumps(str(SARAH_JSON.with_name("00005638.json")))}, "utf8")
+  .replace('"1": {{', '"01": {{"Nose": 0.5}}, "01": {{')
+  .replace('"4":', '"04":');
+if (!original.includes('"Nose"') || !original.includes('"04"')) throw Error("CharGen fixture changed");
+const weightEdit = editor.updateBodyWeights("fixture.json", Buffer.from(original), catalog, {{ thin: 0.23 }});
+if (!weightEdit.ok) throw Error(weightEdit.error);
+fs.writeFileSync(path.join(outDir, "before.json"), original);
+fs.writeFileSync(path.join(outDir, "after.json"), weightEdit.bytes);
+
 // 1. CharGen .json: strip BOM, strip extra sliders, edit layer color/roughness/intensity, remove layer, remove mod headparts, clear body regions
 let jBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), fs.readFileSync({json.dumps(str(SARAH_JSON))})]);
 jBytes = editor.applyQuickFix("00005983.json", jBytes, "strip_bom", catalog).bytes;
@@ -155,6 +165,12 @@ fs.writeFileSync(path.join(outDir, "edited_cg.npc"), cgBytes);
                 check=False,
             )
             self.assertEqual(gen.returncode, 0, gen.stdout + gen.stderr)
+
+            comparison = subprocess.run(
+                [str(PRESET_TEST_EXE), "--weight-edit", str(tmp_path / "before.json"), str(tmp_path / "after.json")],
+                cwd=REPO_ROOT, capture_output=True, text=True,
+            )
+            self.assertEqual(comparison.returncode, 0, comparison.stdout + comparison.stderr)
 
             for fname in ("edited_chargen.json", "edited_ck.npc", "edited_cg.npc"):
                 cpp_proc = subprocess.run(

@@ -122,16 +122,6 @@ async function run() {
     assert.equal(validator.validatePresetFile("Sarah.json", bytes, catalog).issues[0]?.code, "duplicate_numeric_id");
     assert.equal(editor.updateBodyWeights("Sarah.json", bytes, catalog, { thin: 0.23 }).ok, false);
   }
-  const repeated = sarahJsonBytes.toString("utf8")
-    .replace('"1": {', '"1": {"Nose": 0.5}, "1": {')
-    .replace('"108":', '"0108":')
-    .replace('"3": {', '"03": {');
-  const weightEdit = editor.updateBodyWeights("Sarah.json", Buffer.from(repeated), catalog, { thin: 0.23 });
-  assert.equal(weightEdit.ok, true);
-  const afterWeight = JSON.parse(Buffer.from(weightEdit.bytes));
-  assert.equal(afterWeight.Weight.Thin, 0.23);
-  assert.deepEqual(afterWeight.Morphs, { "1": sarahObj.Morphs["1"], "03": sarahObj.Morphs["3"] });
-  assert.equal(afterWeight.AdditionalSliders["0108"], sarahObj.AdditionalSliders["108"]);
   const extraRes = withSliders({ "128": -0.2, "2": 0.5, "92": 0 });
   assert.equal(extraRes.ok, true, "extra sliders are a requirement, not an invalid preset");
   assert.deepEqual(extraRes.meta.extraFaceSliders, [92, 128], "zero-value sliders still count");

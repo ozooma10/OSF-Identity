@@ -96,18 +96,30 @@ namespace
     }
 }
 
-int main(const int a_argc, char* a_argv[])
+int main(const int argc, char* argv[])
 {
     namespace NA = Config;
-    if (a_argc > 1) {
-        for (int i = 1; i < a_argc; ++i) {
-            const auto result = NA::LoadPreset(a_argv[i]);
+    if (argc == 4 && std::string_view{ argv[1] } == "--weight-edit") {
+        auto original = NA::LoadPreset(argv[2]);
+        const auto edited = NA::LoadPreset(argv[3]);
+        if (!original.preset || !edited.preset) {
+            std::cerr << "Could not decode both sides of the weight edit\n";
+            return 1;
+        }
+        Check(original.preset->morphWeights.x != edited.preset->morphWeights.x, "Thin weight changed");
+        original.preset->morphWeights.x = edited.preset->morphWeights.x;
+        Check(original.preset == edited.preset, "all other decoded appearance data survived the edit");
+        return g_failed == 0 ? 0 : 1;
+    }
+    if (argc > 1) {
+        for (int i = 1; i < argc; ++i) {
+            const auto result = NA::LoadPreset(argv[i]);
             if (result.preset && result.issues.empty()) {
-                std::cout << "PASS " << a_argv[i] << '\n';
+                std::cout << "PASS " << argv[i] << '\n';
                 continue;
             }
             ++g_failed;
-            std::cout << "FAIL " << a_argv[i] << '\n';
+            std::cout << "FAIL " << argv[i] << '\n';
             for (const auto& issue : result.issues) {
                 std::cout << "  " << issue.code << ": " << issue.message << '\n';
             }
