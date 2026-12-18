@@ -620,6 +620,27 @@ int main()
               CountIssues(duplicateTarget, "duplicate_target") == 2,
           "equivalent cross-format FormIDs are rejected as duplicate targets");
 
+    const auto ambiguousRoot = root / "ambiguous";
+    const auto mixed = ambiguousRoot / "Mixed" / "Starfield.esm";
+    const auto external = root / "external";
+    Write(mixed / "5983.npc");
+    Write(mixed / "00005983.ref", "Sarah.npc");
+    Write(mixed / "59A7.npc");
+    Write(mixed / "000059A7.json", "");
+    Write(ambiguousRoot / "Fallback" / "Starfield.esm" / "5983.npc");
+    CreateDirectory(external);
+    for (const bool installed : { false, true }) {
+        if (installed) Write(external / "Sarah.npc");
+        const auto scan = Config::DiscoverPacks(ambiguousRoot, external);
+        const auto* ambiguous = FindPack(scan, "Mixed");
+        const auto* fallback = FindPack(scan, "Fallback");
+        Check(ambiguous && ambiguous->assignments.empty() && fallback && fallback->assignments.size() == 1 &&
+                  CountIssues(scan, "duplicate_target") == 4 && CountIssues(scan, "invalid_preset") == 1 &&
+                  HasIssue(scan, "referenced_preset_missing") == !installed,
+              installed ? "installing a reference keeps ambiguous targets excluded"
+                        : "broken siblings still conflict without blocking another pack");
+    }
+
 #ifndef _WIN32
     const auto duplicateFilenameRoot = root / "duplicate-filename";
     Write(duplicateFilenameRoot / "Filename Pack" / "Starfield.esm" /

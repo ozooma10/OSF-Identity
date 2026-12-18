@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
+#include <optional>
 #include <system_error>
 #include <unordered_map>
 #include <utility>
@@ -58,70 +59,70 @@ namespace Config
             }
         };
 
-        bool ReadReferenceFile(const std::filesystem::path& a_path, std::string& a_out, std::string& a_error)
+        bool ReadReferenceFile(const std::filesystem::path& path, std::string& out, std::string& error)
         {
-            std::ifstream stream{ a_path, std::ios::binary };
+            std::ifstream stream{ path, std::ios::binary };
             if (!stream.is_open()) {
-                a_error = "could not open preset reference file";
+                error = "could not open preset reference file";
                 return false;
             }
-            a_out.clear();
-            a_out.resize(Detail::kMaxReferenceBytes + 1);
-            stream.read(a_out.data(), static_cast<std::streamsize>(a_out.size()));
+            out.clear();
+            out.resize(Detail::kMaxReferenceBytes + 1);
+            stream.read(out.data(), static_cast<std::streamsize>(out.size()));
             const auto count = static_cast<std::size_t>(stream.gcount());
             if (stream.bad()) {
-                a_error = "could not read preset reference file";
+                error = "could not read preset reference file";
                 return false;
             }
             if (count == 0 || count > Detail::kMaxReferenceBytes) {
-                a_error = "reference file size is outside the accepted range";
+                error = "reference file size is outside the accepted range";
                 return false;
             }
-            a_out.resize(count);
+            out.resize(count);
             return true;
         }
 
-        bool NameLess(const std::string_view a_left, const std::string_view a_right) noexcept
+        bool NameLess(const std::string_view left, const std::string_view right) noexcept
         {
-            if (const int cmp = Util::CompareASCIIFolded(a_left, a_right); cmp != 0) {
+            if (const int cmp = Util::CompareASCIIFolded(left, right); cmp != 0) {
                 return cmp < 0;
             }
-            return a_left < a_right;
+            return left < right;
         }
 
-        std::string_view StemOf(const std::string_view a_filename) noexcept
+        std::string_view StemOf(const std::string_view filename) noexcept
         {
-            const auto dot = a_filename.rfind('.');
-            return dot == std::string_view::npos || dot == 0 ? a_filename : a_filename.substr(0, dot);
+            const auto dot = filename.rfind('.');
+            return dot == std::string_view::npos || dot == 0 ? filename : filename.substr(0, dot);
         }
 
-        bool IsRootPresetCandidate(const std::string_view a_filename) noexcept
+        bool IsRootPresetCandidate(const std::string_view filename) noexcept
         {
-            const auto sourceFormat = Detail::PresetFormatFromFilename(a_filename);
+            const auto sourceFormat = Detail::PresetFormatFromFilename(filename);
             if (sourceFormat == PresetSourceFormat::kCkNpc) {
                 return true;
             }
             std::uint32_t ignored = 0;
-            return (sourceFormat == PresetSourceFormat::kCharGenJson || Detail::IsReferenceFilename(a_filename)) &&
-                   Detail::ParseLocalFormID(StemOf(a_filename), ignored);
+            return (sourceFormat == PresetSourceFormat::kCharGenJson || Detail::IsReferenceFilename(filename)) &&
+                   Detail::ParseLocalFormID(StemOf(filename), ignored);
         }
 
         DiscoveryResult ScanPackDirectory(
-            const DirEntry& a_packEntry,
-            const std::filesystem::path& a_absPackRoot,
-            const bool a_rootHasSymlink,
-            PresetsRootState& a_presetsRoot)
+            const DirEntry& packEntry,
+            const std::filesystem::path& absPackRoot,
+            const bool rootHasSymlink,
+            PresetsRootState& presetsRoot)
         {
             DiscoveryResult result;
             Pack pack{
-                .id = a_packEntry.name,
-                .rootPath = a_packEntry.path,
+                .id = packEntry.name,
+                .rootPath = packEntry.path,
                 .assignments = {}
             };
 
             std::vector<DirEntry> pluginDirectories;
             std::error_code ec;
-            std::filesystem::directory_iterator rootIt{ a_packEntry.path, std::filesystem::directory_options::skip_permission_denied, ec };
+            std::filesystem::directory_iterator rootIt{ packEntry.path, std::filesystem::directory_options::skip_permission_denied, ec };
             const std::filesystem::directory_iterator end;
             for (; !ec && rootIt != end; rootIt.increment(ec)) {
                 const bool isLink = rootIt->is_symlink(ec);
@@ -142,18 +143,16 @@ namespace Config
                 }
             }
             if (ec) {
-                Detail::AddIssue(result, a_packEntry.path, 0, "pack_scan_failed", ec.message());
+                Detail::AddIssue(result, packEntry.path, 0, "pack_scan_failed", ec.message());
                 return result;
             }
-            std::ranges::sort(pluginDirectories, [](const DirEntry& a_left, const DirEntry& a_right) {
-                return NameLess(a_left.name, a_right.name);
-            });
+            std::ranges::sort(pluginDirectories, NameLess, &DirEntry::name);
 
             struct Candidate
             {
-                Assignment assignment;
                 std::filesystem::path sourcePath;
-                std::uint64_t targetKey{ 0 };
+                std::uint64_t targetKey;
+                std::optional<Assignment> assignment;
             };
             std::vector<Candidate> candidates;
             std::unordered_map<std::uint64_t, std::size_t> targetCounts;
@@ -172,8 +171,8 @@ namespace Config
                     previousPluginName = pluginDir.name;
                 }
 
-                const bool dirNeedsCanonical = a_rootHasSymlink || a_packEntry.isSymlink || pluginDir.isSymlink;
-                const auto absPluginDir = a_absPackRoot / pluginDir.path.filename();
+                const bool dirNeedsCanonical = rootHasSymlink || packEntry.isSymlink || pluginDir.isSymlink;
+                const auto absPluginDir = absPackRoot / pluginDir.path.filename();
 
                 std::vector<FileEntry> files;
                 std::filesystem::directory_iterator pluginIt{ pluginDir.path, std::filesystem::directory_options::skip_permission_denied, ec };
@@ -205,9 +204,7 @@ namespace Config
                     ec.clear();
                     continue;
                 }
-                std::ranges::sort(files, [](const FileEntry& a_left, const FileEntry& a_right) {
-                    return NameLess(a_left.name, a_right.name);
-                });
+                std::ranges::sort(files, NameLess, &FileEntry::name);
 
                 for (std::size_t i = 0; i < files.size(); ++i) {
                     const auto& file = files[i];
@@ -215,17 +212,22 @@ namespace Config
                     if (!isReference && !Detail::PresetFormatFromFilename(file.name)) {
                         continue;
                     }
+                    std::uint32_t localFormID = 0;
+                    if (!Detail::ParseLocalFormID(StemOf(file.name), localFormID)) {
+                        Detail::AddIssue(result, file.path, 0, "invalid_convention_form_id", "preset filename must be a 1-8 digit plugin-local hexadecimal FormID no greater than 00FFFFFF and without a 0x prefix");
+                        continue;
+                    }
+
+                    // File names claim a target even when a preset is empty or its reference is missing.
+                    const auto key = (static_cast<std::uint64_t>(pluginGroupID) << 32) | localFormID;
+                    ++targetCounts[key];
+                    auto& candidate = candidates.emplace_back(file.path, key, std::nullopt);
+
                     const bool duplicateFilename =
                         (i > 0 && Util::EqualsASCIIFolded(files[i - 1].name, file.name)) ||
                         (i + 1 < files.size() && Util::EqualsASCIIFolded(files[i + 1].name, file.name));
                     if (duplicateFilename) {
                         Detail::AddIssue(result, file.path, 0, "duplicate_convention_filename", "case-insensitive duplicate filename is not supported");
-                        continue;
-                    }
-
-                    std::uint32_t localFormID = 0;
-                    if (!Detail::ParseLocalFormID(StemOf(file.name), localFormID)) {
-                        Detail::AddIssue(result, file.path, 0, "invalid_convention_form_id", "preset filename must be a 1-8 digit plugin-local hexadecimal FormID no greater than 00FFFFFF and without a 0x prefix");
                         continue;
                     }
 
@@ -263,7 +265,7 @@ namespace Config
                             continue;
                         }
 
-                        if (!a_presetsRoot.EnsureResolved()) {
+                        if (!presetsRoot.EnsureResolved()) {
                             Detail::AddIssue(
                                 result,
                                 file.path,
@@ -276,7 +278,7 @@ namespace Config
                         std::string refIssueCode;
                         std::string refIssueError;
                         if (!Detail::ValidateReferencedPresetFile(
-                                a_presetsRoot.canonicalRoot,
+                                presetsRoot.canonicalRoot,
                                 relPresetPath,
                                 assignment.presetPath,
                                 refIssueCode,
@@ -308,9 +310,7 @@ namespace Config
                         assignment.sourcePath = assignment.presetPath;
                     }
 
-                    const auto key = (static_cast<std::uint64_t>(pluginGroupID) << 32) | localFormID;
-                    ++targetCounts[key];
-                    candidates.push_back({ std::move(assignment), file.path, key });
+                    candidate.assignment = std::move(assignment);
                 }
             }
 
@@ -320,7 +320,7 @@ namespace Config
                     Detail::AddIssue(result, candidate.sourcePath, 0, "duplicate_target", "pack contains more than one preset for the same canonical target");
                     continue;
                 }
-                pack.assignments.push_back(std::move(candidate.assignment));
+                if (candidate.assignment) pack.assignments.push_back(std::move(*candidate.assignment));
             }
 
             result.packs.push_back(std::move(pack));
@@ -328,20 +328,20 @@ namespace Config
         }
     }
 
-    DiscoveryResult DiscoverPacks(const std::filesystem::path& a_packsRoot, const std::filesystem::path& a_chargenPresetsRoot)
+    DiscoveryResult DiscoverPacks(const std::filesystem::path& packsRoot, const std::filesystem::path& chargenPresetsRoot)
     {
         DiscoveryResult result;
         std::error_code ec;
-        if (!std::filesystem::is_directory(a_packsRoot, ec) || ec) {
-            result.issues.push_back({ a_packsRoot, 0, "package_root_missing", "packs root is missing or is not a directory" });
+        if (!std::filesystem::is_directory(packsRoot, ec) || ec) {
+            result.issues.push_back({ packsRoot, 0, "package_root_missing", "packs root is missing or is not a directory" });
             return result;
         }
 
-        const bool rootIsSymlink = std::filesystem::is_symlink(a_packsRoot, ec);
+        const bool rootIsSymlink = std::filesystem::is_symlink(packsRoot, ec);
         ec.clear();
-        const auto absPacksRoot = a_packsRoot.is_absolute() ? a_packsRoot : std::filesystem::absolute(a_packsRoot, ec);
+        const auto absPacksRoot = packsRoot.is_absolute() ? packsRoot : std::filesystem::absolute(packsRoot, ec);
         if (ec) {
-            result.issues.push_back({ a_packsRoot, 0, "package_scan_failed", ec.message() });
+            result.issues.push_back({ packsRoot, 0, "package_scan_failed", ec.message() });
             return result;
         }
 
@@ -350,13 +350,13 @@ namespace Config
             normalizedPacksRoot = normalizedPacksRoot.parent_path();
         }
         PresetsRootState presetsRoot{
-            .configuredRoot = !a_chargenPresetsRoot.empty()
-                ? a_chargenPresetsRoot
+            .configuredRoot = !chargenPresetsRoot.empty()
+                ? chargenPresetsRoot
                 : (normalizedPacksRoot.parent_path().parent_path().parent_path() / L"Chargen" / L"Presets")
         };
 
         std::vector<DirEntry> packDirectories;
-        std::filesystem::directory_iterator it{ a_packsRoot, std::filesystem::directory_options::skip_permission_denied, ec };
+        std::filesystem::directory_iterator it{ packsRoot, std::filesystem::directory_options::skip_permission_denied, ec };
         const std::filesystem::directory_iterator end;
         for (; !ec && it != end; it.increment(ec)) {
             const bool isLink = it->is_symlink(ec);
@@ -372,13 +372,11 @@ namespace Config
             }
         }
         if (ec) {
-            result.issues.push_back({ a_packsRoot, 0, "package_scan_failed", ec.message() });
+            result.issues.push_back({ packsRoot, 0, "package_scan_failed", ec.message() });
             return result;
         }
 
-        std::ranges::sort(packDirectories, [](const DirEntry& a_left, const DirEntry& a_right) {
-            return NameLess(a_left.name, a_right.name);
-        });
+        std::ranges::sort(packDirectories, NameLess, &DirEntry::name);
 
         result.packs.reserve(packDirectories.size());
         for (const auto& packDirectory : packDirectories) {

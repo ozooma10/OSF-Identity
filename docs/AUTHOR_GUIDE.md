@@ -109,7 +109,7 @@ Cool_Appearance_Pack/Starfield.esm/00005983.json
 - Full, medium, and small plugins are supported.
 - Targets must resolve to a loaded `TESNPC` base record. Both unique and non-unique NPCs, as well as custom races with valid chargen data, are supported.
 - The preset must use the same race and sex as the target. Race and sex conversion are not supported.
-- Each pack may contain only one preset for a target. `5983.npc`, `00005983.json`, and `00005983.ref` identify the same local FormID and therefore conflict.
+- Each pack may contain only one preset for a target. `5983.npc`, `00005983.json`, and `00005983.ref` identify the same local FormID and therefore conflict. The scanner rejects all conflicting files in that pack, even when one file is empty or a referenced preset is missing. A different pack can still supply that NPC.
 - A preset replaces the target's complete face-and-body appearance. OSF Identity does not apply independent appearance layers.
 
 The runtime validates forms referenced by the preset, including its race, headparts, morph data, colors, and AVM entries.
