@@ -40,7 +40,16 @@ in 00Problems include a missing reference. The Packs banner must report just
 one failed look. Sarah also has higher priority presets with a missing group,
 conflicting decimal IDs and invalid hair and eye colors. The log must identify both
 bad palettes and ignore the color of her absent beard. The probe checks her
-fallback appearance. The runner captures six portrait frames and the Packs tab.
+fallback appearance.
+
+The Packs test places 20 packs in the 17-row window. After one wheel notch,
+the highlight, preview and Accept must agree on 02Alias and Sarah. Show people
+filters to Sarah. Switching tabs must clear the filter so Back can close the
+menu. At the top of the list, Move up must fail. A direct Move down must clear
+that error without hiding a persistent warning. Back must select 00Problems
+in its new position, then follow it again after Reset pack order.
+
+The runner captures six portrait frames and the Packs tab before and after scrolling.
 Review those frames and all steps in portrait.log alongside the two confirmed writes in
 OSF Identity.log. A ready portrait alone cannot establish which look was
 applied. The runner isolates manager.json and restores its prior state after exit.

@@ -691,7 +691,7 @@ try {
 
     if ($ManagerSwitch) {
         $outcome = 'passed'
-        $message = 'Manager preview, undo, vanilla restore and pack reapply matched the live NPC records.'
+        $message = 'Manager switching matched the live NPC records. Scrolling, filtering, pack order and action feedback passed.'
     } elseif ($portraits) {
         $outcome = 'passed'
         $message = "$($portraitTargets.Count) vanilla and replacement pairs captured. Live face values matched the presets. Review PNGs for visual quality."

@@ -19,8 +19,32 @@ namespace
 {
     using Value = RE::Scaleform::GFx::Value;
     using Queue = RE::BSService::TaskQueue;
-    enum class Request : DWORD { kOpen, kRead, kOther, kClose, kClosed, kOrbit, kZoom, kDetails, kOriginal, kPack, kPacks, kEnd };
-    constexpr std::array kSignals{ L"Open", L"Read", L"Other", L"Close", L"Closed", L"Orbit", L"Zoom", L"Details", L"Original", L"Pack", L"Packs", L"End" };
+    enum class Request : DWORD
+    {
+        kOpen, kRead, kOther, kClose, kClosed, kOrbit, kZoom, kDetails, kOriginal, kPack, kPacks,
+        kScroll, kBack, kShowPeople, kToggleTab, kMoveUp, kMoveDown, kResetOrder, kEnd
+    };
+    constexpr std::array kSignals{
+        L"Open", L"Read", L"Other", L"Close", L"Closed", L"Orbit", L"Zoom", L"Details", L"Original", L"Pack", L"Packs",
+        L"Scroll", L"Back", L"ShowPeople", L"ToggleTab", L"MoveUp", L"MoveDown", L"ResetOrder", L"End"
+    };
+    static_assert(kSignals.size() == static_cast<std::size_t>(Request::kEnd) + 1);
+
+    struct VisibleSelection final : Value::ArrayVisitor
+    {
+        void Visit(std::uint32_t, const Value& row) override
+        {
+            Value selected, label;
+            if (row.GetMember("selected", &selected) && selected.IsBoolean() && selected.GetBoolean() &&
+                row.GetMember("title", &label) && label.IsString()) {
+                ++count;
+                title = label.GetString();
+            }
+        }
+
+        std::uint32_t count{};
+        std::string title;
+    };
 
     void Process(Request request)
     {
@@ -68,12 +92,21 @@ namespace
             REX::INFO("Portrait probe {} accepted", zoom ? "zoom" : "rotation");
             return;
         }
-        if (request >= kDetails && request <= kPacks) {
-            const auto* command = request == kDetails ? "activate" : request == kPacks ? "tab" : "clickChoice";
-            const auto* argument = request == kDetails ? "" : request == kPack ? "0" : "1";
-            const Value args[]{ Value(command), Value(argument) };
-            const bool accepted = code.Invoke("command", &result, args, 2) && result.IsBoolean() && result.GetBoolean();
-            REX::INFO("Portrait command {} {} accepted={}", args[0].GetString(), args[1].GetString(), accepted);
+        if (request >= kDetails && request < kEnd) {
+            struct Command { const char* name; const char* arg; };
+            static constexpr Command commands[]{
+                { "activate", "" }, { "clickChoice", "1" }, { "clickChoice", "0" }, { "tab", "1" },
+                { "scroll", "2" }, { "back", "" }, { "clickChoice", "3" }, { "toggleTab", "" },
+                { "clickChoice", "1" }, { "clickChoice", "2" }, { "clickChoice", "4" }
+            };
+            static_assert(std::size(commands) == static_cast<DWORD>(kEnd) - static_cast<DWORD>(kDetails));
+            const auto& command = commands[static_cast<DWORD>(request) - static_cast<DWORD>(kDetails)];
+            const Value args[]{ Value(command.name), Value(command.arg) };
+            if (!code.Invoke("command", &result, args, 2) || !result.IsBoolean()) {
+                REX::ERROR("Manager command invocation failed");
+                return;
+            }
+            REX::INFO("Portrait command {} {} accepted={}", command.name, command.arg, result.GetBoolean());
             return;
         }
         const Value force(true);
@@ -104,6 +137,21 @@ namespace
         REX::INFO("Portrait probe state={} count={} target={} name=[{}] look=[{}] pending={} feedback=[{}] attention=[{}]",
             state.GetNumber(), count.GetNumber(), valid.GetBoolean(), npc.GetString(), look.GetString(), pending.GetNumber(),
             feedback.GetString(), attention.GetString());
+        Value tab, offset, item, total, filter, title, subtitle, rows;
+        if (result.GetMember("tab", &tab) && tab.IsNumber() &&
+            result.GetMember("flatOffset", &offset) && offset.IsNumber() &&
+            result.GetMember("selectedItem", &item) && item.IsNumber() &&
+            result.GetMember("selectableCount", &total) && total.IsNumber() &&
+            result.GetMember("packFilter", &filter) && filter.IsString() &&
+            result.GetMember("detailTitle", &title) && title.IsString() &&
+            result.GetMember("detailSubtitle", &subtitle) && subtitle.IsString() &&
+            result.GetMember("rows", &rows) && rows.IsArray()) {
+            VisibleSelection selection;
+            rows.VisitElements(&selection);
+            REX::INFO("Navigation tab={} offset={} item={} total={} highlights={} row=[{}] filter=[{}] detail=[{}] subtitle=[{}]",
+                tab.GetNumber(), offset.GetNumber(), item.GetNumber(), total.GetNumber(), selection.count,
+                selection.title, filter.GetString(), title.GetString(), subtitle.GetString());
+        }
         for (auto id : { 0x5983u, 0x59A7u }) {
             if (auto* base = RE::TESForm::LookupByID<RE::TESNPC>(id)) {
                 REX::INFO("Base {:08X} morph={},{},{} layers={} hair=[{}] skin={}", id,

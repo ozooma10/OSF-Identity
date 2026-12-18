@@ -1,4 +1,10 @@
 function Add-IdentitySelectionConflicts([string]$PacksRoot) {
+    # Folder-only packs keep the two preview NPCs unchanged while the list exceeds 17 rows.
+    foreach ($i in 1..14) {
+        $folder = Join-Path $PacksRoot ('zzWindow{0:D2}' -f $i)
+        $null = [IO.Directory]::CreateDirectory($folder)
+        Set-Content -LiteralPath "$folder\fixture.txt" -Value 'Navigation fixture'
+    }
     $first = Join-Path $PacksRoot '00Problems\Starfield.esm'
     $last = Join-Path $PacksRoot 'zzUnread\Starfield.esm'
     $null = New-Item -ItemType Directory -Path $first,$last -Force
@@ -214,13 +220,52 @@ function Invoke-IdentityManagerSwitch($Fixture) {
     $packs = (Get-ProbeText).Substring($offset)
     $null = Save-Capture 'pack-problems'
     Assert-Test ($packs.Contains("attention=[1 look can't load.]")) 'Pack banner counts failed looks separately from file issues' $packs
+    function Test-NavigationStep([string]$Action, [string]$Expected, [bool]$Accepted = $true) {
+        $offset = (Get-ProbeText).Length
+        Send-PortraitRequest $Action
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            Start-Sleep -Milliseconds 150
+            $reply = (Get-ProbeText).Substring($offset)
+            if ($reply -match 'Portrait command .*accepted=') { break }
+        }
+        Assert-Test ($reply -match "Portrait command .*accepted=$Accepted") "Navigation $Action returned $Accepted" $reply
+        Send-PortraitRequest Read
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            Start-Sleep -Milliseconds 150
+            $reply = (Get-ProbeText).Substring($offset)
+            if ($reply.Contains('Navigation tab=')) { break }
+        }
+        Assert-Test ($reply.Contains($Expected)) "Navigation $Action showed $Expected" $reply
+        return $reply
+    }
+
+    $scroll = Test-NavigationStep Scroll 'tab=1 offset=2 item=2 total=20 highlights=1 row=[02Alias]'
+    Assert-Test ($scroll.Contains('name=[Sarah Morgan]')) 'Wheel selection previews Sarah' $scroll
+    $null = Save-Capture 'pack-scrolled'
+    $opened = Test-NavigationStep Details 'detail=[02Alias] subtitle=[Priority #3 of 20'
+    Assert-Test ($opened.Contains('name=[Sarah Morgan]')) 'Accept opens the highlighted pack with the same preview' $opened
+    $null = Test-NavigationStep ShowPeople 'total=1 highlights=1 row=[Sarah Morgan] filter=[02Alias]'
+    $top = 'tab=1 offset=0 item=0 total=20 highlights=1 row=[00Problems] filter=[]'
+    $null = Test-NavigationStep ToggleTab $top
+    # The SWF closes when Back returns false. The probe invokes the native command directly.
+    $null = Test-NavigationStep Back $top $false
+    $null = Test-NavigationStep Details 'detail=[00Problems] subtitle=[Priority #1 of 20'
+    $null = Test-NavigationStep MoveUp 'feedback=[Already at the top.]' $false
+    $down = Test-NavigationStep MoveDown 'detail=[00Problems] subtitle=[Priority #2 of 20'
+    if ($Fixture.case -eq 'Limit') { $feedback = [regex]::Escape("Couldn't save manager.json: Settings exceed 4 MiB. Reduce the number of saved choices.") }
+    Assert-Test ($down -match "feedback=\[$feedback\]") 'Successful direct click cleared only the transient error' $down
+    $null = Test-NavigationStep Back 'item=1 total=20 highlights=1 row=[00Problems]'
+    $null = Test-NavigationStep Details 'detail=[00Problems] subtitle=[Priority #2 of 20'
+    $null = Test-NavigationStep ResetOrder 'detail=[00Problems] subtitle=[Priority #1 of 20'
+    $null = Test-NavigationStep Back $top
+
     Close-Portrait
     Assert-ManagerFile pack
     Send-PortraitRequest End
     $probe = Get-ProbeText
     $probe | Set-Content -LiteralPath (Join-Path $runPath 'portrait.log')
     Assert-Test ($probe -match 'rotation accepted' -and $probe -match 'zoom accepted') 'Portrait accepted camera input' $probe
-    Assert-Test ($probe -notmatch 'accepted=false') 'Manager accepted every requested change' $probe
+    Assert-Test ([regex]::Matches($probe, 'accepted=false').Count -eq 2) 'Only unfiltered Back and moving above the top were rejected' $probe
     Assert-Test ($firstName -and $secondName -and $reopened) 'Manager rendered a ready portrait on open, selection and reopen' $probe
     Assert-Test ($secondName -eq 'Sarah Morgan' -and $reopened -eq 'Andreja' -and $probe -match 'Portrait probe moved=true') 'Manager switched the portrait target' @($firstName,$secondName,$reopened)
     Assert-Test ([regex]::Matches($probe,'Portrait probe closed=true').Count -eq 4) 'Manager closed four times' $probe
