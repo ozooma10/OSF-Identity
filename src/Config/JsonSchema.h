@@ -2,8 +2,11 @@
 
 #include <glaze/glaze.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -11,42 +14,44 @@
 // member names match JSON keys exactly
 namespace Config::Schema
 {
-    // Contiguous associative container satisfying glz::readable_map_t without
-    // per-entry tree-node heap allocations, while preserving last-key-wins semantics
-    // and allowing keys to be moved out during normalization.
-    template <class T, std::size_t InitialCap = 16>
-    struct FlatObject
+    // Glaze writes through operator[]. Keep the producer's order for engine writes,
+    // but replace a repeated key's whole value, including any nested groups.
+    template <class T>
+    class OrderedObject
     {
+    public:
         using key_type = std::string;
         using mapped_type = T;
         using value_type = std::pair<std::string, T>;
 
-        std::vector<value_type> entries;
-
-        T& operator[](const std::string& a_key)
+        T& operator[](const std::string& key)
         {
-            for (auto& [key, val] : entries) {
-                if (key.size() == a_key.size() && key == a_key) {
-                    // Glaze reads into this object. Replace an earlier region instead of merging its groups.
-                    val = T{};
-                    return val;
+            // Most exports have only a few keys per object. Index once when the scan would grow.
+            constexpr std::size_t kSmallObject = 16;
+            if (m_entries.empty()) m_entries.reserve(4);
+            if (m_entries.size() < kSmallObject) {
+                const auto it = std::ranges::find(m_entries, key, &value_type::first);
+                if (it != m_entries.end()) return it->second = T{};
+            } else {
+                if (!m_index) {
+                    m_index.emplace();
+                    for (std::size_t i = 0; i < m_entries.size(); ++i) m_index->emplace(m_entries[i].first, i);
                 }
+                const auto [it, inserted] = m_index->try_emplace(key, m_entries.size());
+                if (!inserted) return m_entries[it->second].second = T{};
             }
-            if (entries.size() == entries.capacity()) {
-                entries.reserve(entries.empty() ? InitialCap : entries.capacity() * 2);
-            }
-            return entries.emplace_back(a_key, T{}).second;
+            return m_entries.emplace_back(key, T{}).second;
         }
 
-        auto begin() noexcept { return entries.begin(); }
-        auto end() noexcept { return entries.end(); }
-        auto begin() const noexcept { return entries.begin(); }
-        auto end() const noexcept { return entries.end(); }
-        [[nodiscard]] std::size_t size() const noexcept { return entries.size(); }
-        [[nodiscard]] bool empty() const noexcept { return entries.empty(); }
-    };
+        auto begin() noexcept { return m_entries.begin(); }
+        auto end() noexcept { return m_entries.end(); }
+        auto size() const noexcept { return m_entries.size(); }
+        bool empty() const noexcept { return m_entries.empty(); }
 
-    static_assert(glz::readable_map_t<FlatObject<double>>);
+    private:
+        std::vector<value_type> m_entries;
+        std::optional<std::unordered_map<std::string, std::size_t>> m_index;
+    };
 
     struct Weights
     {
@@ -157,7 +162,7 @@ namespace Config::Schema
 
     struct CharGenJsonPreset
     {
-        FlatObject<double, 64> AdditionalSliders;
+        OrderedObject<double> AdditionalSliders;
         std::optional<std::vector<double>> BodyMorphRegionValues;
         std::vector<std::string> Dependencies;
         std::string EyeColor;
@@ -168,11 +173,11 @@ namespace Config::Schema
         std::vector<CharGenHeadPartData> HeadPartData;
         std::vector<std::string> HeadParts;
         std::string JewelryColor;
-        FlatObject<FlatObject<double, 16>, 16> Morphs;
+        OrderedObject<OrderedObject<double>> Morphs;
         std::string Name;
         std::int64_t Pronoun{ 0 };
         std::string Race;
-        FlatObject<double, 16> ShapeBlendData;
+        OrderedObject<double> ShapeBlendData;
         std::int64_t SkinTone{ 0 };
         std::string Teeth;
         std::int64_t Version{ 0 };

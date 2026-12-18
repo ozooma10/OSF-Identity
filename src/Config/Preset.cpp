@@ -534,15 +534,26 @@ namespace Config
             preset.facialMorphSliders.push_back(PresetNamedMorph{ .name = std::move(name), .value = value });
         }
 
+        // Different decimal keys can map to one ID only when a key is padded.
+        const auto checkAliases = [](auto& entries) {
+            std::optional<std::unordered_set<std::uint32_t>> ids;
+            if (std::ranges::any_of(entries, [](const auto& entry) {
+                    return entry.first.size() > 1 && entry.first.front() == '0';
+                })) {
+                ids.emplace();
+            }
+            return ids;
+        };
+
         preset.facialBoneRegions.reserve(document.Morphs.size() + (document.AdditionalSliders.empty() ? 0u : 1u));
-        std::unordered_set<std::uint32_t> regionIDs;
+        auto regionIDs = checkAliases(document.Morphs);
         for (auto& [regionText, sliders] : document.Morphs) {
             std::uint32_t regionID = 0;
             if (!ParseDecimalID(regionText, regionID)) {
                 validator.Fail("invalid_integer", "Morphs region keys must be unsigned decimal 32-bit IDs");
                 return result;
             }
-            if (!regionIDs.insert(regionID).second) {
+            if (regionIDs && !regionIDs->insert(regionID).second) {
                 validator.Fail("duplicate_numeric_id", std::format("Morphs contains more than one spelling of region ID {}", regionID));
                 return result;
             }
@@ -561,14 +572,14 @@ namespace Config
         if (!document.AdditionalSliders.empty()) {
             PresetBoneRegion directSliders;
             directSliders.sliders.reserve(document.AdditionalSliders.size());
-            std::unordered_set<std::uint32_t> sliderIDs;
+            auto sliderIDs = checkAliases(document.AdditionalSliders);
             for (const auto& [idText, value] : document.AdditionalSliders) {
                 std::uint32_t id = 0;
                 if (!ParseDecimalID(idText, id) || id == 0) {
                     validator.Fail("invalid_integer", "AdditionalSliders keys must be non-zero unsigned decimal 32-bit IDs");
                     return result;
                 }
-                if (!sliderIDs.insert(id).second) {
+                if (sliderIDs && !sliderIDs->insert(id).second) {
                     validator.Fail("duplicate_numeric_id", std::format("AdditionalSliders contains more than one spelling of slider ID {}", id));
                     return result;
                 }

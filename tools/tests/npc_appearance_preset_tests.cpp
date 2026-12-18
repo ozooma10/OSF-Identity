@@ -370,6 +370,23 @@ int main(const int a_argc, char* a_argv[])
               NA::ParseCharGenJsonPreset(jsonModified).preset == charGenJsonResult.preset,
           "repeated keys replace the whole value and unambiguous padded IDs preserve the ordered face data");
 
+    // Exercise growth and late replacements without a wall-clock assertion.
+    std::string manySliders;
+    for (int id = 8000; id > 0; --id) {
+        manySliders += '"' + std::to_string(id) + "\":0.25,";
+    }
+    manySliders += R"("8000":-0.5)";
+    jsonModified = charGenJsonText;
+    const auto firstSlider = jsonModified.find(R"("108":)");
+    const auto endSliders = jsonModified.find('}', firstSlider);
+    if (endSliders != std::string::npos) jsonModified.replace(firstSlider, endSliders - firstSlider, manySliders);
+    const auto large = NA::ParseCharGenJsonPreset(jsonModified);
+    Check(large.preset && !large.preset->facialBoneRegions.empty() &&
+              large.preset->facialBoneRegions.back().sliders.size() == 8000 &&
+              large.preset->facialBoneRegions.back().sliders.front() == NA::PresetBoneSlider{ {}, 8000, -0.5 } &&
+              large.preset->facialBoneRegions.back().sliders.back().id == 1,
+          "large slider objects retain source order and replace earlier values");
+
     jsonModified = charGenJsonText;
     Check(ReplaceOnce(jsonModified, R"("Intensity": 0.0703125)", R"("Intensity": 0.24)") && RejectsCharGenJson(jsonModified),
           "non-quantized CharGen JSON tint intensity rejected");
