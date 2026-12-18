@@ -125,6 +125,7 @@ target("identity-manager-tests")
 target("identity-portrait-tests")
     set_kind("binary")
     set_default(false)
+    add_deps("commonlibsf")
     add_includedirs("src")
     add_files("tools/tests/portrait_tests.cpp")
 

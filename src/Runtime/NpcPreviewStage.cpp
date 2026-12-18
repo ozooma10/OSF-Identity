@@ -105,99 +105,27 @@ namespace Runtime
         };
         HookState g_hook{};
 
-        [[nodiscard]] float WrapRadians(float a_rad) noexcept
+        [[nodiscard]] float WrapRadians(float rad) noexcept
         {
-            a_rad = std::fmod(a_rad, kTwoPi);
-            return a_rad < 0.0f ? (a_rad + kTwoPi) : a_rad;
+            rad = std::fmod(rad, kTwoPi);
+            return rad < 0.0f ? (rad + kTwoPi) : rad;
         }
 
-        [[nodiscard]] RE::NiPointer<RE::NiAVObject> GetRefData3D(RE::TESObjectREFR* a_refr) noexcept
+        [[nodiscard]] RE::NiPointer<RE::NiAVObject> GetRefData3D(RE::TESObjectREFR* refr) noexcept
         {
-            if (!a_refr) return {};
-            const auto loaded = a_refr->loadedData.LockRead();
+            if (!refr) return {};
+            const auto loaded = refr->loadedData.LockRead();
             return *loaded ? (*loaded)->data3D : RE::NiPointer<RE::NiAVObject>{};
         }
 
-        [[nodiscard]] RE::NiPoint3 Normalize(const RE::NiPoint3& a_v, const RE::NiPoint3& a_fallback) noexcept
+        [[nodiscard]] bool ContainsASCIIFolded(const std::string_view haystack, const std::string_view needle) noexcept
         {
-            const float lenSq = a_v.x * a_v.x + a_v.y * a_v.y + a_v.z * a_v.z;
-            if (!(lenSq > 1e-8f) || !std::isfinite(lenSq)) return a_fallback;
-            const float inv = 1.0f / std::sqrt(lenSq);
-            return { a_v.x * inv, a_v.y * inv, a_v.z * inv };
-        }
-
-        [[nodiscard]] RE::NiPoint3 Cross(const RE::NiPoint3& a_a, const RE::NiPoint3& a_b) noexcept
-        {
-            return {
-                a_a.y * a_b.z - a_a.z * a_b.y,
-                a_a.z * a_b.x - a_a.x * a_b.z,
-                a_a.x * a_b.y - a_a.y * a_b.x
-            };
-        }
-
-        [[nodiscard]] float Dot(const RE::NiPoint3& a_a, const RE::NiPoint3& a_b) noexcept
-        {
-            return a_a.x * a_b.x + a_a.y * a_b.y + a_a.z * a_b.z;
-        }
-
-        [[nodiscard]] bool IsFinitePoint(const RE::NiPoint3& a_p) noexcept
-        {
-            return std::isfinite(a_p.x) && std::isfinite(a_p.y) && std::isfinite(a_p.z);
-        }
-
-        void PropagateNiObjectTransform(RE::NiAVObject* a_obj, RE::NiCamera* a_camera) noexcept
-        {
-            RE::NiUpdateData upd{};
-            upd.camera = a_camera;
-            upd.flags = 1;
-            upd.flags2 = 0;
-            upd.flags3 = 0;
-            a_obj->UpdateWorldData(&upd);
-            a_obj->Update(&upd);
-        }
-
-        // Frame the full standing NPC body (head-to-toe) while recording C_Head Z so zooming in
-        // smoothly pans up onto the face and hair.
-        [[nodiscard]] bool ComputeBodyAnchor(
-            RE::NiAVObject* a_root,
-            RE::NiPoint3& a_outCenter,
-            float& a_outRadius,
-            float& a_outHeadZ) noexcept
-        {
-            if (!a_root) {
-                return false;
-            }
-            const float rootZ = IsFinitePoint(a_root->world.translate) ? a_root->world.translate.z : 0.0f;
-
-            if (auto* head = a_root->GetObjectByName(RE::BSFixedString("C_Head"))) {
-                const auto& pos = head->world.translate;
-                if (IsFinitePoint(pos)) {
-                    const float topZ = pos.z + 0.24f;
-                    const float height = std::clamp(topZ - rootZ, 1.10f, 2.40f);
-                    a_outCenter = { pos.x, pos.y, rootZ + height * 0.50f };
-                    a_outRadius = std::clamp(height * 0.54f, 0.72f, 1.35f);
-                    a_outHeadZ = pos.z - 0.04f;
-                    return true;
-                }
-            }
-            const auto rb = a_root->worldBound;
-            if (IsFinitePoint(rb.center) && std::isfinite(rb.radius) && rb.radius >= 0.12f && rb.radius <= 12.0f) {
-                a_outCenter = rb.center;
-                a_outRadius = std::clamp(rb.radius, 0.65f, 2.5f);
-                a_outHeadZ = rb.center.z + rb.radius * 0.55f;
-                return true;
-            }
-            return false;
-        }
-
-        [[nodiscard]] bool ContainsASCIIFolded(const std::string_view a_haystack, const std::string_view a_needle) noexcept
-        {
-            if (a_needle.empty() || a_needle.size() > a_haystack.size()) return false;
-            for (std::size_t i = 0; i + a_needle.size() <= a_haystack.size(); ++i) {
+            if (needle.empty() || needle.size() > haystack.size()) return false;
+            for (std::size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
                 bool match = true;
-                for (std::size_t j = 0; j < a_needle.size(); ++j) {
-                    const auto a = static_cast<unsigned char>(a_haystack[i + j]);
-                    const auto b = static_cast<unsigned char>(a_needle[j]);
+                for (std::size_t j = 0; j < needle.size(); ++j) {
+                    const auto a = static_cast<unsigned char>(haystack[i + j]);
+                    const auto b = static_cast<unsigned char>(needle[j]);
                     if (std::tolower(a) != std::tolower(b)) {
                         match = false;
                         break;
@@ -208,17 +136,17 @@ namespace Runtime
             return false;
         }
 
-        [[nodiscard]] std::vector<std::string> CollectExpectedHairNames(RE::TESNPC* a_npc, bool& a_expectsHair)
+        [[nodiscard]] std::vector<std::string> CollectExpectedHairNames(RE::TESNPC* npc, bool& expectsHair)
         {
-            a_expectsHair = false;
+            expectsHair = false;
             std::vector<std::string> expected;
-            if (!a_npc) return expected;
-            auto parts = a_npc->headParts.Lock();
+            if (!npc) return expected;
+            auto parts = npc->headParts.Lock();
             for (const auto* part : *parts) {
                 if (part &&
                     part->type.get() == RE::BGSHeadPart::HeadPartType::kHair &&
                     !part->model.empty()) {
-                    a_expectsHair = true;
+                    expectsHair = true;
                     if (!part->formEditorID.empty()) {
                         if (const char* edid = part->formEditorID.c_str(); edid && *edid) {
                             expected.emplace_back(edid);
@@ -230,15 +158,15 @@ namespace Runtime
         }
 
         [[nodiscard]] bool FaceGenNodeHasHairGeometry(
-            RE::NiAVObject* a_root,
-            const std::vector<std::string>& a_expectedHairNames,
-            std::string& a_outSummary)
+            RE::NiAVObject* root,
+            const std::vector<std::string>& expectedHairNames,
+            std::string& outSummary)
         {
-            a_outSummary.clear();
-            if (!a_root) {
+            outSummary.clear();
+            if (!root) {
                 return false;
             }
-            auto* fgObj = a_root->GetObjectByName(RE::BSFixedString("BSFaceGenNiNodeSkinned"));
+            auto* fgObj = root->GetObjectByName(RE::BSFixedString("BSFaceGenNiNodeSkinned"));
             auto* fgNode = fgObj ? fgObj->GetAsNiNode() : nullptr;
             if (!fgNode || !fgNode->children) {
                 return false;
@@ -250,10 +178,10 @@ namespace Runtime
                 const char* raw = child->name.c_str();
                 const std::string_view name = raw ? std::string_view{ raw } : std::string_view{};
                 if (!name.empty()) {
-                    if (!a_outSummary.empty()) a_outSummary += ", ";
-                    a_outSummary += name;
-                    const bool matchedEditorID = std::ranges::any_of(a_expectedHairNames, [&](const std::string& a_edid) {
-                        return ContainsASCIIFolded(name, a_edid);
+                    if (!outSummary.empty()) outSummary += ", ";
+                    outSummary += name;
+                    const bool matchedEditorID = std::ranges::any_of(expectedHairNames, [&](const std::string& edid) {
+                        return ContainsASCIIFolded(name, edid);
                     });
                     if (matchedEditorID ||
                         (ContainsASCIIFolded(name, "hair") && !ContainsASCIIFolded(name, "facialhair"))) {
@@ -556,15 +484,7 @@ namespace Runtime
         m_spawnedWorldGen = 0;
         m_portrait = {};
         g_hook.desiredApparelMask.store(kApparelMaskCasualBody, std::memory_order_release);
-        m_capturedDefaultCam = false;
-        m_hasLatchedAnchor = false;
         m_cameraApplied = false;
-        m_cachedPitch = 0.0f;
-        m_cachedZoom = 0.0f;
-        m_cachedZoomScale = 1.0f;
-        m_cachedTanHalfX = 0.0f;
-        m_cachedTanHalfY = 0.0f;
-        m_appliedNear = 0.0f;
         m_sceneName = RE::BSFixedString{};
     }
 
@@ -611,51 +531,20 @@ namespace Runtime
         auto* camera = scene.camera;
         bool needsCameraWrite = !m_cameraApplied || elapsed <= kCameraWriteSettle;
 
-        if (!m_capturedDefaultCam) {
-            const RE::NiPoint3 defFwd{ camera->local.rotate[0].x, camera->local.rotate[0].y, camera->local.rotate[0].z };
-            const RE::NiPoint3 defRight{ camera->local.rotate[2].x, camera->local.rotate[2].y, camera->local.rotate[2].z };
-            const RE::NiPoint3 horizFwd = Normalize({ defFwd.x, defFwd.y, 0.0f }, { 0.0f, -1.0f, 0.0f });
-            const RE::NiPoint3 worldUp{ 0.0f, 0.0f, 1.0f };
-            RE::NiPoint3 right = Normalize(Cross(horizFwd, worldUp), { -1.0f, 0.0f, 0.0f });
-            if (Dot(right, defRight) < 0.0f) {
-                right = { -right.x, -right.y, -right.z };
-            }
-            m_baseHorizFwd = horizFwd;
-            m_camRight = right;
-            m_capturedDefaultCam = true;
-            m_cameraApplied = false;
-            needsCameraWrite = true;
+        if (!m_cameraApplied) {
+            m_portrait.CaptureBasis(camera->local.rotate[0], camera->local.rotate[2]);
         }
 
         const float pitchOffset = m_pitchOffset.load(std::memory_order_acquire);
         if (!m_cameraApplied || std::abs(pitchOffset - m_cachedPitch) > 1e-5f) {
-            const RE::NiPoint3 worldUp{ 0.0f, 0.0f, 1.0f };
-            const float totalPitch = std::clamp(kBasePitchRad + pitchOffset, kMinPitchRad, kMaxPitchRad);
-            const float cosP = std::cos(totalPitch);
-            const float sinP = std::sin(totalPitch);
-            m_camForward = Normalize({
-                m_baseHorizFwd.x * cosP + worldUp.x * sinP,
-                m_baseHorizFwd.y * cosP + worldUp.y * sinP,
-                m_baseHorizFwd.z * cosP + worldUp.z * sinP
-            }, m_baseHorizFwd);
-            m_camUp = Normalize({
-                worldUp.x * cosP - m_baseHorizFwd.x * sinP,
-                worldUp.y * cosP - m_baseHorizFwd.y * sinP,
-                worldUp.z * cosP - m_baseHorizFwd.z * sinP
-            }, worldUp);
+            m_portrait.SetPitch(std::clamp(kBasePitchRad + pitchOffset, kMinPitchRad, kMaxPitchRad));
             m_cachedPitch = pitchOffset;
             needsCameraWrite = true;
         }
 
-        if (!m_hasLatchedAnchor || elapsed <= kCameraAnchorSettle) {
-            RE::NiPoint3 anchor{};
-            float radius = 0.0f;
-            float headZ = 0.0f;
-            if (ComputeBodyAnchor(&data3D, anchor, radius, headZ)) {
-                m_frameCenter = anchor;
-                m_frameRadius = radius;
-                m_headFocusZ = headZ;
-                m_hasLatchedAnchor = true;
+        if (!m_portrait.anchor || elapsed <= kCameraAnchorSettle) {
+            const auto* head = data3D.GetObjectByName(RE::BSFixedString("C_Head"));
+            if (m_portrait.SampleBody(data3D.world.translate, head ? &head->world.translate : nullptr, data3D.worldBound)) {
                 needsCameraWrite = true;
             }
         }
@@ -701,23 +590,20 @@ namespace Runtime
         const float aperHalfNdcW = kApertureFracW * scaleX;
         const float aperHalfNdcH = kApertureFracH * scaleY;
 
-        const float distForH = m_frameRadius / std::max(0.05f, tanHalfY * aperHalfNdcH * kPortraitFillRatio);
-        const float distForW = m_frameRadius / std::max(0.05f, tanHalfX * aperHalfNdcW * kPortraitFillRatio);
+        const auto anchor = m_portrait.anchor.value_or(BodyAnchor{});
+        const float distForH = anchor.radius / std::max(0.05f, tanHalfY * aperHalfNdcH * kPortraitFillRatio);
+        const float distForW = anchor.radius / std::max(0.05f, tanHalfX * aperHalfNdcW * kPortraitFillRatio);
         const float dist = std::clamp(std::max(distForH, distForW) * m_cachedZoomScale, 0.55f, 8.0f);
 
         // At zoom=0 frame the full standing body; as user zooms in, pan smoothly up to the face.
         const float headBlend = std::clamp(zoom / 1.6f, 0.0f, 1.0f);
-        const float focusZ = m_frameCenter.z + (m_headFocusZ - m_frameCenter.z) * headBlend;
-        const RE::NiPoint3 focus{ m_frameCenter.x, m_frameCenter.y, focusZ };
+        auto focus = anchor.center;
+        focus.z += (anchor.headZ - focus.z) * headBlend;
 
         const float shiftRight = targetNdcX * dist * tanHalfX;
         const float shiftUp = targetNdcY * dist * tanHalfY;
-        const RE::NiPoint3 camPos{
-            focus.x - m_camForward.x * dist - m_camRight.x * shiftRight - m_camUp.x * shiftUp,
-            focus.y - m_camForward.y * dist - m_camRight.y * shiftRight - m_camUp.y * shiftUp,
-            focus.z - m_camForward.z * dist - m_camRight.z * shiftRight - m_camUp.z * shiftUp
-        };
-        if (!IsFinitePoint(camPos)) {
+        const auto camPos = focus - m_portrait.forward * dist - m_portrait.right * shiftRight - m_portrait.up * shiftUp;
+        if (!Portrait::IsFinite(camPos)) {
             return;
         }
 
@@ -725,13 +611,19 @@ namespace Runtime
         camera->viewFrustum.near = nearPlane;
         camera->viewFrustum.far = std::max(camera->viewFrustum.far, dist + 15.0f);
 
-        camera->local.rotate[0] = { m_camForward.x, m_camForward.y, m_camForward.z, 0.0f };
-        camera->local.rotate[1] = { m_camUp.x, m_camUp.y, m_camUp.z, 0.0f };
-        camera->local.rotate[2] = { m_camRight.x, m_camRight.y, m_camRight.z, 0.0f };
+        camera->local.rotate[0] = m_portrait.forward;
+        camera->local.rotate[1] = m_portrait.up;
+        camera->local.rotate[2] = m_portrait.right;
         camera->local.translate = camPos;
         camera->local.scale = 1.0f;
 
-        PropagateNiObjectTransform(camera, camera);
+        RE::NiUpdateData update{};
+        update.camera = camera;
+        update.flags = 1;
+        update.flags2 = 0;
+        update.flags3 = 0;
+        camera->UpdateWorldData(&update);
+        camera->Update(&update);
         scene.Refresh();
 
         m_cachedTanHalfX = tanHalfX;

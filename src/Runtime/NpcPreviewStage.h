@@ -78,15 +78,6 @@ namespace Runtime
         RE::BSFixedString m_sceneName;
 
         // Portrait camera framing state (UI thread only)
-        bool m_capturedDefaultCam{ false };
-        RE::NiPoint3 m_baseHorizFwd{ 0.0f, -1.0f, 0.0f };
-        RE::NiPoint3 m_camForward{ 0.0f, -1.0f, 0.0f };
-        RE::NiPoint3 m_camUp{ 0.0f, 0.0f, 1.0f };
-        RE::NiPoint3 m_camRight{ -1.0f, 0.0f, 0.0f };
-        bool m_hasLatchedAnchor{ false };
-        RE::NiPoint3 m_frameCenter{ 0.0f, 0.0f, 0.95f };
-        float m_headFocusZ{ 1.56f };
-        float m_frameRadius{ 1.00f };
         bool m_cameraApplied{ false };
         float m_cachedPitch{ 0.0f };
         float m_cachedZoom{ 0.0f };
