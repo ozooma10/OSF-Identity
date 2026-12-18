@@ -27,6 +27,8 @@ namespace Config::Schema
         {
             for (auto& [key, val] : entries) {
                 if (key.size() == a_key.size() && key == a_key) {
+                    // Glaze reads into this object. Replace an earlier region instead of merging its groups.
+                    val = T{};
                     return val;
                 }
             }

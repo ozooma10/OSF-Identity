@@ -160,6 +160,11 @@ namespace PackMaker.Tests
             var missingGroup = SampleNpc();
             missingGroup["FacialBoneRegionDataA"]!.Items[0]["SlidersA"]!.Items[0].Set("ID", JsonNode.Number(0));
             Equal("missing_slider_group", Code("a.npc", Bytes(missingGroup)), "zero ID needs a group");
+            Equal("duplicate_numeric_id", Code("a.json", J("AdditionalSliders", "{\"0108\":-0.5,\"108\":0.5}")), "aliased slider keys");
+            Equal("duplicate_numeric_id", Code("a.json", J("Morphs", "{\"1\":{},\"01\":{}}")), "aliased region keys");
+            Equal("ok", Code("a.json", J("Morphs", "{\"01\":{\"Eyes\":2},\"01\":{\"Chin\":0.2}}")), "last region replaces all groups");
+            var repeated = Preset.Load("a.json", J("AdditionalSliders", "{\"0108\":-0.5,\"0108\":0.25}"));
+            Equal(0.25, repeated.Sliders[108], "last direct slider value wins");
             Equal("invalid_integer", Code("a.json", J("AdditionalSliders", "{\"0\": 0}")), "slider 0");
             Equal("number_out_of_range", Code("a.json", J("Weight", "{\"Heavy\": 2, \"Muscular\": 0, \"Thin\": 0}")), "weight range");
             Equal("number_out_of_range", Code("a.json", J("Weight", "{\"Heavy\": 1e400, \"Muscular\": 0, \"Thin\": 0}")), "overflow float");

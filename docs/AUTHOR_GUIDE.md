@@ -125,6 +125,12 @@ Omitting `BodyMorphRegionValues` or leaving it empty resets the target's
 body regions to neutral. Include every accessory you want to keep in
 `HeadParts`.
 
+In CK presets, a slider with ID zero needs a group name. In CharGenMenu JSON,
+use one spelling per numeric ID in each of `Morphs` and `AdditionalSliders`.
+A padded key such as `0108` is fine on its own. Including both `0108` and `108`
+in the same object makes the preset invalid. Repeating the exact same key
+replaces the entire earlier value, including all groups in a morph region.
+
 ### Extra face sliders
 
 Some mods, such as Facial Preset Settings, add face sliders to CharGenMenu.

@@ -204,7 +204,6 @@
 
   function parseDecimalUint32(text) {
     if (typeof text !== "string" || !/^[0-9]+$/.test(text)) return null;
-    if (text.length > 10) return null;
     const val = Number(text);
     if (!Number.isInteger(val) || val < 0 || val > MAX_UINT_32) return null;
     return val;
@@ -388,11 +387,18 @@
       issues.push({ code: "invalid_type", message: "Morphs must be an object." });
       return null;
     }
+    const regionIds = new Set();
     for (const [regionKey, sliders] of Object.entries(doc.Morphs)) {
-      if (parseDecimalUint32(regionKey) === null) {
+      const id = parseDecimalUint32(regionKey);
+      if (id === null) {
         issues.push({ code: "invalid_integer", message: `Morphs region key "${regionKey}" must be an unsigned 32-bit decimal integer.` });
         return null;
       }
+      if (regionIds.has(id)) {
+        issues.push({ code: "duplicate_numeric_id", message: `Morphs contains more than one spelling of region ID ${id}.` });
+        return null;
+      }
+      regionIds.add(id);
       if (!isPlainObject(sliders)) {
         issues.push({ code: "invalid_type", message: `Morphs["${regionKey}"] must be an object.` });
         return null;
@@ -409,12 +415,18 @@
       issues.push({ code: "invalid_type", message: "AdditionalSliders must be an object." });
       return null;
     }
+    const sliderIds = new Set();
     for (const [idKey, val] of Object.entries(doc.AdditionalSliders)) {
       const id = parseDecimalUint32(idKey);
       if (id === null || id === 0) {
         issues.push({ code: "invalid_integer", message: `AdditionalSliders key "${idKey}" must be a non-zero unsigned 32-bit decimal integer.` });
         return null;
       }
+      if (sliderIds.has(id)) {
+        issues.push({ code: "duplicate_numeric_id", message: `AdditionalSliders contains more than one spelling of slider ID ${id}.` });
+        return null;
+      }
+      sliderIds.add(id);
       if (!isFiniteInRange(val, -1.0, 1.0)) {
         issues.push({ code: "number_out_of_range", message: `AdditionalSliders["${idKey}"] must be in [-1, 1].` });
         return null;

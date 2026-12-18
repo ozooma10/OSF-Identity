@@ -353,6 +353,23 @@ int main(const int a_argc, char* a_argv[])
     Check(ReplaceOnce(jsonModified, R"("128": 0.125)", R"("0": 0.125)") && RejectsCharGenJson(jsonModified),
           "zero CharGen additional-slider ID rejected before runtime normalization");
 
+    const auto rejectsAlias = [&](std::string_view key, std::string_view replacement) {
+        auto text = charGenJsonText;
+        if (!ReplaceOnce(text, key, replacement)) return false;
+        const auto result = NA::ParseCharGenJsonPreset(text);
+        return !result.preset && result.issues.size() == 1 && result.issues.front().code == "duplicate_numeric_id";
+    };
+    Check(rejectsAlias(R"("108":)", R"("0108": -0.5, "108":)"), "different keys cannot address the same direct slider");
+    Check(rejectsAlias(R"("1": {)", R"("1": {}, "01": {)"), "different keys cannot address the same region");
+
+    jsonModified = charGenJsonText;
+    Check(ReplaceOnce(jsonModified, R"("1": {)", R"("1": {"Nose": 0.5}, "1": {)") &&
+              ReplaceOnce(jsonModified, R"("128":)", R"("128": -0.5, "128":)") &&
+              ReplaceOnce(jsonModified, R"("108":)", R"("0108":)") &&
+              ReplaceOnce(jsonModified, R"("3": {)", R"("03": {)") &&
+              NA::ParseCharGenJsonPreset(jsonModified).preset == charGenJsonResult.preset,
+          "repeated keys replace the whole value and unambiguous padded IDs preserve the ordered face data");
+
     jsonModified = charGenJsonText;
     Check(ReplaceOnce(jsonModified, R"("Intensity": 0.0703125)", R"("Intensity": 0.24)") && RejectsCharGenJson(jsonModified),
           "non-quantized CharGen JSON tint intensity rejected");

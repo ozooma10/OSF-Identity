@@ -150,6 +150,15 @@ namespace PackMaker.Core
             return n.Members;
         }
 
+        // The JSON reader keeps the raw members so edits can preserve the file.
+        // Validate only the last value of each key, just like the game and web editor.
+        static Dictionary<string, JsonNode> LastValues(List<KeyValuePair<string, JsonNode>> members)
+        {
+            var values = new Dictionary<string, JsonNode>(StringComparer.Ordinal);
+            foreach (var member in members) values[member.Key] = member.Value;
+            return values;
+        }
+
         static char SexOf(JsonNode doc, string key)
         {
             string s = Str(doc, key);
@@ -215,16 +224,19 @@ namespace PackMaker.Core
 
             p.HasBody = Body(doc["BodyMorphRegionValues"]);
             foreach (var m in Keys(doc["Weight"], "Weight", "Heavy Muscular Thin").Members) Num(m.Value, m.Key, 0, 1);
-            foreach (var m in Obj(doc, "ShapeBlendData")) Num(m.Value, Name(m.Key), 0, 1);
-            foreach (var region in Obj(doc, "Morphs"))
+            foreach (var m in LastValues(Obj(doc, "ShapeBlendData"))) Num(m.Value, Name(m.Key), 0, 1);
+            var regionIds = new HashSet<uint>();
+            foreach (var region in LastValues(Obj(doc, "Morphs")))
             {
-                if (!TryUInt(region.Key, out _) || !region.Value.IsObject) throw Fail("invalid_integer", "A face region has an invalid number.");
-                foreach (var m in region.Value.Members) Num(m.Value, Name(m.Key), -1, 1);
+                if (!TryUInt(region.Key, out uint id) || !region.Value.IsObject) throw Fail("invalid_integer", "A face region has an invalid number.");
+                if (!regionIds.Add(id)) throw Fail("duplicate_numeric_id", $"Morphs contains more than one spelling of region ID {id}.");
+                foreach (var m in LastValues(region.Value.Members)) Num(m.Value, Name(m.Key), -1, 1);
             }
-            foreach (var m in Obj(doc, "AdditionalSliders"))
+            foreach (var m in LastValues(Obj(doc, "AdditionalSliders")))
             {
                 if (!TryUInt(m.Key, out uint id) || id == 0) throw Fail("invalid_integer", "A face slider has an invalid number.");
-                p.AddSlider(id, Num(m.Value, "face slider", -1, 1));
+                if (p.Sliders.ContainsKey(id)) throw Fail("duplicate_numeric_id", $"AdditionalSliders contains more than one spelling of slider ID {id}.");
+                p.Sliders.Add(id, Num(m.Value, "face slider", -1, 1));
             }
             foreach (var layer in Arr(doc, "HeadPartData"))
             {
