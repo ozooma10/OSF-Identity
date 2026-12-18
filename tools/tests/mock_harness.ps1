@@ -63,7 +63,7 @@ function Start-TestGame {
     $script:Session = @{sessionId=$CaptureName; pid=[int]$env:IDENTITY_FAKE_PID; processStartFileTime=$CaptureName; gameVersion='mock'}
     $script:currentPhase = $Phase
     $count = @(Get-ChildItem -LiteralPath $pluginsDir -Recurse -File | Where-Object Extension -in @('.json','.npc')).Count
-    $activeCount = if ($ManagerSwitch) { 2 } elseif ($portraits) { $portraitTargets.Count } else { 11 }
+    $activeCount = if ($ManagerSwitch) { 5 } elseif ($portraits) { $portraitTargets.Count } else { 11 }
     if ($count -ne @{baseline=0;active=$activeCount;fallback=1;removed=0;uninstalled=0;control=0;controlReload=0}[$Phase]) { throw "Wrong $Phase payload count $count" }
     if ($Phase -eq 'fallback' -and !(Test-Path "$pluginsDir\OSF\Identity\Packs\$fallbackPack\Starfield.esm\00005983.*")) {
         throw 'Expected Sarah fallback missing'
@@ -72,6 +72,9 @@ function Start-TestGame {
         throw 'User manager.json leaked into active test session'
     }
     if ($ManagerSwitch) {
+        if (!(Test-Path -LiteralPath "$pluginsDir\OSF\Identity\Packs\00Problems\Starfield.esm\59A7.ref")) {
+            throw 'Missing duplicate reference fixture'
+        }
         $configFile = Join-Path $script:GameDocuments 'SFSE\OSFIdentity\manager.json'
         $null = New-Item -ItemType Directory -Force (Split-Path $configFile)
         Set-Content -LiteralPath $configFile -Value '{"schemaVersion":1}'

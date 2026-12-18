@@ -106,6 +106,7 @@ function Stage-IdentityPacks([string]$PacksRoot) {
     if ($ManagerSwitch) {
         $pack = 'osf.identity-companion-smoke\Starfield.esm'
         Copy-Tree (Join-Path $repoRoot "fixtures\osf-identity\Packs\$pack") (Join-Path $PacksRoot $pack)
+        Add-IdentitySelectionConflicts $PacksRoot
         return
     }
     if ($portraits) {

@@ -34,7 +34,10 @@ Run the two-companion fixture separately on an English client. The private
 The probe selects Andreja by name on each open because either NPC can appear
 first. It checks her original look, undo, both directions across close and
 reopen, Sarah's unchanged record, orbit, zoom and resumed gameplay.
-The runner captures six frames for the camera, hairstyles and NPC change.
+Sarah falls back from a malformed file in 00Problems to the companion pack.
+The scanner must skip her broken file in zzUnread. Andreja's duplicate files
+in 00Problems include a missing reference. The Packs banner must report just
+one failed look. The runner captures six portrait frames and the Packs tab.
 Review those frames and all steps in portrait.log alongside the two confirmed writes in
 OSF Identity.log. A ready portrait alone cannot establish which look was
 applied. The runner isolates manager.json and restores its prior state after exit.

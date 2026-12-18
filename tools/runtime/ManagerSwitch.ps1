@@ -1,3 +1,14 @@
+function Add-IdentitySelectionConflicts([string]$PacksRoot) {
+    $first = Join-Path $PacksRoot '00Problems\Starfield.esm'
+    $last = Join-Path $PacksRoot 'zzUnread\Starfield.esm'
+    $null = New-Item -ItemType Directory -Path $first,$last -Force
+    # Sarah must fall through the first file and never parse the last one.
+    Set-Content -LiteralPath "$first\5983.json","$last\5983.json" -Value '{truncated' -Encoding ascii
+    # Andreja's duplicate contributes file diagnostics but no failed looks.
+    Copy-Item -LiteralPath "$PacksRoot\osf.identity-companion-smoke\Starfield.esm\000059A7.npc" -Destination $first
+    Set-Content -LiteralPath "$first\59A7.ref" -Value 'OSFMissingAndrejaFixture.npc' -Encoding ascii
+}
+
 # The private probe invokes the manager and reads fresh NPCs on the native drain.
 function Invoke-IdentityManagerSwitch {
     $gameProc = Get-OwnedGame
@@ -106,6 +117,14 @@ function Invoke-IdentityManagerSwitch {
     Close-Portrait
     Open-Andreja
     $reopened = Test-PortraitFrame 'portrait-reopen'
+    Send-PortraitRequest Packs
+    Start-Sleep -Seconds 1
+    $offset = (Get-ProbeText).Length
+    Send-PortraitRequest Read
+    Start-Sleep -Milliseconds 700
+    $packs = (Get-ProbeText).Substring($offset)
+    $null = Save-Capture 'pack-problems'
+    Assert-Test ($packs.Contains("attention=[1 look can't load.]")) 'Pack banner counts failed looks separately from file issues' $packs
     Close-Portrait
     Send-PortraitRequest End
     $probe = Get-ProbeText
@@ -121,6 +140,11 @@ function Invoke-IdentityManagerSwitch {
     Assert-Test ($current.loaded -and -not $current.snapshotStale -and $current.tickCount -gt $resumed.tickCount) 'Gameplay responsive after closing manager' $current
     $identityLog = Get-Content -LiteralPath (Join-Path $script:Run.logs 'OSF Identity.log') -Raw
     Assert-IdentityLog $identityLog
+    Assert-Test ($identityLog.Contains('referenced_preset_missing') -and
+        [regex]::Matches($identityLog,'duplicate_target').Count -eq 2) 'A missing reference still conflicts with its sibling'
+    Assert-Test ($identityLog -match 'preset issue: .*00Problems' -and $identityLog -notmatch 'preset issue: .*zzUnread' -and
+        $identityLog -match "pack='zzUnread'.*reason=alphabetical" -and
+        $identityLog.Contains('preset selection overview: 2 winning, 1 unevaluated')) 'Sarah fell back without reading the shadowed file'
     $writes = [regex]::Matches($identityLog, "live switched base=0x000059A7 to pack='([^']+)'")
     Assert-Test ($writes.Count -eq 2 -and $writes[0].Groups[1].Value -eq 'vanilla' -and
         $writes[1].Groups[1].Value -eq 'osf.identity-companion-smoke') 'Only the two committed choices reached the drain'

@@ -19,8 +19,8 @@ namespace
 {
     using Value = RE::Scaleform::GFx::Value;
     using Queue = RE::BSService::TaskQueue;
-    enum class Request : DWORD { kOpen, kRead, kOther, kClose, kClosed, kOrbit, kZoom, kDetails, kOriginal, kPack, kEnd };
-    constexpr std::array kSignals{ L"Open", L"Read", L"Other", L"Close", L"Closed", L"Orbit", L"Zoom", L"Details", L"Original", L"Pack", L"End" };
+    enum class Request : DWORD { kOpen, kRead, kOther, kClose, kClosed, kOrbit, kZoom, kDetails, kOriginal, kPack, kPacks, kEnd };
+    constexpr std::array kSignals{ L"Open", L"Read", L"Other", L"Close", L"Closed", L"Orbit", L"Zoom", L"Details", L"Original", L"Pack", L"Packs", L"End" };
 
     void Process(Request request)
     {
@@ -68,21 +68,23 @@ namespace
             REX::INFO("Portrait probe {} accepted", zoom ? "zoom" : "rotation");
             return;
         }
-        if (request >= kDetails && request <= kPack) {
-            const Value args[]{ Value(request == kDetails ? "activate" : "clickChoice"),
-                Value(request == kDetails ? "" : request == kOriginal ? "1" : "0") };
+        if (request >= kDetails && request <= kPacks) {
+            const auto* command = request == kDetails ? "activate" : request == kPacks ? "tab" : "clickChoice";
+            const auto* argument = request == kDetails ? "" : request == kPack ? "0" : "1";
+            const Value args[]{ Value(command), Value(argument) };
             const bool accepted = code.Invoke("command", &result, args, 2) && result.IsBoolean() && result.GetBoolean();
             REX::INFO("Portrait command {} {} accepted={}", args[0].GetString(), args[1].GetString(), accepted);
             return;
         }
         const Value force(true);
-        Value state, npc, count, valid, look, pending, feedback;
+        Value state, npc, count, valid, look, pending, feedback, attention;
         if (!code.Invoke("pollState", &result, &force, 1) || !result.IsObject() ||
             !result.GetMember("previewState", &state) || !state.IsNumber() ||
             !result.GetMember("previewNpcName", &npc) || !npc.IsString() ||
             !result.GetMember("previewHasNpc", &valid) || !valid.IsBoolean() ||
             !result.GetMember("peopleCount", &count) || !count.IsNumber() ||
             !result.GetMember("pendingChanges", &pending) || !pending.IsNumber() ||
+            !result.GetMember("attentionBanner", &attention) || !attention.IsString() ||
             !result.GetMember("feedbackBanner", &feedback) || !feedback.IsString() ||
             !result.GetMember("previewLookName", &look) || !look.IsString()) {
             REX::WARN("Portrait probe has no snapshot");
@@ -99,8 +101,9 @@ namespace
             REX::INFO("Portrait probe moved={}", moved);
             return;
         }
-        REX::INFO("Portrait probe state={} count={} target={} name=[{}] look=[{}] pending={} feedback=[{}]",
-            state.GetNumber(), count.GetNumber(), valid.GetBoolean(), npc.GetString(), look.GetString(), pending.GetNumber(), feedback.GetString());
+        REX::INFO("Portrait probe state={} count={} target={} name=[{}] look=[{}] pending={} feedback=[{}] attention=[{}]",
+            state.GetNumber(), count.GetNumber(), valid.GetBoolean(), npc.GetString(), look.GetString(), pending.GetNumber(),
+            feedback.GetString(), attention.GetString());
         for (auto id : { 0x5983u, 0x59A7u }) {
             if (auto* base = RE::TESForm::LookupByID<RE::TESNPC>(id)) {
                 REX::INFO("Base {:08X} morph={},{},{} layers={} hair=[{}] skin={}", id,
