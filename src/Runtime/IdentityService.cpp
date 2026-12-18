@@ -61,12 +61,6 @@ namespace Runtime
         m_initialized = true;
     }
 
-    bool IdentityService::IsInitialized() const noexcept
-    {
-        const std::scoped_lock lock{ m_mutex };
-        return m_initialized;
-    }
-
     void IdentityService::OnWorldReset() noexcept
     {
         const std::scoped_lock lock{ m_mutex };

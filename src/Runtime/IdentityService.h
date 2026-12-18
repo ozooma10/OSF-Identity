@@ -29,7 +29,6 @@ namespace Runtime
             bool runtimeOperational,
             std::string runtimeWarning = {});
 
-        [[nodiscard]] bool IsInitialized() const noexcept;
         void OnWorldReset() noexcept;
         [[nodiscard]] ServiceSnapshot Snapshot() const;
 

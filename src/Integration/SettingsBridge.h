@@ -7,8 +7,7 @@
 
 namespace Integration
 {
-    // Acquires optional OSF Settings and Diagnostics APIs. Silent no-op when OSF Settings is absent.
-    void InitSettingsBridge() noexcept;
+    void InitSettingsBridge();
 
     // Registers the MenuOpenCloseEvent sink used to hand off from OSFSettingsMenu to OSFIdentityManagerMenu.
     void InstallSettingsMenuHandoff() noexcept;

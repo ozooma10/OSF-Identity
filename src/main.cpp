@@ -15,9 +15,6 @@ namespace
     {
         IDENTITY_SCOPE("startup.total", 0);
 
-        UI::RegisterIdentityManagerMenu();
-        Integration::InstallSettingsMenuHandoff();
-
         const auto configPath = Config::DefaultManagerConfigPath();
         auto configLoad = Config::LoadManagerConfig(configPath);
         auto scan = Config::RunScanWithCatalog(
@@ -99,34 +96,29 @@ namespace
             std::move(runtimeWarning));
     }
 
-    void OnDataLoaded() noexcept
+    void OnSFSEMessage(SFSE::MessagingInterface::Message* message) noexcept
     {
-        try {
-            RunStartupScan();
-        } catch (const std::exception& e) {
-            REX::ERROR("[PackScanner] exception during startup scan: {}", e.what());
-        }
-    }
-
-    void OnSFSEMessage(SFSE::MessagingInterface::Message* a_message) noexcept
-    {
-        if (!a_message) {
+        if (!message) {
             return;
         }
         try {
-            if (a_message->type == SFSE::MessagingInterface::kPostLoad) {
+            if (message->type == SFSE::MessagingInterface::kPostLoad) {
                 // Install MenuPaperDoll preview detours single-threaded at kPostLoad,
                 // after all plugins' SFSE_PLUGIN_LOAD (so we chain cleanly over earlier
                 // detours like OSF Bestiary) and before data/cell worker threads start.
                 Runtime::NpcPreviewStage::InstallHooks();
                 Integration::InitSettingsBridge();
-            } else if (a_message->type == SFSE::MessagingInterface::kPostPostDataLoad) {
-                OnDataLoaded();
+            } else if (message->type == SFSE::MessagingInterface::kPostPostDataLoad) {
+                RunStartupScan();
+                // Empty catalogs are usable. A failed scan must leave every launcher unavailable.
+                if (UI::RegisterIdentityManagerMenu()) {
+                    Integration::InstallSettingsMenuHandoff();
+                }
             }
         } catch (const std::exception& e) {
-            REX::ERROR("[OSF Identity] exception during SFSE message {}: {}", a_message->type, e.what());
+            REX::ERROR("[OSF Identity] exception during SFSE message {}: {}", message->type, e.what());
         } catch (...) {
-            REX::ERROR("[OSF Identity] unknown exception during SFSE message {}", a_message->type);
+            REX::ERROR("[OSF Identity] unknown exception during SFSE message {}", message->type);
         }
     }
 }

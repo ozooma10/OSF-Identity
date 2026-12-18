@@ -507,23 +507,23 @@ namespace UI
         };
     }
 
-    void RegisterIdentityManagerMenu()
+    bool RegisterIdentityManagerMenu()
     {
         auto* ui = RE::UI::GetSingleton();
-        const auto name = IdentityManagerMenu::MENU_NAME.data();
         if (!ui) {
-            REX::WARN("[IdentityManagerMenu] RE::UI unavailable; cannot register menu");
-            return;
+            REX::ERROR("[IdentityManagerMenu] RE::UI unavailable, cannot register menu");
+            return false;
         }
-        if (ui->IsMenuRegistered(RE::BSFixedString(name))) {
-            return;
-        }
+        const RE::BSFixedString name(kIdentityManagerMenuName);
+        if (ui->IsMenuRegistered(name)) return true;
 
         static_assert(std::is_same_v<RE::UI::UIMenuEntry::Create_t, RE::Scaleform::Ptr<RE::IMenu>()>);
-        ui->RegisterMenu(name, +[]() -> RE::Scaleform::Ptr<RE::IMenu> {
+        ui->RegisterMenu(kIdentityManagerMenuName, +[]() -> RE::Scaleform::Ptr<RE::IMenu> {
             return RE::Scaleform::Ptr<RE::IMenu>{ new IdentityManagerMenu() };
         }, true);
 
-        REX::INFO("[IdentityManagerMenu] registered={}", ui->IsMenuRegistered(RE::BSFixedString(name)));
+        const bool registered = ui->IsMenuRegistered(name);
+        if (!registered) REX::ERROR("[IdentityManagerMenu] menu registration failed");
+        return registered;
     }
 }

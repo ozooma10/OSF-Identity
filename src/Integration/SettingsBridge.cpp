@@ -104,29 +104,21 @@ namespace Integration
         };
     }
 
-    void InitSettingsBridge() noexcept
+    void InitSettingsBridge()
     {
-        try {
-            const bool hasSettings = g_settings.Init();
-            const bool hasDiagnostics = g_diagnostics.Init();
-            if (!hasSettings && !hasDiagnostics) {
-                REX::INFO("[SettingsBridge] OSF Settings not installed; standalone mode active");
-                return;
-            }
+        using OSFSettings::API::Status;
+        g_diagnostics.Init();
+        if (!g_settings.Init()) {
+            if (!g_diagnostics) REX::INFO("[SettingsBridge] OSF Settings unavailable, running standalone");
+            return;
+        }
 
-            if (hasSettings) {
-                const auto status = g_settings.RegisterAction(kModId, UI::kOpenManagerActionId, &OnOpenManager, nullptr);
-                if (status != OSFSettings::API::Status::Ok) {
-                    REX::WARN("[SettingsBridge] openManager action registration returned {}", static_cast<unsigned>(status));
-                } else {
-                    REX::INFO("[SettingsBridge] connected to OSF Settings");
-                }
-            }
-            if (hasDiagnostics) {
-                REX::INFO("[SettingsBridge] connected to OSF Settings Diagnostics");
-            }
-        } catch (...) {
-            REX::ERROR("[SettingsBridge] exception during InitSettingsBridge");
+        const auto status = g_settings.IsReady()
+            ? g_settings.RegisterAction(kModId, UI::kOpenManagerActionId, &OnOpenManager, nullptr)
+            : Status::NotReady;
+        if (status != Status::Ok) {
+            REX::WARN("[SettingsBridge] could not register openManager (status {})", static_cast<unsigned>(status));
+            g_settings = {};
         }
     }
 
