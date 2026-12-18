@@ -513,6 +513,19 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report["managerConfigIsolation"], "restored")
         self.assertEqual(cfg.read_text(encoding="utf-8"), payload)
 
+    def test_manager_switch_interruption_removes_new_config(self):
+        ledger = self.root / "build/verified-debug.json"
+        hashes = json.loads(ledger.read_text())
+        for name in ("OSFPortraitProbe.dll", "OSFIdentityManagerMenu.swf", "OSFIdentityManagerMenu_LRG.swf"):
+            (self.root / "build/windows/x64/debug" / name).write_bytes(name.encode())
+            hashes[name] = hashlib.sha256(name.encode()).hexdigest().upper()
+        ledger.write_text(json.dumps(hashes))
+        cfg = self.root / "documents/SFSE/OSFIdentity/manager.json"
+        report = self.run_mock("normal", 1, "-ManagerSwitch")
+        self.assertIn("Interrupted manager switch", report["message"])
+        self.assertEqual(report["managerConfigIsolation"], "restored")
+        self.assertFalse(cfg.exists())
+
     def test_stale_manager_config_backup_blocks_run(self):
         cfg = self.root / "documents/SFSE/OSFIdentity/manager.json"
         cfg.parent.mkdir(parents=True, exist_ok=True)

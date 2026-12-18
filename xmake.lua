@@ -149,6 +149,15 @@ target("OSFIdentityMenuLoad")
     set_pcxxheader("src/pch.h")
     add_files("tools/runtime/MenuLoad.cpp")
 
+-- Standalone driver for the isolated manager scenario. Never installed.
+target("OSFPortraitProbe")
+    set_kind("shared")
+    set_default(false)
+    add_deps("commonlibsf")
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "NOGDI")
+    set_pcxxheader("src/pch.h")
+    add_files("tools/runtime/PortraitProbe.cpp")
+
 -- Engine-free performance cases link the production loader and scheduler.
 -- No plugin rule, install target or game dependency.
 target("identity-bench")

@@ -8,6 +8,7 @@ param(
     [string]$CompatibilityMaster,
     [string]$PackPortraits,
     [switch]$LodgePortraits,
+    [switch]$ManagerSwitch,
     [ValidateSet('Off','Empty','Vanilla','On','ScaleEmpty','ScaleActive','ScaleTrace', IgnoreCase=$false)][string]$CityFrames,
     [string]$CityBaseline,
     [ValidatePattern('^[0-9A-F]{64}$')][string]$FrameHash,
@@ -102,6 +103,11 @@ function Add-HighContrastAvmLayers([string]$SourcePath, [string]$DestPath) {
 
 function Stage-IdentityPacks([string]$PacksRoot) {
     [IO.Directory]::CreateDirectory($PacksRoot) | Out-Null
+    if ($ManagerSwitch) {
+        $pack = 'osf.identity-companion-smoke\Starfield.esm'
+        Copy-Tree (Join-Path $repoRoot "fixtures\osf-identity\Packs\$pack") (Join-Path $PacksRoot $pack)
+        return
+    }
     if ($portraits) {
         Copy-IdentityPortraits $PacksRoot
         return
@@ -207,6 +213,15 @@ try {
     $script:Run.lifecycleRequested = [bool]$Lifecycle
     $optimized = [bool]($ReleasePackage -or $ProfileHash)
     $scale = $CityFrames -like 'Scale*'
+    if ($ManagerSwitch) {
+        if ($ReleasePackage -or $portraits -or $CompatibilityMaster -or $CityFrames -or $ControlForRun -or
+            $ProfileHash -or $Lifecycle -or $AllSaveTypes -or $SkipRevertCheck -or $AlternateSave) {
+            throw '[blocked] Manager switching uses its own two-NPC fixture and verified debug payload.'
+        }
+        $script:Run.revertRequested = $false
+        $script:Run.managerSwitch = $true
+        . (Join-Path $PSScriptRoot 'runtime\ManagerSwitch.ps1')
+    }
     if ($LodgePortraits -and !$portraits) {
         throw '[blocked] Lodge portraits require PackPortraits.'
     }
@@ -294,6 +309,10 @@ try {
         $frameDll = Join-Path $repoRoot 'build\windows\x64\debug\OSFIdentityFrames.dll'
         $expectedHashes['OSFIdentityFrames.dll'] = $FrameHash
         $binaries += $frameDll
+    }
+    if ($ManagerSwitch) {
+        $managerFiles = 'OSFPortraitProbe.dll','OSFIdentityManagerMenu.swf','OSFIdentityManagerMenu_LRG.swf'
+        $binaries += @($managerFiles | ForEach-Object { Join-Path (Split-Path $builtDll) $_ })
     }
     if ($AlternateSave) { $binaries += $menuDriver }
     foreach ($binary in $binaries) {
@@ -386,7 +405,7 @@ try {
         Set-IniValue (Join-Path $script:ProfileRoot $iniName) 'General' 'sLocalSavePath' $saveRelPath
     }
     Set-IniValue (Join-Path $script:ProfileRoot 'StarfieldCustom.ini') 'Camera' 'bDisableAutoVanityMode' '1'
-    if ($PackPortraits) {
+    if ($PackPortraits -or $ManagerSwitch) {
         # Loose dependency files must override the game's archives.
         Set-IniValue (Join-Path $script:ProfileRoot 'StarfieldCustom.ini') 'Archive' 'bInvalidateOlderFiles' '1'
         Set-IniValue (Join-Path $script:ProfileRoot 'StarfieldCustom.ini') 'Archive' 'sResourceDataDirsFinal' ''
@@ -409,7 +428,12 @@ try {
         [IO.Directory]::CreateDirectory((Join-Path $script:FixtureRoot 'settings-values')) | Out-Null
     }
 
-    if ($portraits) {
+    if ($ManagerSwitch) {
+        Set-IdentityPayload active
+        Start-IdentitySession active $true
+        Invoke-IdentityManagerSwitch
+        Stop-TestGame
+    } elseif ($portraits) {
         Invoke-IdentityPortraits
     } elseif ($CompatibilityMaster) {
         Invoke-IdentityCompatibility
@@ -656,7 +680,10 @@ try {
         }
     }
 
-    if ($portraits) {
+    if ($ManagerSwitch) {
+        $outcome = 'passed'
+        $message = 'Manager preview, undo, vanilla restore and pack reapply matched the live NPC records.'
+    } elseif ($portraits) {
         $outcome = 'passed'
         $message = "$($portraitTargets.Count) vanilla and replacement pairs captured. Live face values matched the presets. Review PNGs for visual quality."
     } elseif ($CompatibilityMaster) {
@@ -717,14 +744,21 @@ try {
                 $exitCode = 2
             }
         }
-        if ($managerConfigBackup) {
+        if ($managerConfigBackup -or ($ManagerSwitch -and $script:Run -and $script:Run.ContainsKey('managerConfigIsolation'))) {
             try {
                 if (-not $stopped) { throw 'Session shutdown failed.' }
-                Restore-IdentityManagerConfig $managerConfigBackup
+                if ($managerConfigBackup) {
+                    Restore-IdentityManagerConfig $managerConfigBackup
+                } else {
+                    if (@(Get-GameProcess).Count) { throw 'A game is still running.' }
+                    $path = Assert-ChildPath $script:GameDocuments (Join-Path $script:GameDocuments 'SFSE\OSFIdentity\manager.json')
+                    if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -ErrorAction Stop }
+                }
                 $script:Run.managerConfigIsolation = 'restored'
             } catch {
                 $script:Run.managerConfigIsolation = 'retained-backup'
-                $message += " | manager config restore: $_ (backup: $($managerConfigBackup.sibling))"
+                $message += " | manager config restore: $_"
+                if ($managerConfigBackup) { $message += " (backup: $($managerConfigBackup.sibling))" }
                 $outcome = 'blocked'
                 $exitCode = 2
             }

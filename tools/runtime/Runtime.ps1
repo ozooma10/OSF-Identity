@@ -113,6 +113,7 @@ function Start-IdentitySession([string]$Phase, [bool]$WithIdentity, [string]$Cap
     $game = Get-OwnedGame
     $hashes = @{}
     $modules = @('OSFIdentityObserver.dll','OSF Identity.dll')
+    if ($ManagerSwitch) { $modules += 'OSFPortraitProbe.dll' }
     if ($AlternateSave -and $Phase -eq 'active') { $modules += 'OSFIdentityMenuLoad.dll' }
     foreach ($dll in $modules) {
         $loaded = @($game.Modules | Where-Object ModuleName -IEQ $dll)

@@ -61,6 +61,12 @@ function Get-IdentityPayload {
     $fallbackFile = '00005983.npc'
     $entries = @(
         @{source=$builtDll; relative='SFSE\Plugins\OSF Identity.dll'; phases=@('active','fallback','removed')}
+        if ($ManagerSwitch) {
+            foreach ($file in $managerFiles) {
+                $folder = if ($file.EndsWith('.swf')) { 'Interface' } else { 'SFSE\Plugins' }
+                @{source=(Join-Path (Split-Path $builtDll) $file); relative="$folder\$file"; phases=@('active')}
+            }
+        }
         if ($AlternateSave) {
             @{source=$menuDriver; relative='SFSE\Plugins\OSFIdentityMenuLoad.dll'; phases=@('active')}
         }

@@ -19,6 +19,21 @@ $submit = '..\OSF Test Harness\Submit-StarfieldTest.ps1'
 & $submit -Action script -ScriptPath (Resolve-Path '.\tools\test-runtime.ps1').Path -TimeoutSeconds 1800
 ```
 
+### Live manager switching
+
+Run the two-companion fixture separately on an English client. The private
+`OSFPortraitProbe.dll` drives the actual manager on the native queue. It has no install rule.
+
+```powershell
+& $submit -Action script -ScriptPath (Resolve-Path '.\tools\test-runtime.ps1').Path -ScriptArgs @('-ManagerSwitch') -TimeoutSeconds 1800
+```
+
+The scenario checks Andreja's original look, undo, both directions across
+close and reopen, Sarah's unchanged record, orbit, zoom and resumed gameplay.
+Review the captures and portrait.log alongside the two confirmed writes in
+OSF Identity.log. A ready portrait alone cannot establish which look was
+applied. The runner isolates manager.json and restores its prior state after exit.
+
 | Fresh session | Save loaded | Expected observation |
 | --- | --- | --- |
 | Baseline | Pinned seed | Framework absent. Summon the companions and mark one generated clone at scale 1.25. Save this setup. |

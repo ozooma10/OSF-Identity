@@ -1,0 +1,107 @@
+# The private probe invokes the manager and reads fresh NPCs on the native drain.
+function Invoke-IdentityManagerSwitch {
+    $gameProc = Get-OwnedGame
+    $runPath = $script:Run.path
+    function Send-PortraitRequest([string]$Action) {
+        $proc = Get-OwnedGame
+        if (-not $proc -or $proc.Id -ne $gameProc.Id) { throw 'Test session lost its game' }
+        $signal = [Threading.EventWaitHandle]::OpenExisting("Local\OSFPortraitProbe-$($proc.Id)-$Action")
+        try { if (-not $signal.Set()) { throw "Unable to signal $Action" } } finally { $signal.Dispose() }
+    }
+    $probeLog = Join-Path $script:GameDocuments 'SFSE\Logs\OSFPortraitProbe.log'
+    function Get-ProbeText {
+        if (Test-Path -LiteralPath $probeLog) { return [string](Get-Content -LiteralPath $probeLog -Raw -ErrorAction SilentlyContinue) }
+        return ''
+    }
+    function Test-PortraitFrame([string]$Step) {
+        Start-Sleep -Seconds 4
+        $offset = (Get-ProbeText).Length
+        $ready = $null
+        for ($i=0; $i -lt 6; $i++) {
+            Send-PortraitRequest Read
+            Start-Sleep -Milliseconds 600
+            $txt = Get-ProbeText
+            if ($txt.Length -gt $offset -and $txt.Substring($offset) -match 'Portrait probe state=3 count=2 target=true name=\[([^\]]+)\]') {
+                $ready = $Matches[1]
+                break
+            }
+        }
+        $null = Save-Capture $Step
+        Add-Evidence 'portrait' "Observed $Step" @{target=$ready; probe=(Get-ProbeText).Substring($offset)}
+        return $ready
+    }
+    function Close-Portrait {
+        Send-PortraitRequest Close
+        Start-Sleep -Seconds 2
+        Send-PortraitRequest Closed
+        Start-Sleep -Seconds 1
+    }
+    Send-PortraitRequest Open
+    $firstName = Test-PortraitFrame 'portrait-first'
+    Send-PortraitRequest Orbit
+    $rotated = Test-PortraitFrame 'portrait-rotated'
+    Send-PortraitRequest Zoom
+    $zoomed = Test-PortraitFrame 'portrait-zoom'
+    Assert-Test ($rotated -eq $firstName -and $zoomed -eq $firstName) 'Orbit and zoom retained the portrait target' (Get-ProbeText)
+    function Test-IdentitySwitch([string]$Step,[string]$Look,[int]$Pending) {
+        $off = (Get-ProbeText).Length
+        $target = Test-PortraitFrame $Step
+        $fresh = (Get-ProbeText).Substring($off)
+        Assert-Test ($target -eq $firstName -and $fresh -match "look=\[$Look\] pending=$Pending feedback=\[\]") "Live selection $Step" $fresh
+        $observed = [regex]::Matches($fresh,'Base [0-9A-F]{8} morph=[^\n\r]+') | ForEach-Object Value | Select-Object -Last 2
+        Assert-Test (@($observed).Count -eq 2) 'Both NPC bases observed' $fresh
+        return ($observed -join '|')
+    }
+    Send-PortraitRequest Details
+    Start-Sleep -Seconds 1
+    $active = Test-IdentitySwitch 'active' 'osf\.identity companion smoke' 0
+    Send-PortraitRequest Original
+    $vanilla = Test-IdentitySwitch 'vanilla' 'Original look' 1
+    $before = $active.Split('|')
+    $after = $vanilla.Split('|')
+    Assert-Test ($before[0] -eq $after[0] -and $before[1] -ne $after[1] -and
+        $before[1] -match '000059A7 .*layers=9 hair=\[Blonde\] skin=2' -and
+        $after[1] -match '000059A7 .*layers=11 hair=\[Black\] skin=3') 'Preview changed Andreja and left Sarah alone' @($active,$vanilla)
+    Send-PortraitRequest Pack
+    $undo = Test-IdentitySwitch 'undo' 'osf\.identity companion smoke' 0
+    Assert-Test ($active -eq $undo) 'Undo restored the pack on the same base' @($active,$undo)
+    Send-PortraitRequest Original
+    $again = Test-IdentitySwitch 'vanilla-repeat' 'Original look' 1
+    Assert-Test ($again -eq $vanilla) 'Repeated preview restored the same vanilla appearance' @($vanilla,$again)
+    Close-Portrait
+    Send-PortraitRequest Open
+    $revert = Test-IdentitySwitch 'vanilla-reopen' 'Original look' 0
+    Assert-Test ($revert -eq $vanilla) 'Committed vanilla still matches after reopen' @($vanilla,$revert)
+    Send-PortraitRequest Details
+    Start-Sleep -Seconds 1
+    Send-PortraitRequest Pack
+    $reapply = Test-IdentitySwitch 'pack-return' 'osf\.identity companion smoke' 1
+    Assert-Test ($reapply -eq $active) 'Pack reapplied after live restore' @($active,$reapply)
+    Close-Portrait
+    Send-PortraitRequest Open
+    $committed = Test-IdentitySwitch 'pack-reopen' 'osf\.identity companion smoke' 0
+    Assert-Test ($committed -eq $active) 'Pack matches after close and reopen' @($active,$committed)
+    Send-PortraitRequest Next
+    $secondName = Test-PortraitFrame 'portrait-next'
+    Close-Portrait
+    Send-PortraitRequest Open
+    $reopened = Test-PortraitFrame 'portrait-reopen'
+    Close-Portrait
+    Send-PortraitRequest End
+    $probe = Get-ProbeText
+    $probe | Set-Content -LiteralPath (Join-Path $runPath 'portrait.log')
+    Assert-Test ($probe -match 'rotation accepted' -and $probe -match 'zoom accepted') 'Portrait accepted camera input' $probe
+    Assert-Test ($probe -notmatch 'accepted=false') 'Manager accepted every requested change' $probe
+    Assert-Test ($firstName -and $secondName -and $reopened) 'Manager rendered a ready portrait on open, selection and reopen' $probe
+    Assert-Test ($firstName -ne $secondName -and $probe -match 'Portrait probe moved=true') 'Manager switched the portrait target' @($firstName,$secondName,$reopened)
+    Assert-Test ([regex]::Matches($probe,'Portrait probe closed=true').Count -eq 4) 'Manager closed four times' $probe
+    $resumed = Get-GameState
+    Start-Sleep -Seconds 2
+    $current = Get-GameState
+    Assert-Test ($current.loaded -and -not $current.snapshotStale -and $current.tickCount -gt $resumed.tickCount) 'Gameplay responsive after closing manager' $current
+    $identityLog = Get-Content -LiteralPath (Join-Path $script:Run.logs 'OSF Identity.log') -Raw
+    Assert-IdentityLog $identityLog
+    $writes = [regex]::Matches($identityLog, "live switched base=0x000059A7 to pack='([^']+)'")
+    Assert-Test ($writes.Count -eq 2 -and $writes[0].Groups[1].Value -eq 'vanilla' -and
+        $writes[1].Groups[1].Value -eq 'osf.identity-companion-smoke') 'Only the two committed choices reached the drain'
+}

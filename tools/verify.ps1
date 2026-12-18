@@ -20,6 +20,7 @@ try {
         'OSF Identity',
         'OSFIdentityObserver',
         'OSFIdentityMenuLoad',
+        'OSFPortraitProbe',
         'npc-appearance-config-tests',
         'npc-appearance-preset-tests',
         'identity-manager-tests'
@@ -68,7 +69,7 @@ try {
     }
 
     $verified = @{}
-    foreach ($dll in 'OSF Identity.dll','OSFIdentityObserver.dll','OSFIdentityMenuLoad.dll') {
+    foreach ($dll in 'OSF Identity.dll','OSFIdentityObserver.dll','OSFIdentityMenuLoad.dll','OSFPortraitProbe.dll','OSFIdentityManagerMenu.swf','OSFIdentityManagerMenu_LRG.swf') {
         $verified[$dll] = (Get-FileHash -LiteralPath (Join-Path $repoRoot "build\windows\x64\debug\$dll")).Hash
     }
     if ($Recovery) {
