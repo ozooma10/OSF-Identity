@@ -398,8 +398,8 @@ async function run() {
     const sampleLog = [
       "[08:28:12.499] [54312] [I] OSF Identity v1.0.0.0",
       "[08:28:49.410] [11372] [W] [PackScanner] preset rejected: preset='Sarah_Alt/Starfield.esm/00005983.json' unresolved dependency field='Dependencies' value='ExampleHairMod.esm' code='plugin_not_loaded' detail='required CharGen JSON plugin is not loaded'",
-      "[08:28:49.420] [11372] [I] [PackScanner] preset selection overview: 2 valid, 1 winning, 1 shadowed",
-      "[08:28:49.422] [11372] [I] [PackScanner] preset loser: base=0x000059A7 target Starfield.esm:000059A7 pack='Z_Andreja' preset='Z_Andreja/Starfield.esm/000059A7.npc' is shadowed by alphabetically earlier pack='A_Andreja' preset='A_Andreja/Starfield.esm/000059A7.npc'",
+      "[08:28:49.420] [11372] [I] [PackScanner] preset selection overview: 1 winning, 1 unevaluated",
+      "[08:28:49.422] [11372] [I] [PackScanner] preset loser: base=0x000059A7 target Starfield.esm:000059A7 pack='Z_Andreja' preset='Z_Andreja/Starfield.esm/000059A7.npc' is shadowed by pack='A_Andreja' preset='A_Andreja/Starfield.esm/000059A7.npc' reason=pin",
       "[08:28:49.431] [11372] [I] [PackScanner] startup scan complete; overlay runtime armed",
       "[08:29:05.001] [11372] [W] [OverlayRuntime] face geometry unavailable for ref=0x000059A7"
     ].join("\n");
@@ -413,6 +413,9 @@ async function run() {
     assert.match(logUi, /Andreja/);
     assert.match(logUi, /ExampleHairMod\.esm/);
     assert.match(logUi, /A_Andreja/);
+    assert.match(logUi, /NPC pin wins/);
+    assert.match(logUi, /Unevaluated Presets/i);
+    assert.doesNotMatch(logUi, /valid presets|rename|alphabetically shadowed/i);
     assert.match(logUi, /Runtime Warnings \(1\)/);
     assert.match(logUi, /Release builds log the total active winner count/);
     console.log("PASS Log Inspector UI diagnostics");
@@ -720,7 +723,7 @@ async function run() {
     assert.equal(conflictView.dlDisabled, true, "Unresolved multi-pack conflict must block export");
     assert.equal(conflictView.optionCount, 2);
     assert.match(conflictView.panelText, /Multi-Pack Conflict Resolver/);
-    assert.match(conflictView.panelText, /In-game winner: A_Companions/);
+    assert.match(conflictView.panelText, /Alphabetical winner: A_Companions/);
     assert.match(conflictView.panelText, /Wins in-game/);
     assert.match(conflictView.panelText, /Shadowed/);
 

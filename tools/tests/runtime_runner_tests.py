@@ -32,7 +32,7 @@ def game_log():
     lines = [
         "[PackScanner] startup scan complete; overlay runtime armed",
         "[OverlayRuntime] startup apply complete: ready=1 awaitingAVM=6 failed=0",
-        "shadowed by alphabetically earlier pack='01-smoke-npc'",
+        "shadowed by pack='01-smoke-npc' preset='00005983.npc' reason=alphabetical",
         r"[PackScanner] preset rejected: preset='04\Starfield.esm\00005983.json' value='ExampleHairMod.esm' code='plugin_not_loaded'",
         r"[PackScanner] preset rejected: preset='03\Starfield.esm\000124B8.npc' field='test' code='headpart_not_found'",
         r"[PackScanner] preset rejected: preset='00-missing-texture\Starfield.esm\000143A0.json' field='HeadPartData.Texture' code='texture_not_found'",
@@ -171,7 +171,7 @@ class RunnerTests(unittest.TestCase):
             for t in ("00005983", "000143A0")
         )
         (self.root / "active.log").write_text(
-            f"{winners}\n[PackScanner] preset selection overview: {winning} valid, {winning} winning, 0 shadowed\n{extra}"
+            f"{winners}\n[PackScanner] preset selection overview: {winning} winning, 0 unevaluated\n{extra}"
             "startup scan complete; overlay runtime armed\n")
 
     def test_pack_portraits(self):

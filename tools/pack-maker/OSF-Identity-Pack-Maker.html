@@ -3078,8 +3078,8 @@ details.advanced summary {
       "How to uninstall or override",
       "----------------------------",
       "- Disable or remove this mod in MO2/Vortex and fully restart Starfield.",
-      "- If multiple packs target the same NPC, the alphabetically earliest pack",
-      "  folder name under SFSE/Plugins/OSF/Identity/Packs/ wins.",
+      "- Choose a look in People or set the pack order in Packs. Otherwise",
+      "  Identity tries pack folders alphabetically.",
       ""
     );
     return lines.join("\n");
@@ -3155,7 +3155,7 @@ details.advanced summary {
         ? "[*]Install this archive with Mod Organizer 2 or Vortex alongside OSF Identity — the included FOMOD installer lets you choose which NPCs to install by name.[/*]"
         : "[*]Install this archive with Mod Organizer 2 or Vortex alongside OSF Identity.[/*]",
       "[*]Fully quit and relaunch Starfield through SFSE.[/*]",
-      `[*]Pack folder ID: [font=Courier New]${packName}[/font]. When multiple OSF Identity packs target the same NPC, the alphabetically earliest pack folder wins (MO2/Vortex load order does not change pack priority).[/*]`,
+      `[*]Pack folder ID: [font=Courier New]${packName}[/font]. Use the in-game manager to choose a look or set pack priority. The default order is alphabetical by pack folder.[/*]`,
       "[*]To uninstall, disable the mod and fully restart Starfield.[/*]",
       "[/list]"
     );
@@ -5479,6 +5479,10 @@ details.advanced summary {
         result.noValidAssignments = true;
         continue;
       }
+      if ((m = line.match(/\[PackScanner\] preset selection overview:\s*(\d+)\s+winning,\s*(\d+)\s+unevaluated/))) {
+        result.overview = { winning: Number(m[1]), shadowed: Number(m[2]) };
+        continue;
+      }
       if ((m = line.match(/\[PackScanner\] preset selection overview:\s*(\d+)\s+valid,\s*(\d+)\s+winning,\s*(\d+)\s+shadowed/))) {
         result.overview = {
           valid: Number(m[1]),
@@ -5508,7 +5512,7 @@ details.advanced summary {
         });
         continue;
       }
-      if ((m = line.match(/\[PackScanner\] preset loser:\s*base=0x([0-9A-Fa-f]+)\s+target\s+([^:]+):([0-9A-Fa-f]{1,8})\s+pack='(.+?)'\s+preset='(.+?)'\s+is shadowed by alphabetically earlier pack='(.+?)'\s+preset='(.+)'$/))) {
+      if ((m = line.match(/\[PackScanner\] preset loser:\s*base=0x([0-9A-Fa-f]+)\s+target\s+([^:]+):([0-9A-Fa-f]{1,8})\s+pack='(.+?)'\s+preset='(.+?)'\s+is shadowed by (?:alphabetically earlier )?pack='(.+?)'\s+preset='(.+)'(?: reason=(pin|priority|alphabetical))?$/))) {
         const plugin = m[2];
         const hexId = m[3].toUpperCase().padStart(8, "0");
         result.shadowed.push({
@@ -5520,7 +5524,12 @@ details.advanced summary {
           losingPreset: m[5],
           winningPack: m[6],
           winningPreset: m[7],
-          hint: `Disable "${m[6]}" or rename "${m[4]}" so it sorts alphabetically before "${m[6]}" (for example, prefix with 00_).`
+          reason: m[8] || "unknown",
+          hint: {
+            pin: "An NPC pin wins. Change this character’s look in People or choose Automatic.",
+            priority: "Pack priority wins. Move the preferred pack higher in Packs or choose this character’s look in People.",
+            alphabetical: "Folder names broke the tie. Choose the preferred look in People or set the order in Packs."
+          }[m[8]] || "Check the selected look in People and the priority order in Packs."
         });
         continue;
       }
@@ -7508,7 +7517,7 @@ details.advanced summary {
             el("span", {
               className: "conflict-npc-id",
               text: conf.winnerPackId
-                ? `${conf.plugin}:${conf.localFormId} · In-game winner: ${conf.winnerPackId}`
+                ? `${conf.plugin}:${conf.localFormId} · Alphabetical winner: ${conf.winnerPackId}`
                 : `${conf.plugin}:${conf.localFormId}`
             })
           ),
@@ -8667,7 +8676,6 @@ details.advanced summary {
     const r = state.logReport;
     if (!r) return;
 
-    const validCount = r.overview ? r.overview.valid : r.winners.length;
     const winCount = r.overview ? r.overview.winning : r.winners.length;
     const shadowCount = r.overview ? r.overview.shadowed : r.shadowed.length;
     const runtimeWarnCount = (r.runtimeWarnings || []).length;
@@ -8676,15 +8684,15 @@ details.advanced summary {
     host.appendChild(
       el("div", { className: "stats-grid" },
         el("div", { className: "stat-card" },
-          el("div", { className: "stat-label", text: "Valid Presets" }),
-          el("div", { className: "stat-num", text: String(validCount) })
+          el("div", { className: "stat-label", text: "Selected or Shadowed" }),
+          el("div", { className: "stat-num", text: String(winCount + shadowCount) })
         ),
         el("div", { className: "stat-card" },
           el("div", { className: "stat-label", text: "Active Winners" }),
           el("div", { className: `stat-num${winCount > 0 ? " ok" : ""}`, text: String(winCount) })
         ),
         el("div", { className: "stat-card" },
-          el("div", { className: "stat-label", text: "Shadowed Packs" }),
+          el("div", { className: "stat-label", text: "Unevaluated Presets" }),
           el("div", { className: `stat-num${shadowCount > 0 ? " warn" : ""}`, text: String(shadowCount) })
         ),
         el("div", { className: "stat-card" },
@@ -8712,7 +8720,7 @@ details.advanced summary {
     }
 
     if (r.shadowed.length > 0) {
-      const sec = el("div", { className: "log-section" }, el("h3", { text: `Alphabetically Shadowed Packs (${r.shadowed.length})` }));
+      const sec = el("div", { className: "log-section" }, el("h3", { text: `Shadowed Presets (${r.shadowed.length})` }));
       for (const s of r.shadowed) {
         const who = s.npcName ? `${s.npcName} (${s.plugin}:${s.localFormId})` : `${s.plugin}:${s.localFormId}`;
         sec.appendChild(
@@ -8727,7 +8735,7 @@ details.advanced summary {
           el("div", { className: "banner-row" },
             el("span", {
               className: "banner-text",
-              text: "Want to mix looks from conflicting packs? Drop both pack ZIPs (or open your Packs/ folder) in Pack Builder to pick your favorite NPCs and export a 00_ personal override."
+              text: "The scanner stops after the first usable look for each NPC. It checks a shadowed preset if you select it in the manager."
             }),
             el("button", {
               type: "button",

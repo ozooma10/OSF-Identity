@@ -120,7 +120,8 @@ def capture(folder):
     if mode == "Empty":
         log = (folder / "logs/OSF Identity.log").read_text(encoding="utf-8-sig")
         require("Zero assignments and inactive overlay runtime" in passed and
-                "preset selection overview: 0 valid, 0 winning, 0 shadowed" in log and
+                ("preset selection overview: 0 winning, 0 unevaluated" in log or
+                 "preset selection overview: 0 valid, 0 winning, 0 shadowed" in log) and
                 "startup scan found no valid assignments" in log and "overlay runtime armed" not in log,
                 "Missing evidence of an empty Identity scan")
     commands = [e["data"]["data"]["text"] for e in events

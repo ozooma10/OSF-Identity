@@ -1212,8 +1212,8 @@
       "How to uninstall or override",
       "----------------------------",
       "- Disable or remove this mod in MO2/Vortex and fully restart Starfield.",
-      "- If multiple packs target the same NPC, the alphabetically earliest pack",
-      "  folder name under SFSE/Plugins/OSF/Identity/Packs/ wins.",
+      "- Choose a look in People or set the pack order in Packs. Otherwise",
+      "  Identity tries pack folders alphabetically.",
       ""
     );
     return lines.join("\n");
@@ -1289,7 +1289,7 @@
         ? "[*]Install this archive with Mod Organizer 2 or Vortex alongside OSF Identity — the included FOMOD installer lets you choose which NPCs to install by name.[/*]"
         : "[*]Install this archive with Mod Organizer 2 or Vortex alongside OSF Identity.[/*]",
       "[*]Fully quit and relaunch Starfield through SFSE.[/*]",
-      `[*]Pack folder ID: [font=Courier New]${packName}[/font]. When multiple OSF Identity packs target the same NPC, the alphabetically earliest pack folder wins (MO2/Vortex load order does not change pack priority).[/*]`,
+      `[*]Pack folder ID: [font=Courier New]${packName}[/font]. Use the in-game manager to choose a look or set pack priority. The default order is alphabetical by pack folder.[/*]`,
       "[*]To uninstall, disable the mod and fully restart Starfield.[/*]",
       "[/list]"
     );

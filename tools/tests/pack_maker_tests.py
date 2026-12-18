@@ -310,6 +310,24 @@ process.stdout.write(JSON.stringify(files));
                 self.assertIn("Runtime Warnings (1):", proc.stdout)
                 self.assertIn("Active Winners (1): Release logs record", proc.stdout)
 
+            current_log = tmp_path / "selection.log"
+            current_log.write_text(
+                sample_log.read_text(encoding="utf-8")
+                .replace("2 valid, 1 winning, 1 shadowed", "1 winning, 1 unevaluated")
+                .replace("by alphabetically earlier pack=", "by pack=")
+                .replace("preset='A_Andreja's_Pack/Starfield.esm/000059A7.npc'", "preset='A_Andreja's_Pack/Starfield.esm/000059A7.npc' reason=priority"),
+                encoding="utf-8",
+            )
+            for sh in shells:
+                proc = subprocess.run(
+                    [sh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_script), "-CheckLog", "-LogPath", str(current_log)],
+                    cwd=str(REPO_ROOT), capture_output=True, text=True, check=True,
+                )
+                self.assertIn("1 winning, 1 unevaluated", proc.stdout)
+                self.assertIn("Active Winners (1)", proc.stdout)
+                self.assertIn("Pack priority wins", proc.stdout)
+                self.assertNotIn("rename", proc.stdout)
+
             # 2. Fake MO2 environment + Game Data tested on BOTH pwsh and Windows PowerShell 5.1
             for idx, sh in enumerate(shells):
                 sh_root = tmp_path / f"env_{idx}"

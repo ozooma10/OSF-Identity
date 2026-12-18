@@ -313,8 +313,13 @@ function Invoke-CheckLog {
 
         if ($line -match 'OSF Identity v([0-9.]+)') { $version = $Matches[1]; continue }
         if ($line.Contains('[PackScanner] startup scan complete; overlay runtime armed')) { $armed = $true; continue }
+        if ($line -match '\[PackScanner\] preset selection overview:\s*(\d+)\s+winning,\s*(\d+)\s+unevaluated') {
+            $overview = "$($Matches[1]) winning, $($Matches[2]) unevaluated"
+            $overviewWinning = [int]$Matches[1]
+            continue
+        }
         if ($line -match '\[PackScanner\] preset selection overview:\s*(\d+)\s+valid,\s*(\d+)\s+winning,\s*(\d+)\s+shadowed') {
-            $overview = "$($Matches[1]) valid, $($Matches[2]) winning, $($Matches[3]) shadowed"
+            $overview = "$($Matches[2]) winning, $($Matches[3]) shadowed"
             $overviewWinning = [int]$Matches[2]
             continue
         }
@@ -329,11 +334,12 @@ function Invoke-CheckLog {
             })
             continue
         }
-        if ($line -match "\[PackScanner\] preset loser:\s*base=0x([0-9A-Fa-f]+)\s+target\s+([^:]+):([0-9A-Fa-f]{1,8})\s+pack='(.+?)'\s+preset='(.+?)'\s+is shadowed by alphabetically earlier pack='(.+?)'\s+preset='(.+)'$") {
+        if ($line -match "\[PackScanner\] preset loser:\s*base=0x([0-9A-Fa-f]+)\s+target\s+([^:]+):([0-9A-Fa-f]{1,8})\s+pack='(.+?)'\s+preset='(.+?)'\s+is shadowed by (?:alphabetically earlier )?pack='(.+?)'\s+preset='(.+)'(?: reason=(pin|priority|alphabetical))?$") {
             $shadowed.Add([PSCustomObject]@{
                 Label      = (Resolve-NpcLabel -CatalogIndex $catalogIndex -Plugin $Matches[2] -HexId $Matches[3])
                 LosingPack = $Matches[4]
                 WinningPack = $Matches[6]
+                Reason = $Matches[8]
             })
             continue
         }
@@ -390,10 +396,16 @@ function Invoke-CheckLog {
     }
     if ($shadowed.Count -gt 0) {
         Write-Host ''
-        Write-Host "Alphabetically Shadowed Packs ($($shadowed.Count)):" -ForegroundColor Yellow
+        Write-Host "Shadowed Presets ($($shadowed.Count)):" -ForegroundColor Yellow
         foreach ($s in $shadowed) {
             Write-Host "  [SHADOWED] $($s.Label): '$($s.LosingPack)' lost to '$($s.WinningPack)'" -ForegroundColor Yellow
-            Write-Host "             Fix: Disable '$($s.WinningPack)' or rename '$($s.LosingPack)' to sort earlier (e.g. prefix with 00_)." -ForegroundColor DarkGray
+            $hint = switch ($s.Reason) {
+                'pin'          { 'An NPC pin wins. Change the look in People or choose Automatic.' }
+                'priority'     { 'Pack priority wins. Move the preferred pack higher in Packs.' }
+                'alphabetical' { 'Folder names broke the tie. Set the order in Packs.' }
+                default        { 'Check the selected look in People and the priority order in Packs.' }
+            }
+            Write-Host "             $hint" -ForegroundColor DarkGray
         }
     }
     if ($issues.Count -gt 0) {

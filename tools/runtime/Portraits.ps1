@@ -140,7 +140,7 @@ function Invoke-PortraitSession([string]$Phase) {
         }
         $n = $portraitTargets.Count
         Assert-Test (!$startup.Contains('[PackScanner] preset rejected')) 'No preset was rejected'
-        Assert-Test ($startup.Contains("preset selection overview: $n valid, $n winning, 0 shadowed")) "Selected all $n presets"
+        Assert-Test ($startup.Contains("preset selection overview: $n winning, 0 unevaluated")) "Selected all $n presets"
     }
     if ($LodgePortraits) {
         $null = Invoke-ConsoleCommand 'coc CityNewAtlantisLodgeInt'

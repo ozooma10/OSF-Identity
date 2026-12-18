@@ -469,7 +469,8 @@ try {
 
         Assert-IdentityLog $startupLog
         Assert-Test ($startupLog.Contains('[OverlayRuntime] startup apply complete: ready=1 awaitingAVM=6 failed=0')) 'Startup applied all 7 vanilla-valid presets cleanly (1 zero-AVM ready, 6 awaiting AVM, 0 failed)' $null
-        Assert-Test ($startupLog.Contains("shadowed by alphabetically earlier pack='$activePack'")) "Sarah winner is $activePack"
+        Assert-Test ($startupLog.Contains("shadowed by pack='$activePack'") -and
+            $startupLog.Contains('reason=alphabetical')) "Sarah winner is $activePack"
         Assert-Test (Test-IdentityRejection $startupLog '00005983.json' 'plugin_not_loaded' 'ExampleHairMod.esm') 'Missing hair plugin rejected'
         Assert-Test (Test-IdentityRejection $startupLog '000124B8.npc' 'headpart_not_found') 'Missing headpart rejected'
         Assert-Test (Test-IdentityRejection $startupLog '000143A0.json' 'texture_not_found') 'Missing direct texture rejected before selection'

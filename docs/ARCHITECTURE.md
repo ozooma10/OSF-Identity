@@ -54,7 +54,7 @@ Starfield ReferenceSet3d event
 2. `PackScanner` resolves the owning plugin and plugin-local FormID to the loaded runtime `TESNPC`. Full, medium, and small plugins are handled separately. Both unique and non-unique NPCs and any race with matching preset/chargen data are accepted.
 3. `Preset` dispatches by extension and normalizes either the CK-compatible `.npc` contract or CharGenMenu Version 2 `.json` contract.
    `Resolver` resolves EditorID references from `.npc` files and plugin-local form references from `.json` files, verifies race and sex match the target, and resolves headparts, morphs, colors, and AVM data.
-4. If several valid packs resolve to the same NPC base, the alphabetically earliest pack folder wins.
+4. Each scan resolves each canonical plugin and local ID once, including misses. Targets resolving to the same NPC base share one candidate list. Startup and the manager use `RecomputeCatalogState` to try an enabled pin, configured priority and finally unlisted packs alphabetically. A failed candidate falls through for that NPC only. An explicit original look bypasses all packs. Shadowed candidates remain unevaluated at startup.
 5. `OverlayRuntime::Arm` applies each winning assignment directly onto its configured `TESNPC`.
 
 ## Direct preset application and AVM compositing

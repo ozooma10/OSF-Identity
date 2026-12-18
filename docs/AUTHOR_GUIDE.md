@@ -44,7 +44,7 @@ Subfolders under `Data/SFSE/Plugins/Chargen/Presets/` are supported (`Subfolder/
 
 - Must be a single line (no control characters, drive letters, leading slashes, or `..` segments) ending in `.json` or `.npc`. Chaining `.ref` to `.ref` is rejected.
 - Must resolve inside `Data/SFSE/Plugins/Chargen/Presets/` (symlinks escaping that directory are rejected).
-- If the referenced preset is not installed on the player's PC, OSF Identity logs a `referenced_preset_missing` warning, skips that NPC, and lets any alphabetically later valid pack win as a fallback.
+- If the referenced preset is not installed on the player's PC, OSF Identity logs a `referenced_preset_missing` warning, skips that NPC, and tries the next eligible pack.
 - When the player updates the original CharGenMenu preset mod, OSF Identity automatically loads the updated file on next launch.
 
 In Pack Maker, click **Release** and choose **Reference presets from other mods**. Those presets go in the ZIP as `.ref` files instead of copies, and the Nexus description lists the original mods. In the web version, drop in the preset mod's ZIP and check **Distribution Pack (reference CharGen presets)**.
@@ -85,7 +85,7 @@ Its main features:
 - **Preflight audit & Nexus BBCode:** Tracks required `.esm`/`.esp`/`.esl` plugins, extra face sliders, custom loose `.dds` textures, and missing body morphs with per-NPC attribution, 1-click sidebar filtering, editable Nexus URLs, and paste-ready BBCode/README output.
 - **Optional FOMOD installer:** For packs with 2+ NPCs, optionally generate a FOMOD 5.0 installer (`fomod/info.xml` + `fomod/ModuleConfig.xml`) with per-NPC checkboxes grouped by category while remaining compatible with manual extraction and round-trip Pack Maker reopen.
 - **Multi-Pack Mix & Conflict Resolver:** Drop 2+ packs together to compare overlapping NPCs side by side using OSF Identity's exact ordinal ASCII tie-breaking, pick your preferred look per NPC, and export a merged `00_` personal override or minimal conflict patch.
-- **Log Inspector:** Parses `OSF Identity.log` to highlight active winners, alphabetically shadowed packs, runtime warnings, and exact fixes for skipped presets.
+- **Log Inspector:** Parses `OSF Identity.log` to show winners, selection reasons, runtime warnings and fixes for skipped presets.
 
 ### Assembling a pack manually
 
@@ -142,7 +142,7 @@ the slider mod installed.
 
 ## Conflicts
 
-If several valid packs target the same NPC, the alphabetically earliest pack folder name wins. Comparison is case-insensitive first and does not use mod-manager priority.
+The manager tries an enabled NPC pin first, then the order in **Packs**, then unlisted folders alphabetically (case-insensitive first). **Original look** skips every pack for that NPC. If a preset fails, the scanner continues with the next eligible pack. It stops at the first usable preset, so a shadowed file may still have errors.
 
 Choose a stable, distinctive pack folder name. The log identifies both the winner and any pack it shadows.
 

@@ -375,24 +375,31 @@ namespace Config
             }
         });
 
-        const auto winningCount = scan.assignments.size();
         std::size_t shadowedCount = 0;
         for (const auto& npc : npcs) {
             if (!npc.activeCandidateIndex) continue;
             const auto& winner = npc.candidates[*npc.activeCandidateIndex];
             IDENTITY_DEBUG("[PackScanner] preset winner: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}'",
                 npc.runtimeFormID, npc.target.plugin, npc.target.localFormID, winner.packID, winner.relativeLabel);
+            if (!npc.HasConflict()) continue;
+
+            std::string_view reason = "alphabetical";
+            if (npc.effectiveOverride.mode == NpcOverrideMode::kPack &&
+                Util::EqualsASCIIFolded(npc.effectiveOverride.pack, winner.packID)) {
+                reason = "pin";
+            } else if (config.PackPriorityRank(winner.packID)) {
+                reason = "priority";
+            }
             for (const auto& candidate : npc.candidates) {
                 if (candidate.status != CandidateStatus::kShadowed) continue;
                 ++shadowedCount;
-                REX::INFO("[PackScanner] preset loser: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}' is shadowed by alphabetically earlier pack='{}' preset='{}'",
+                REX::INFO("[PackScanner] preset loser: base=0x{:08X} target {}:{:08X} pack='{}' preset='{}' is shadowed by pack='{}' preset='{}' reason={}",
                     npc.runtimeFormID, npc.target.plugin, npc.target.localFormID,
-                    candidate.packID, candidate.relativeLabel, winner.packID, winner.relativeLabel);
+                    candidate.packID, candidate.relativeLabel, winner.packID, winner.relativeLabel, reason);
             }
         }
 
-        REX::INFO("[PackScanner] preset selection overview: {} valid, {} winning, {} shadowed",
-            winningCount + shadowedCount, winningCount, shadowedCount);
+        REX::INFO("[PackScanner] preset selection overview: {} winning, {} unevaluated", scan.assignments.size(), shadowedCount);
 
         std::ranges::sort(npcs, [](const CatalogNpc& left, const CatalogNpc& right) {
             if (const int cmp = Util::CompareASCIIFolded(left.displayName, right.displayName); cmp != 0) {

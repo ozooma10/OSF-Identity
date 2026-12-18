@@ -316,6 +316,19 @@ async function run() {
   assert.equal(report.shadowed[0].npcName, "Sarah Morgan");
   assert.equal(report.shadowed[0].winningPack, "A_Sarah's_Pack");
   assert.equal(report.shadowed[0].losingPack, "Z_Sarah's_Pack");
+  assert.equal(report.shadowed[0].reason, "unknown");
+  assert.doesNotMatch(report.shadowed[0].hint, /rename|00_/);
+  for (const [reason, advice] of [["pin", /NPC pin/], ["priority", /Pack priority/], ["alphabetical", /Folder names/]]) {
+    const current = sampleLog
+      .replace("2 valid, 1 winning, 1 shadowed", "1 winning, 1 unevaluated")
+      .replace("by alphabetically earlier pack=", "by pack=")
+      .replace(/(is shadowed by pack=.*)$/m, "$1 reason=" + reason);
+    const parsed = logInspector.parseIdentityLog(current, catalog);
+    assert.deepEqual(parsed.overview, { winning: 1, shadowed: 1 });
+    assert.equal(parsed.shadowed[0].reason, reason);
+    assert.equal(parsed.shadowed[0].winningPreset, report.shadowed[0].winningPreset);
+    assert.match(parsed.shadowed[0].hint, advice);
+  }
   assert.equal(report.issues.length, 3);
   assert.equal(report.issues[0].code, "invalid_json");
   assert.equal(report.issues[0].npcName, "Sarah Morgan");

@@ -1898,7 +1898,7 @@
             el("span", {
               className: "conflict-npc-id",
               text: conf.winnerPackId
-                ? `${conf.plugin}:${conf.localFormId} · In-game winner: ${conf.winnerPackId}`
+                ? `${conf.plugin}:${conf.localFormId} · Alphabetical winner: ${conf.winnerPackId}`
                 : `${conf.plugin}:${conf.localFormId}`
             })
           ),
@@ -3057,7 +3057,6 @@
     const r = state.logReport;
     if (!r) return;
 
-    const validCount = r.overview ? r.overview.valid : r.winners.length;
     const winCount = r.overview ? r.overview.winning : r.winners.length;
     const shadowCount = r.overview ? r.overview.shadowed : r.shadowed.length;
     const runtimeWarnCount = (r.runtimeWarnings || []).length;
@@ -3066,15 +3065,15 @@
     host.appendChild(
       el("div", { className: "stats-grid" },
         el("div", { className: "stat-card" },
-          el("div", { className: "stat-label", text: "Valid Presets" }),
-          el("div", { className: "stat-num", text: String(validCount) })
+          el("div", { className: "stat-label", text: "Selected or Shadowed" }),
+          el("div", { className: "stat-num", text: String(winCount + shadowCount) })
         ),
         el("div", { className: "stat-card" },
           el("div", { className: "stat-label", text: "Active Winners" }),
           el("div", { className: `stat-num${winCount > 0 ? " ok" : ""}`, text: String(winCount) })
         ),
         el("div", { className: "stat-card" },
-          el("div", { className: "stat-label", text: "Shadowed Packs" }),
+          el("div", { className: "stat-label", text: "Unevaluated Presets" }),
           el("div", { className: `stat-num${shadowCount > 0 ? " warn" : ""}`, text: String(shadowCount) })
         ),
         el("div", { className: "stat-card" },
@@ -3102,7 +3101,7 @@
     }
 
     if (r.shadowed.length > 0) {
-      const sec = el("div", { className: "log-section" }, el("h3", { text: `Alphabetically Shadowed Packs (${r.shadowed.length})` }));
+      const sec = el("div", { className: "log-section" }, el("h3", { text: `Shadowed Presets (${r.shadowed.length})` }));
       for (const s of r.shadowed) {
         const who = s.npcName ? `${s.npcName} (${s.plugin}:${s.localFormId})` : `${s.plugin}:${s.localFormId}`;
         sec.appendChild(
@@ -3117,7 +3116,7 @@
           el("div", { className: "banner-row" },
             el("span", {
               className: "banner-text",
-              text: "Want to mix looks from conflicting packs? Drop both pack ZIPs (or open your Packs/ folder) in Pack Builder to pick your favorite NPCs and export a 00_ personal override."
+              text: "The scanner stops after the first usable look for each NPC. It checks a shadowed preset if you select it in the manager."
             }),
             el("button", {
               type: "button",

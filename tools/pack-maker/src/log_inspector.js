@@ -98,6 +98,10 @@
         result.noValidAssignments = true;
         continue;
       }
+      if ((m = line.match(/\[PackScanner\] preset selection overview:\s*(\d+)\s+winning,\s*(\d+)\s+unevaluated/))) {
+        result.overview = { winning: Number(m[1]), shadowed: Number(m[2]) };
+        continue;
+      }
       if ((m = line.match(/\[PackScanner\] preset selection overview:\s*(\d+)\s+valid,\s*(\d+)\s+winning,\s*(\d+)\s+shadowed/))) {
         result.overview = {
           valid: Number(m[1]),
@@ -127,7 +131,7 @@
         });
         continue;
       }
-      if ((m = line.match(/\[PackScanner\] preset loser:\s*base=0x([0-9A-Fa-f]+)\s+target\s+([^:]+):([0-9A-Fa-f]{1,8})\s+pack='(.+?)'\s+preset='(.+?)'\s+is shadowed by alphabetically earlier pack='(.+?)'\s+preset='(.+)'$/))) {
+      if ((m = line.match(/\[PackScanner\] preset loser:\s*base=0x([0-9A-Fa-f]+)\s+target\s+([^:]+):([0-9A-Fa-f]{1,8})\s+pack='(.+?)'\s+preset='(.+?)'\s+is shadowed by (?:alphabetically earlier )?pack='(.+?)'\s+preset='(.+)'(?: reason=(pin|priority|alphabetical))?$/))) {
         const plugin = m[2];
         const hexId = m[3].toUpperCase().padStart(8, "0");
         result.shadowed.push({
@@ -139,7 +143,12 @@
           losingPreset: m[5],
           winningPack: m[6],
           winningPreset: m[7],
-          hint: `Disable "${m[6]}" or rename "${m[4]}" so it sorts alphabetically before "${m[6]}" (for example, prefix with 00_).`
+          reason: m[8] || "unknown",
+          hint: {
+            pin: "An NPC pin wins. Change this character’s look in People or choose Automatic.",
+            priority: "Pack priority wins. Move the preferred pack higher in Packs or choose this character’s look in People.",
+            alphabetical: "Folder names broke the tie. Choose the preferred look in People or set the order in Packs."
+          }[m[8]] || "Check the selected look in People and the priority order in Packs."
         });
         continue;
       }
