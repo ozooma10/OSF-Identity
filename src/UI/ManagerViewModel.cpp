@@ -6,40 +6,41 @@
 #include <cctype>
 #include <charconv>
 #include <format>
+#include <utility>
 
 namespace UI
 {
     namespace
     {
-        bool ParseInt(const std::string_view a_text, int& a_out) noexcept
+        bool ParseInt(const std::string_view text, int& out) noexcept
         {
-            if (a_text.empty()) return false;
-            const auto* first = a_text.data();
-            const auto* last = first + a_text.size();
-            const auto [ptr, ec] = std::from_chars(first, last, a_out);
+            if (text.empty()) return false;
+            const auto* first = text.data();
+            const auto* last = first + text.size();
+            const auto [ptr, ec] = std::from_chars(first, last, out);
             return ec == std::errc{} && ptr == last;
         }
 
         bool NpcNeedsAttention(
-            const Config::CatalogNpc& a_npc,
-            const std::unordered_map<std::uint32_t, Runtime::OverlayPlan::Stage>& a_stages) noexcept
+            const Config::CatalogNpc& npc,
+            const std::unordered_map<std::uint32_t, Runtime::OverlayPlan::Stage>& stages) noexcept
         {
-            if (!a_npc.targetResolved) {
+            if (!npc.targetResolved) {
                 return true;
             }
-            if (const auto it = a_stages.find(a_npc.runtimeFormID);
-                it != a_stages.end() && it->second == Runtime::OverlayPlan::Stage::Disabled) {
+            if (const auto it = stages.find(npc.runtimeFormID);
+                it != stages.end() && it->second == Runtime::OverlayPlan::Stage::Disabled) {
                 return true;
             }
-            if (!a_npc.activeCandidateIndex.has_value() &&
-                a_npc.effectiveOverride.mode != Config::NpcOverrideMode::kVanilla &&
-                a_npc.HasIssues()) {
+            if (!npc.activeCandidateIndex.has_value() &&
+                npc.effectiveOverride.mode != Config::NpcOverrideMode::kVanilla &&
+                npc.HasIssues()) {
                 return true;
             }
             // Also surface when the user pinned a specific pack that failed validation.
-            if (a_npc.effectiveOverride.mode == Config::NpcOverrideMode::kPack) {
-                for (const auto& cand : a_npc.candidates) {
-                    if (Util::EqualsASCIIFolded(cand.packID, a_npc.effectiveOverride.pack) && cand.IsFailed()) {
+            if (npc.effectiveOverride.mode == Config::NpcOverrideMode::kPack) {
+                for (const auto& cand : npc.candidates) {
+                    if (Util::EqualsASCIIFolded(cand.packID, npc.effectiveOverride.pack) && cand.IsFailed()) {
                         return true;
                     }
                 }
@@ -47,19 +48,19 @@ namespace UI
             return false;
         }
 
-        std::string FirstFailedPackLabel(const Config::CatalogNpc& a_npc)
+        std::string FirstFailedPackLabel(const Config::CatalogNpc& npc)
         {
-            for (const auto& cand : a_npc.candidates) {
+            for (const auto& cand : npc.candidates) {
                 if (cand.IsFailed()) {
                     return FriendlyDisplayName(cand.packID);
                 }
             }
-            return a_npc.candidates.empty() ? std::string{} : FriendlyDisplayName(a_npc.candidates.front().packID);
+            return npc.candidates.empty() ? std::string{} : FriendlyDisplayName(npc.candidates.front().packID);
         }
 
-        const Config::CatalogIssue* FirstNpcIssue(const Config::CatalogNpc& a_npc) noexcept
+        const Config::CatalogIssue* FirstNpcIssue(const Config::CatalogNpc& npc) noexcept
         {
-            for (const auto& cand : a_npc.candidates) {
+            for (const auto& cand : npc.candidates) {
                 if (!cand.issues.empty()) {
                     return &cand.issues.front();
                 }
@@ -67,12 +68,12 @@ namespace UI
             return nullptr;
         }
 
-        std::string NpcProblem(const Config::CatalogNpc& a_npc)
+        std::string NpcProblem(const Config::CatalogNpc& npc)
         {
-            if (!a_npc.targetResolved) {
+            if (!npc.targetResolved) {
                 return "This character's mod isn't loaded.";
             }
-            if (const auto* issue = FirstNpcIssue(a_npc)) {
+            if (const auto* issue = FirstNpcIssue(npc)) {
                 return PlainIssueSummary(*issue);
             }
             return "Face textures couldn't load.";
@@ -84,12 +85,12 @@ namespace UI
             return std::format("{} {} can't load.", pack.failedCount, pack.failedCount == 1 ? "look" : "looks");
         }
 
-        std::string SummarizeIssueValues(const Config::CatalogNpc& a_npc, const std::string_view a_code)
+        std::string SummarizeIssueValues(const Config::CatalogNpc& npc, const std::string_view code)
         {
             std::vector<std::string> unique;
-            for (const auto& cand : a_npc.candidates) {
+            for (const auto& cand : npc.candidates) {
                 for (const auto& issue : cand.issues) {
-                    if (issue.code == a_code && !issue.value.empty()) {
+                    if (issue.code == code && !issue.value.empty()) {
                         if (std::ranges::find(unique, issue.value) == unique.end()) {
                             unique.push_back(issue.value);
                         }
@@ -112,10 +113,10 @@ namespace UI
             return out;
         }
 
-        std::string FriendlyPresetSublabel(const Config::CatalogCandidate& a_cand)
+        std::string FriendlyPresetSublabel(const Config::CatalogCandidate& cand)
         {
-            if (!a_cand.referencedPreset.empty()) {
-                std::string stem = a_cand.referencedPreset;
+            if (!cand.referencedPreset.empty()) {
+                std::string stem = cand.referencedPreset;
                 if (const auto slash = stem.find_last_of("/\\"); slash != std::string::npos) {
                     stem = stem.substr(slash + 1);
                 }
@@ -127,26 +128,26 @@ namespace UI
             return {};
         }
 
-        std::string TechPresetPath(const Config::CatalogCandidate& a_cand)
+        std::string TechPresetPath(const Config::CatalogCandidate& cand)
         {
-            if (!a_cand.referencedPreset.empty()) {
-                return std::format("{} -> {}", a_cand.fileName, a_cand.referencedPreset);
+            if (!cand.referencedPreset.empty()) {
+                return std::format("{} -> {}", cand.fileName, cand.referencedPreset);
             }
-            return a_cand.relativeLabel.empty() ? a_cand.fileName : a_cand.relativeLabel;
+            return cand.relativeLabel.empty() ? cand.fileName : cand.relativeLabel;
         }
 
-        std::uint32_t FeaturedNpcForPack(const Config::IdentityCatalog& a_catalog, const std::string_view a_packID)
+        const Config::CatalogNpc* FeaturedNpcForPack(const Config::IdentityCatalog& catalog, const std::string_view packID)
         {
-            std::uint32_t fallback = 0;
-            for (const auto& npc : a_catalog.npcs) {
+            const Config::CatalogNpc* fallback = nullptr;
+            for (const auto& npc : catalog.npcs) {
                 if (!npc.targetResolved || npc.runtimeFormID == 0) continue;
                 for (std::size_t c = 0; c < npc.candidates.size(); ++c) {
-                    if (Util::EqualsASCIIFolded(npc.candidates[c].packID, a_packID)) {
+                    if (Util::EqualsASCIIFolded(npc.candidates[c].packID, packID)) {
                         if (npc.activeCandidateIndex.has_value() && *npc.activeCandidateIndex == c) {
-                            return npc.runtimeFormID;
+                            return &npc;
                         }
-                        if (fallback == 0) {
-                            fallback = npc.runtimeFormID;
+                        if (!fallback) {
+                            fallback = &npc;
                         }
                         break;
                     }
@@ -156,12 +157,12 @@ namespace UI
         }
     }
 
-    std::string FriendlyDisplayName(const std::string_view a_raw)
+    std::string FriendlyDisplayName(const std::string_view raw)
     {
-        if (a_raw.empty()) {
+        if (raw.empty()) {
             return {};
         }
-        std::string_view view = a_raw;
+        std::string_view view = raw;
         // Strip leading numeric priority prefix like "00_", "01-", "02 ".
         std::size_t i = 0;
         while (i < view.size() && std::isdigit(static_cast<unsigned char>(view[i]))) {
@@ -199,46 +200,46 @@ namespace UI
         while (!out.empty() && out.back() == ' ') {
             out.pop_back();
         }
-        return out.empty() ? std::string(a_raw) : out;
+        return out.empty() ? std::string(raw) : out;
     }
 
-    std::string PlainIssueSummary(const Config::CatalogIssue& a_issue)
+    std::string PlainIssueSummary(const Config::CatalogIssue& issue)
     {
-        if (a_issue.code == "plugin_not_loaded" || a_issue.code == "target_plugin_not_loaded") {
-            return a_issue.value.empty()
+        if (issue.code == "plugin_not_loaded" || issue.code == "target_plugin_not_loaded") {
+            return issue.value.empty()
                 ? "Requires a mod that isn't enabled."
-                : std::format("Requires {}, which isn't enabled.", a_issue.value);
+                : std::format("Requires {}, which isn't enabled.", issue.value);
         }
-        if (a_issue.code == "bone_slider_not_found") {
+        if (issue.code == "bone_slider_not_found") {
             return "Needs a face slider mod that isn't installed.";
         }
-        if (a_issue.code == "texture_not_found") {
+        if (issue.code == "texture_not_found") {
             return "Needs a makeup or skin texture mod that isn't installed.";
         }
-        if (a_issue.code == "headpart_not_found" || a_issue.code == "headpart_not_valid_for_race") {
+        if (issue.code == "headpart_not_found" || issue.code == "headpart_not_valid_for_race") {
             return "Needs a hair, eye, or headpart mod that isn't installed.";
         }
-        if (a_issue.code == "referenced_preset_missing") {
+        if (issue.code == "referenced_preset_missing") {
             return "The CharGen preset this pack points to isn't installed.";
         }
-        if (a_issue.code == "target_sex_mismatch" || a_issue.code == "target_race_mismatch") {
+        if (issue.code == "target_sex_mismatch" || issue.code == "target_race_mismatch") {
             return "This preset doesn't match this character's body type or race.";
         }
-        if (a_issue.code == "color_catalog_atom_not_found") {
+        if (issue.code == "color_catalog_atom_not_found") {
             return "Uses a custom hair, eye, or skin color that isn't available.";
         }
-        if (a_issue.code == "unsupported_version") {
+        if (issue.code == "unsupported_version") {
             return "Saved in an unsupported CharGenMenu format.";
         }
-        if (a_issue.code == "missing_dependency") {
+        if (issue.code == "missing_dependency") {
             return "Preset file is missing a required mod entry.";
         }
         return "This preset couldn't load. See Technical details.";
     }
 
-    const char* RuntimeStageLabel(const Runtime::OverlayPlan::Stage a_stage) noexcept
+    const char* RuntimeStageLabel(const Runtime::OverlayPlan::Stage stage) noexcept
     {
-        switch (a_stage) {
+        switch (stage) {
         case Runtime::OverlayPlan::Stage::Dormant: return "Waiting for the NPC to load";
         case Runtime::OverlayPlan::Stage::Submit: return "Preparing face textures";
         case Runtime::OverlayPlan::Stage::Compose: return "Compositing face textures";
@@ -250,14 +251,29 @@ namespace UI
         }
     }
 
-    ManagerViewModel::ManagerViewModel(ManagerCallbacks a_callbacks)
-        : m_callbacks(std::move(a_callbacks))
+    ManagerViewModel::ManagerViewModel(ManagerCallbacks callbacks)
+        : m_callbacks(std::move(callbacks))
     {}
 
-    void ManagerViewModel::SetData(ManagerDataSource a_data)
+    void ManagerViewModel::SetData(ManagerDataSource data)
     {
+        // A priority change can reorder packs or move a person into another group.
+        const auto key = m_items.empty() ? std::string{} : ItemKey(m_items[m_selectedItem]);
         ++m_dataRevision;
-        m_data = std::move(a_data);
+        m_data = std::move(data);
+        RebuildList();
+        if (!key.empty() || m_mode == ViewMode::kDetail) {
+            const auto selected = std::ranges::find_if(m_items, [&](const ListItem& item) {
+                return Util::EqualsASCIIFolded(ItemKey(item), key);
+            });
+            if (selected != m_items.end()) {
+                m_selectedItem = selected - m_items.begin();
+            } else {
+                m_mode = ViewMode::kList;
+                m_showTechnical = false;
+                m_feedback.clear();
+            }
+        }
         ClampListWindow();
         ClampChoiceWindow();
         m_changed = true;
@@ -283,185 +299,121 @@ namespace UI
         return was;
     }
 
-    void ManagerViewModel::RejectChoice(const DetailChoiceRow& a_choice)
+    void ManagerViewModel::RejectChoice(const DetailChoiceRow& choice)
     {
-        m_feedback = a_choice.enabled || a_choice.sublabel.empty() ? "That didn't work. See OSF Identity.log." : a_choice.sublabel;
+        m_feedback = choice.enabled || choice.sublabel.empty() ? "That didn't work. See OSF Identity.log." : choice.sublabel;
         m_changed = true;
     }
 
-    std::vector<ManagerViewModel::FlatEntry> ManagerViewModel::BuildPeopleFlatList() const
+    const std::string& ManagerViewModel::ItemKey(const ListItem& item) const
     {
+        return m_tab == ManagerTab::kPeople ? m_data.catalog.npcs[item.dataIndex].canonicalKey :
+                                             m_data.catalog.packs[item.dataIndex].id;
+    }
+
+    void ManagerViewModel::RebuildList()
+    {
+        m_items.clear();
+        m_attentionCount = 0;
+        m_nearbyCount = 0;
         std::vector<std::size_t> attention;
         std::vector<std::size_t> nearby;
         std::vector<std::size_t> elsewhere;
-
         for (std::size_t i = 0; i < m_data.catalog.npcs.size(); ++i) {
             const auto& npc = m_data.catalog.npcs[i];
-
+            const bool problem = NpcNeedsAttention(npc, m_data.runtimeStages);
+            const bool close = npc.targetResolved && m_data.nearbyBases.contains(npc.runtimeFormID);
+            if (problem) ++m_attentionCount;
+            if (close) ++m_nearbyCount;
+            if (m_tab != ManagerTab::kPeople) continue;
             if (!m_packFilter.empty()) {
-                const bool inPack = std::ranges::any_of(npc.candidates, [&](const Config::CatalogCandidate& a_cand) {
-                    return Util::EqualsASCIIFolded(a_cand.packID, m_packFilter);
-                });
-                if (!inPack) continue;
+                const auto inPack = [&](const auto& candidate) { return Util::EqualsASCIIFolded(candidate.packID, m_packFilter); };
+                if (std::ranges::none_of(npc.candidates, inPack)) continue;
             }
 
-            if (NpcNeedsAttention(npc, m_data.runtimeStages)) {
-                attention.push_back(i);
-            } else if (npc.targetResolved && m_data.nearbyBases.contains(npc.runtimeFormID)) {
-                nearby.push_back(i);
-            } else {
-                elsewhere.push_back(i);
-            }
+            if (problem) attention.push_back(i);
+            else if (close) nearby.push_back(i);
+            else elsewhere.push_back(i);
         }
 
-        std::vector<FlatEntry> flat;
-        flat.reserve(attention.size() + nearby.size() + elsewhere.size() + 3);
-        const auto appendGroup = [&](const char* a_title, const std::vector<std::size_t>& a_indices, const std::uint8_t a_group) {
-            if (a_indices.empty()) return;
-            flat.push_back(FlatEntry{ true, a_title, 0, a_group });
-            for (const auto idx : a_indices) {
-                flat.push_back(FlatEntry{ false, {}, idx, a_group });
+        if (m_tab == ManagerTab::kPacks) {
+            for (std::size_t i = 0; i < m_data.catalog.packs.size(); ++i) {
+                m_items.push_back({ i, i, {} });
+            }
+            return;
+        }
+
+        std::size_t flat = 0;
+        const auto append = [&](std::string_view header, const auto& group, bool problem = false) {
+            if (group.empty()) return;
+            ++flat;
+            for (const auto index : group) {
+                m_items.push_back({ index, flat++, header, problem });
+                header = {};
             }
         };
-
-        appendGroup("Needs attention", attention, 0);
-        appendGroup("Nearby", nearby, 1);
-        appendGroup("Elsewhere", elsewhere, 2);
-        return flat;
+        append("Needs attention", attention, true);
+        append("Nearby", nearby);
+        append("Elsewhere", elsewhere);
     }
 
-    std::size_t ManagerViewModel::SelectableListCount() const
+    void ManagerViewModel::ShowList(const ManagerTab tab, std::string filter)
     {
-        if (m_tab == ManagerTab::kPeople) {
-            const auto flat = BuildPeopleFlatList();
-            std::size_t count = 0;
-            for (const auto& entry : flat) {
-                if (!entry.isHeader) ++count;
-            }
-            return count;
-        }
-        return m_data.catalog.packs.size();
+        m_tab = tab;
+        m_mode = ViewMode::kList;
+        m_packFilter = std::move(filter);
+        m_selectedItem = 0;
+        m_flatOffset = 0;
+        m_showTechnical = false;
+        m_feedback.clear();
+        RebuildList();
+        m_changed = true;
     }
 
-    std::size_t ManagerViewModel::SelectableIndexToFlat(const std::vector<FlatEntry>& a_flat, const std::size_t a_sel) const
+    std::size_t ManagerViewModel::FlatTotal() const noexcept
     {
-        std::size_t seen = 0;
-        for (std::size_t i = 0; i < a_flat.size(); ++i) {
-            if (!a_flat[i].isHeader) {
-                if (seen == a_sel) return i;
-                ++seen;
-            }
-        }
-        return 0;
+        return m_items.empty() ? 0 : m_items.back().flatIndex + 1;
     }
 
     void ManagerViewModel::ClampListWindow()
     {
-        const auto count = SelectableListCount();
-        if (count == 0) {
-            m_selectedItem = 0;
-            m_flatOffset = 0;
+        if (m_items.empty()) {
+            m_selectedItem = m_flatOffset = 0;
             return;
         }
-        if (m_selectedItem >= count) {
-            m_selectedItem = count - 1;
+        m_selectedItem = std::min(m_selectedItem, m_items.size() - 1);
+        const auto& item = m_items[m_selectedItem];
+        const auto top = item.header.empty() ? item.flatIndex : item.flatIndex - 1;
+        if (top < m_flatOffset) {
+            m_flatOffset = top;
+        } else if (item.flatIndex >= m_flatOffset + kVisibleListRows) {
+            m_flatOffset = item.flatIndex - kVisibleListRows + 1;
         }
-
-        std::size_t flatTotal = count;
-        std::size_t selectedFlat = m_selectedItem;
-        bool hasHeaderAbove = false;
-
-        if (m_tab == ManagerTab::kPeople) {
-            const auto flat = BuildPeopleFlatList();
-            flatTotal = flat.size();
-            selectedFlat = SelectableIndexToFlat(flat, m_selectedItem);
-            hasHeaderAbove = (selectedFlat > 0 && flat[selectedFlat - 1].isHeader);
-        }
-
-        const std::size_t desiredTop = hasHeaderAbove ? (selectedFlat - 1) : selectedFlat;
-        if (desiredTop < m_flatOffset) {
-            m_flatOffset = desiredTop;
-        } else if (selectedFlat >= m_flatOffset + kVisibleListRows) {
-            m_flatOffset = selectedFlat - kVisibleListRows + 1;
-        }
-
-        const std::size_t maxOff = flatTotal > kVisibleListRows ? (flatTotal - kVisibleListRows) : 0;
-        if (m_flatOffset > maxOff) {
-            m_flatOffset = maxOff;
-        }
+        const auto total = FlatTotal();
+        m_flatOffset = std::min(m_flatOffset, total > kVisibleListRows ? total - kVisibleListRows : 0);
     }
 
     std::size_t ManagerViewModel::DetailChoiceCount() const
     {
-        if (m_mode != ViewMode::kDetail) {
-            return 0;
-        }
-        if (m_tab == ManagerTab::kPeople) {
-            for (const auto& npc : m_data.catalog.npcs) {
-                if (!Util::EqualsASCIIFolded(npc.canonicalKey, m_detailNpcKey)) {
-                    continue;
-                }
-                std::size_t total = 1; // toggleTechnical
-                if (npc.targetResolved) {
-                    total += npc.candidates.size() + 1; // candidates + Original look
-                    if (npc.effectiveOverride.mode != Config::NpcOverrideMode::kAuto) {
-                        ++total; // Automatic
-                    }
-                }
-                return total;
-            }
-            return 0;
-        }
-        for (const auto& pack : m_data.catalog.packs) {
-            if (Util::EqualsASCIIFolded(pack.id, m_detailPackID)) {
-                return 5 + (m_data.config.packOrder.empty() ? 0u : 1u);
-            }
-        }
-        return 0;
+        if (m_mode != ViewMode::kDetail) return 0;
+        if (m_tab == ManagerTab::kPacks) return m_data.config.packOrder.empty() ? 5 : 6;
+        const auto& npc = m_data.catalog.npcs[m_items[m_selectedItem].dataIndex];
+        if (!npc.targetResolved) return 1;
+        return npc.candidates.size() + 2 + (npc.effectiveOverride.mode != Config::NpcOverrideMode::kAuto);
+    }
+
+    const Config::CatalogNpc* ManagerViewModel::PreviewNpc() const
+    {
+        if (m_items.empty()) return nullptr;
+        const auto& item = m_items[m_selectedItem];
+        if (m_tab == ManagerTab::kPeople) return &m_data.catalog.npcs[item.dataIndex];
+        return FeaturedNpcForPack(m_data.catalog, ItemKey(item));
     }
 
     std::uint32_t ManagerViewModel::PreviewNpcFormID() const
     {
-        if (m_mode == ViewMode::kList) {
-            if (m_tab == ManagerTab::kPeople) {
-                const auto flat = BuildPeopleFlatList();
-                std::size_t selCount = 0;
-                for (const auto& entry : flat) {
-                    if (!entry.isHeader) ++selCount;
-                }
-                if (selCount == 0) {
-                    return 0;
-                }
-                const auto selItem = std::min(m_selectedItem, selCount - 1);
-                const auto selFlat = SelectableIndexToFlat(flat, selItem);
-                if (selFlat < flat.size() && !flat[selFlat].isHeader) {
-                    const auto& npc = m_data.catalog.npcs[flat[selFlat].dataIndex];
-                    return npc.targetResolved ? npc.runtimeFormID : 0u;
-                }
-                return 0;
-            }
-            const auto packCount = m_data.catalog.packs.size();
-            if (packCount == 0) {
-                return 0;
-            }
-            const auto selItem = std::min(m_selectedItem, packCount - 1);
-            return FeaturedNpcForPack(m_data.catalog, m_data.catalog.packs[selItem].id);
-        }
-
-        if (m_tab == ManagerTab::kPeople) {
-            for (const auto& npc : m_data.catalog.npcs) {
-                if (Util::EqualsASCIIFolded(npc.canonicalKey, m_detailNpcKey)) {
-                    return npc.targetResolved ? npc.runtimeFormID : 0u;
-                }
-            }
-            return 0;
-        }
-        for (const auto& pack : m_data.catalog.packs) {
-            if (Util::EqualsASCIIFolded(pack.id, m_detailPackID)) {
-                return FeaturedNpcForPack(m_data.catalog, pack.id);
-            }
-        }
-        return 0;
+        const auto* npc = PreviewNpc();
+        return npc && npc->targetResolved ? npc->runtimeFormID : 0;
     }
 
     void ManagerViewModel::ClampChoiceWindow()
@@ -492,12 +444,12 @@ namespace UI
         }
     }
 
-    bool ManagerViewModel::ExecuteChoice(const std::size_t a_choiceIndex)
+    bool ManagerViewModel::ExecuteChoice(const std::size_t choiceIndex)
     {
         const auto snap = BuildSnapshot();
         const DetailChoiceRow* found = nullptr;
         for (const auto& c : snap.choices) {
-            if (c.index == a_choiceIndex) {
+            if (c.index == choiceIndex) {
                 found = &c;
                 break;
             }
@@ -545,15 +497,7 @@ namespace UI
                 ok = m_callbacks.movePack(found->arg, 1);
             }
         } else if (found->command == "packSeePeople") {
-            m_packFilter = found->arg;
-            m_tab = ManagerTab::kPeople;
-            m_mode = ViewMode::kList;
-            m_selectedItem = 0;
-            m_flatOffset = 0;
-            m_showTechnical = false;
-            m_feedback.clear();
-            ClampListWindow();
-            m_changed = true;
+            ShowList(ManagerTab::kPeople, found->arg);
             return true;
         } else if (found->command == "packResetOrder") {
             if (m_callbacks.resetPackOrder) {
@@ -577,32 +521,21 @@ namespace UI
         return ok;
     }
 
-    bool ManagerViewModel::HandleCommand(const std::string_view a_command, const std::string_view a_arg)
+    bool ManagerViewModel::HandleCommand(const std::string_view command, const std::string_view arg)
     {
-        if (a_command == "tab") {
-            int idx = 0;
-            if (ParseInt(a_arg, idx) && (idx == 0 || idx == 1)) {
-                const auto next = static_cast<ManagerTab>(idx);
-                if (m_tab != next || m_mode != ViewMode::kList) {
-                    m_tab = next;
-                    m_mode = ViewMode::kList;
-                    m_selectedItem = 0;
-                    m_flatOffset = 0;
-                    m_showTechnical = false;
-                    m_feedback.clear();
-                    ClampListWindow();
-                    m_changed = true;
-                }
-                return true;
+        if (command == "tab" || command == "toggleTab") {
+            auto next = m_tab == ManagerTab::kPeople ? ManagerTab::kPacks : ManagerTab::kPeople;
+            if (command == "tab") {
+                int index;
+                if (!ParseInt(arg, index) || (index != 0 && index != 1)) return false;
+                next = static_cast<ManagerTab>(index);
             }
-            return false;
+            if (m_tab != next || m_mode != ViewMode::kList) ShowList(next);
+            return true;
         }
 
-        if (a_command == "toggleTab") {
-            m_tab = (m_tab == ManagerTab::kPeople) ? ManagerTab::kPacks : ManagerTab::kPeople;
+        if (command == "back" && m_mode == ViewMode::kDetail) {
             m_mode = ViewMode::kList;
-            m_selectedItem = 0;
-            m_flatOffset = 0;
             m_showTechnical = false;
             m_feedback.clear();
             ClampListWindow();
@@ -610,38 +543,13 @@ namespace UI
             return true;
         }
 
-        if (a_command == "back") {
-            if (m_mode == ViewMode::kDetail) {
-                m_mode = ViewMode::kList;
-                m_showTechnical = false;
-                m_feedback.clear();
-                ClampListWindow();
-                m_changed = true;
-                return true;
-            }
-            if (!m_packFilter.empty()) {
-                m_packFilter.clear();
-                m_selectedItem = 0;
-                m_flatOffset = 0;
-                ClampListWindow();
-                m_changed = true;
-                return true;
-            }
-            return false; // signals caller to close the menu
-        }
-
-        if (a_command == "clearPackFilter") {
-            if (!m_packFilter.empty()) {
-                m_packFilter.clear();
-                m_selectedItem = 0;
-                m_flatOffset = 0;
-                ClampListWindow();
-                m_changed = true;
-            }
+        if (command == "back" || command == "clearPackFilter") {
+            if (m_packFilter.empty()) return command == "clearPackFilter";
+            ShowList(ManagerTab::kPeople);
             return true;
         }
 
-        if (a_command == "toggleTechnical") {
+        if (command == "toggleTechnical") {
             if (m_mode == ViewMode::kDetail) {
                 m_showTechnical = !m_showTechnical;
                 ClampChoiceWindow();
@@ -651,39 +559,29 @@ namespace UI
             return false;
         }
 
-        if (a_command == "hoverRow") {
-            int idx = 0;
-            if (m_mode == ViewMode::kList && ParseInt(a_arg, idx) && idx >= 0) {
-                const auto total = SelectableListCount();
-                if (static_cast<std::size_t>(idx) < total && m_selectedItem != static_cast<std::size_t>(idx)) {
-                    m_selectedItem = static_cast<std::size_t>(idx);
-                    m_changed = true;
-                    return true;
-                }
+        if (command == "hoverRow" || command == "openRow") {
+            int index;
+            if (m_mode != ViewMode::kList || !ParseInt(arg, index) || index < 0 || std::cmp_greater_equal(index, m_items.size())) {
+                return false;
             }
-            return false;
+            const auto item = static_cast<std::size_t>(index);
+            if (command == "openRow") {
+                m_selectedItem = item;
+                ClampListWindow();
+                return HandleCommand("activate");
+            }
+            const auto flat = m_items[item].flatIndex;
+            if (item == m_selectedItem || flat < m_flatOffset || flat >= m_flatOffset + kVisibleListRows) return false;
+            m_selectedItem = item;
+            m_changed = true;
+            return true;
         }
 
-        if (a_command == "openRow") {
-            int idx = 0;
-            if (m_mode == ViewMode::kList && ParseInt(a_arg, idx) && idx >= 0) {
-                const auto total = SelectableListCount();
-                if (static_cast<std::size_t>(idx) < total) {
-                    m_selectedItem = static_cast<std::size_t>(idx);
-                    ClampListWindow();
-                    return HandleCommand("activate", "");
-                }
-            }
-            return false;
-        }
-
-        if (a_command == "scroll") {
+        if (command == "scroll") {
             int delta = 0;
-            if (!ParseInt(a_arg, delta) || delta == 0) return false;
+            if (!ParseInt(arg, delta) || delta == 0) return false;
             if (m_mode == ViewMode::kList) {
-                const std::size_t flatTotal = (m_tab == ManagerTab::kPeople)
-                    ? BuildPeopleFlatList().size()
-                    : m_data.catalog.packs.size();
+                const auto flatTotal = FlatTotal();
                 if (flatTotal <= kVisibleListRows) return false;
                 const auto maxOff = flatTotal - kVisibleListRows;
                 const auto next = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
@@ -692,6 +590,14 @@ namespace UI
                     static_cast<std::ptrdiff_t>(maxOff)));
                 if (next != m_flatOffset) {
                     m_flatOffset = next;
+                    const auto selected = m_items[m_selectedItem].flatIndex;
+                    if (selected < next) {
+                        const auto first = std::ranges::lower_bound(m_items, next, {}, &ListItem::flatIndex);
+                        m_selectedItem = first - m_items.begin();
+                    } else if (selected >= next + kVisibleListRows) {
+                        const auto end = std::ranges::lower_bound(m_items, next + kVisibleListRows, {}, &ListItem::flatIndex);
+                        m_selectedItem = end - m_items.begin() - 1;
+                    }
                     m_changed = true;
                     return true;
                 }
@@ -720,11 +626,11 @@ namespace UI
             return false;
         }
 
-        if (a_command == "move") {
+        if (command == "move") {
             int delta = 0;
-            if (!ParseInt(a_arg, delta) || delta == 0) return false;
+            if (!ParseInt(arg, delta) || delta == 0) return false;
             if (m_mode == ViewMode::kList) {
-                const auto total = SelectableListCount();
+                const auto total = m_items.size();
                 if (total == 0) return false;
                 const auto next = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
                     static_cast<std::ptrdiff_t>(m_selectedItem) + delta,
@@ -754,45 +660,21 @@ namespace UI
             return false;
         }
 
-        if (a_command == "activate") {
-            if (m_mode == ViewMode::kList) {
-                if (m_tab == ManagerTab::kPeople) {
-                    const auto flat = BuildPeopleFlatList();
-                    const auto selFlat = SelectableIndexToFlat(flat, m_selectedItem);
-                    if (selFlat < flat.size() && !flat[selFlat].isHeader) {
-                        const auto& npc = m_data.catalog.npcs[flat[selFlat].dataIndex];
-                        m_detailNpcKey = npc.canonicalKey;
-                        m_mode = ViewMode::kDetail;
-                        m_choiceSelected = 0;
-                        m_choiceOffset = 0;
-                        m_showTechnical = false;
-                        m_feedback.clear();
-                        ClampChoiceWindow();
-                        m_changed = true;
-                        return true;
-                    }
-                } else {
-                    if (m_selectedItem < m_data.catalog.packs.size()) {
-                        m_detailPackID = m_data.catalog.packs[m_selectedItem].id;
-                        m_mode = ViewMode::kDetail;
-                        m_choiceSelected = 0;
-                        m_choiceOffset = 0;
-                        m_showTechnical = false;
-                        m_feedback.clear();
-                        ClampChoiceWindow();
-                        m_changed = true;
-                        return true;
-                    }
-                }
-                return false;
-            }
-            ClampChoiceWindow();
-            return ExecuteChoice(m_choiceSelected);
+        if (command == "activate") {
+            if (m_mode == ViewMode::kDetail) return ExecuteChoice(m_choiceSelected);
+            if (m_items.empty()) return false;
+            m_mode = ViewMode::kDetail;
+            m_choiceSelected = 0;
+            m_choiceOffset = 0;
+            m_showTechnical = false;
+            m_feedback.clear();
+            m_changed = true;
+            return true;
         }
 
-        if (a_command == "hoverChoice") {
+        if (command == "hoverChoice") {
             int idx = 0;
-            if (m_mode == ViewMode::kDetail && ParseInt(a_arg, idx) && idx >= 0) {
+            if (m_mode == ViewMode::kDetail && ParseInt(arg, idx) && idx >= 0) {
                 const auto next = static_cast<std::size_t>(idx);
                 if (next != m_choiceSelected && next < DetailChoiceCount()) {
                     m_choiceSelected = next;
@@ -804,9 +686,9 @@ namespace UI
             return false;
         }
 
-        if (a_command == "clickChoice") {
+        if (command == "clickChoice") {
             int idx = 0;
-            if (m_mode == ViewMode::kDetail && ParseInt(a_arg, idx) && idx >= 0) {
+            if (m_mode == ViewMode::kDetail && ParseInt(arg, idx) && idx >= 0) {
                 const auto next = static_cast<std::size_t>(idx);
                 if (next < DetailChoiceCount()) {
                     m_choiceSelected = next;
@@ -833,10 +715,8 @@ namespace UI
         snap.packCount = m_data.catalog.packs.size();
         snap.showTechnical = m_showTechnical;
 
-        for (const auto& npc : m_data.catalog.npcs) {
-            if (NpcNeedsAttention(npc, m_data.runtimeStages)) ++snap.attentionCount;
-            if (npc.targetResolved && m_data.nearbyBases.contains(npc.runtimeFormID)) ++snap.nearbyCount;
-        }
+        snap.attentionCount = m_attentionCount;
+        snap.nearbyCount = m_nearbyCount;
 
         if (!m_feedback.empty()) {
             snap.feedbackBanner = m_feedback;
@@ -849,107 +729,86 @@ namespace UI
             snap.feedbackIsError = !m_data.runtimeOperational;
         }
 
-        const auto populatePreviewFromNpc = [&](const Config::CatalogNpc& a_npc) {
-            snap.previewNpcFormID = a_npc.targetResolved ? a_npc.runtimeFormID : 0u;
-            snap.previewNpcName = a_npc.displayName;
-            const auto id = a_npc.runtimeFormID;
+        const auto populatePreviewFromNpc = [&](const Config::CatalogNpc& npc) {
+            snap.previewNpcFormID = npc.targetResolved ? npc.runtimeFormID : 0u;
+            snap.previewNpcName = npc.displayName;
+            const auto id = npc.runtimeFormID;
             if (const auto failure = m_data.failures.find(id); failure != m_data.failures.end()) {
                 using enum Runtime::AppearanceError;
                 snap.feedbackIsError = true;
                 snap.previewLookName = "Needs attention";
                 if (failure->second == kIncomplete) {
-                    snap.feedbackBanner = a_npc.displayName + ": Appearance may be incomplete. Restart Starfield.";
+                    snap.feedbackBanner = npc.displayName + ": Appearance may be incomplete. Restart Starfield.";
                 } else if (failure->second == kCloneRestore) {
-                    snap.feedbackBanner = a_npc.displayName + ": Some copies could not be updated. Restart Starfield.";
+                    snap.feedbackBanner = npc.displayName + ": Some copies could not be updated. Restart Starfield.";
                 } else {
-                    const auto look = a_npc.activeCandidateIndex ?
-                        FriendlyDisplayName(a_npc.candidates[*a_npc.activeCandidateIndex].packID) :
-                        a_npc.SelectionFailed(m_data.config) ? "the selected pack" : "Original look";
-                    snap.feedbackBanner = a_npc.displayName + ": Couldn't apply " + look + ". See OSF Identity.log.";
+                    const auto look = npc.activeCandidateIndex ?
+                        FriendlyDisplayName(npc.candidates[*npc.activeCandidateIndex].packID) :
+                        npc.SelectionFailed(m_data.config) ? "the selected pack" : "Original look";
+                    snap.feedbackBanner = npc.displayName + ": Couldn't apply " + look + ". See OSF Identity.log.";
                 }
                 return;
             }
             if (const auto stage = m_data.runtimeStages.find(id);
                 stage != m_data.runtimeStages.end() && stage->second == Runtime::OverlayPlan::Stage::Disabled) {
                 snap.feedbackIsError = true;
-                snap.feedbackBanner = a_npc.displayName + ": Appearance update failed. See OSF Identity.log.";
+                snap.feedbackBanner = npc.displayName + ": Appearance update failed. See OSF Identity.log.";
                 snap.previewLookName = "Needs attention";
                 return;
             }
-            if (a_npc.activeCandidateIndex.has_value()) {
-                const auto& win = a_npc.candidates[*a_npc.activeCandidateIndex];
+            if (npc.activeCandidateIndex.has_value()) {
+                const auto& win = npc.candidates[*npc.activeCandidateIndex];
                 snap.previewLookName = FriendlyDisplayName(win.packID);
                 snap.previewHasAvmPending = win.avmLayerCount > 0 &&
-                    (m_data.pendingReconcileBases.contains(a_npc.runtimeFormID) ||
-                     !m_data.runtimeStages.contains(a_npc.runtimeFormID) ||
-                     m_data.runtimeStages.at(a_npc.runtimeFormID) != Runtime::OverlayPlan::Stage::Ready);
-            } else if (a_npc.effectiveOverride.mode == Config::NpcOverrideMode::kVanilla) {
+                    (m_data.pendingReconcileBases.contains(npc.runtimeFormID) ||
+                     !m_data.runtimeStages.contains(npc.runtimeFormID) ||
+                     m_data.runtimeStages.at(npc.runtimeFormID) != Runtime::OverlayPlan::Stage::Ready);
+            } else if (npc.effectiveOverride.mode == Config::NpcOverrideMode::kVanilla) {
                 snap.previewLookName = "Original look";
-            } else if (NpcNeedsAttention(a_npc, m_data.runtimeStages)) {
+            } else if (NpcNeedsAttention(npc, m_data.runtimeStages)) {
                 snap.previewLookName = "Needs attention";
             } else {
                 snap.previewLookName = "Original look";
             }
         };
 
+        const auto* preview = PreviewNpc();
+        if (preview) populatePreviewFromNpc(*preview);
         if (m_mode == ViewMode::kList) {
+            snap.flatTotal = FlatTotal();
+            snap.flatOffset = m_flatOffset;
+            snap.selectableCount = m_items.size();
+            snap.selectedItem = m_selectedItem;
             if (m_tab == ManagerTab::kPeople) {
-                const auto flat = BuildPeopleFlatList();
-                snap.flatTotal = flat.size();
-                snap.flatOffset = std::min(m_flatOffset, flat.size());
-
-                std::size_t selCount = 0;
-                for (const auto& f : flat) {
-                    if (!f.isHeader) ++selCount;
-                }
-                snap.selectableCount = selCount;
-                snap.selectedItem = selCount > 0 ? std::min(m_selectedItem, selCount - 1) : 0;
-
-                if (selCount == 0) {
+                if (m_items.empty()) {
                     snap.emptyTitle = m_data.catalog.npcs.empty() ? "No appearance packs installed" : "No people in this pack";
                     snap.emptySubtitle = m_data.catalog.npcs.empty()
                         ? "Install one with your mod manager, then restart Starfield."
                         : "Clear the pack filter to view everyone.";
-                } else {
-                    const auto selFlat = SelectableIndexToFlat(flat, snap.selectedItem);
-                    if (selFlat < flat.size() && !flat[selFlat].isHeader) {
-                        const auto& selected = m_data.catalog.npcs[flat[selFlat].dataIndex];
-                        populatePreviewFromNpc(selected);
-                        if (NpcNeedsAttention(selected, m_data.runtimeStages)) {
-                            snap.attentionBanner = NpcProblem(selected);
-                        }
-                    }
+                } else if (m_items[m_selectedItem].needsAttention) {
+                    snap.attentionBanner = NpcProblem(*preview);
                 }
 
-                // Build windowed rows including inline section headers.
-                std::size_t runningItemIdx = 0;
-                for (std::size_t i = 0; i < flat.size(); ++i) {
-                    const auto& entry = flat[i];
-                    const std::size_t thisItemIdx = runningItemIdx;
-                    if (!entry.isHeader) ++runningItemIdx;
-
-                    if (i < snap.flatOffset || i >= snap.flatOffset + kVisibleListRows) {
-                        continue;
-                    }
-
-                    if (entry.isHeader) {
+                const auto first = std::ranges::lower_bound(m_items, m_flatOffset, {}, &ListItem::flatIndex);
+                const auto end = m_flatOffset + kVisibleListRows;
+                for (auto it = first; it != m_items.end() && it->flatIndex <= end; ++it) {
+                    const auto& item = *it;
+                    if (!item.header.empty() && item.flatIndex > m_flatOffset) {
                         snap.rows.push_back(SidebarRow{
                             .isHeader = true,
-                            .flatIndex = i,
-                            .title = entry.headerTitle
+                            .flatIndex = item.flatIndex - 1,
+                            .title = std::string(item.header)
                         });
-                        continue;
                     }
-
-                    const auto& npc = m_data.catalog.npcs[entry.dataIndex];
-                    const bool attention = (entry.groupKind == 0);
-
+                    if (item.flatIndex == end) break;
+                    const auto& npc = m_data.catalog.npcs[item.dataIndex];
+                    const bool attention = item.needsAttention;
                     SidebarRow row{};
                     row.isHeader = false;
-                    row.flatIndex = i;
-                    row.itemIndex = thisItemIdx;
+                    row.flatIndex = item.flatIndex;
+                    row.itemIndex = it - m_items.begin();
                     row.title = npc.displayName;
-                    row.selected = (thisItemIdx == snap.selectedItem);
+                    row.selected = row.itemIndex == m_selectedItem;
                     row.needsAttention = attention;
 
                     if (attention) {
@@ -979,11 +838,6 @@ namespace UI
                 }
             } else {
                 const auto packCount = m_data.catalog.packs.size();
-                snap.flatTotal = packCount;
-                snap.flatOffset = std::min(m_flatOffset, packCount);
-                snap.selectableCount = packCount;
-                snap.selectedItem = packCount == 0 ? 0 : std::min(m_selectedItem, packCount - 1);
-
                 if (packCount == 0) {
                     snap.emptyTitle = "No appearance packs installed";
                     snap.emptySubtitle = "Install one with your mod manager, then restart Starfield.";
@@ -991,14 +845,6 @@ namespace UI
                     const auto& selectedPack = m_data.catalog.packs[snap.selectedItem];
                     if (selectedPack.enabled) {
                         snap.attentionBanner = PackProblem(selectedPack);
-                    }
-                    if (const auto featID = FeaturedNpcForPack(m_data.catalog, selectedPack.id); featID != 0) {
-                        for (const auto& npc : m_data.catalog.npcs) {
-                            if (npc.runtimeFormID == featID) {
-                                populatePreviewFromNpc(npc);
-                                break;
-                            }
-                        }
                     }
                 }
 
@@ -1038,23 +884,9 @@ namespace UI
             return snap;
         }
 
-        // kDetail mode (inside the left sidebar, keeping the 3D portrait front and center!)
         if (m_tab == ManagerTab::kPeople) {
             snap.backLabel = "People";
-            const Config::CatalogNpc* npcPtr = nullptr;
-            for (const auto& npc : m_data.catalog.npcs) {
-                if (Util::EqualsASCIIFolded(npc.canonicalKey, m_detailNpcKey)) {
-                    npcPtr = &npc;
-                    break;
-                }
-            }
-            if (!npcPtr) {
-                snap.detailTitle = "Character not found";
-                return snap;
-            }
-            const auto& npc = *npcPtr;
-            populatePreviewFromNpc(npc);
-
+            const auto& npc = *preview;
             const bool attention = NpcNeedsAttention(npc, m_data.runtimeStages);
             const bool nearby = npc.targetResolved && m_data.nearbyBases.contains(npc.runtimeFormID);
             snap.detailTitle = npc.displayName;
@@ -1175,27 +1007,7 @@ namespace UI
             }
         } else {
             snap.backLabel = "Packs";
-            const Config::CatalogPack* packPtr = nullptr;
-            for (const auto& p : m_data.catalog.packs) {
-                if (Util::EqualsASCIIFolded(p.id, m_detailPackID)) {
-                    packPtr = &p;
-                    break;
-                }
-            }
-            if (!packPtr) {
-                snap.detailTitle = "Pack not found";
-                return snap;
-            }
-            const auto& pack = *packPtr;
-            if (const auto featID = FeaturedNpcForPack(m_data.catalog, pack.id); featID != 0) {
-                for (const auto& npc : m_data.catalog.npcs) {
-                    if (npc.runtimeFormID == featID) {
-                        populatePreviewFromNpc(npc);
-                        break;
-                    }
-                }
-            }
-
+            const auto& pack = m_data.catalog.packs[m_selectedItem];
             snap.detailTitle = FriendlyDisplayName(pack.id);
             snap.detailSubtitle = std::format("Priority #{} of {}  ·  {}", pack.priorityIndex + 1, m_data.catalog.packs.size(),
                 pack.enabled ? std::format("{} active", pack.activeCount) : "Turned off");

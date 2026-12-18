@@ -3,6 +3,7 @@
 #include "Runtime/OverlayPlan.h"
 #include "UI/ManagerViewModel.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -840,6 +841,17 @@ namespace
         snap = vm.BuildSnapshot();
         EXPECT(snap.detailSubtitle.find("#1") != std::string::npos);
 
+        EXPECT(vm.HandleCommand("back"));
+        snap = vm.BuildSnapshot();
+        EXPECT(snap.rows.front().selected && snap.rows.front().title == "Lovely Companions");
+        EXPECT(vm.HandleCommand("activate"));
+        EXPECT(vm.BuildSnapshot().detailTitle == "Lovely Companions");
+        EXPECT(vm.HandleCommand("clickChoice", "4")); // Reset order
+        EXPECT(vm.HandleCommand("back"));
+        EXPECT(vm.BuildSnapshot().rows[1].selected);
+        EXPECT(vm.HandleCommand("activate"));
+        EXPECT(vm.HandleCommand("clickChoice", "1"));
+
         // It can't go higher: say why, then clear that once the player moves on.
         EXPECT(!vm.HandleCommand("clickChoice", "1"));
         snap = vm.BuildSnapshot();
@@ -874,6 +886,92 @@ namespace
         snap = vm.BuildSnapshot();
         EXPECT(snap.tab == UI::ManagerTab::kPeople);
         EXPECT(snap.mode == UI::ViewMode::kList);
+    }
+
+    void TestListNavigation()
+    {
+        UI::ManagerDataSource data;
+        for (std::uint32_t id = 1; id <= 26; ++id) {
+            auto& npc = data.catalog.npcs.emplace_back();
+            npc.canonicalKey = Config::CanonicalTargetKey("Starfield.esm", id);
+            npc.displayName = "Person " + std::to_string(id);
+            npc.targetResolved = true;
+            npc.runtimeFormID = id;
+            const auto pack = "Pack " + std::to_string(id);
+            npc.candidates.emplace_back().packID = pack;
+            data.catalog.packs.push_back({ .id = pack, .totalEntries = 1 });
+        }
+        data.nearbyBases.insert(1);
+        UI::ManagerViewModel vm;
+        vm.SetData(data);
+        const auto checkRow = [&](std::uint32_t id) {
+            const auto snap = vm.BuildSnapshot();
+            EXPECT(std::ranges::count(snap.rows, true, &UI::SidebarRow::selected) == 1);
+            const auto row = std::ranges::find(snap.rows, true, &UI::SidebarRow::selected);
+            EXPECT(row != snap.rows.end() && row->title == (snap.tab == UI::ManagerTab::kPeople ? "Person " : "Pack ") + std::to_string(id));
+            EXPECT(vm.PreviewNpcFormID() == id && snap.previewNpcFormID == id);
+        };
+
+        // One wheel notch puts the Elsewhere header first. Accept must open the visible person below it.
+        EXPECT(vm.HandleCommand("scroll", "2"));
+        EXPECT(vm.BuildSnapshot().rows.front().isHeader);
+        EXPECT(!vm.HandleCommand("hoverRow", "0"));
+        checkRow(2);
+        EXPECT(vm.HandleCommand("activate"));
+        EXPECT(vm.BuildSnapshot().detailTitle == "Person 2");
+        data.runtimeStages[2] = Runtime::OverlayPlan::Stage::Disabled;
+        vm.SetData(data);
+        EXPECT(vm.HandleCommand("back"));
+        checkRow(2);
+        data.runtimeStages.clear();
+        vm.SetData(data);
+        checkRow(2);
+
+        EXPECT(vm.HandleCommand("move", "5"));
+        EXPECT(vm.HandleCommand("scroll", "2"));
+        checkRow(7);
+        EXPECT(vm.HandleCommand("scroll", "99"));
+        checkRow(10);
+        EXPECT(vm.HandleCommand("move", "99"));
+        checkRow(26);
+        EXPECT(vm.HandleCommand("scroll", "-99"));
+        checkRow(15);
+
+        // The last visible row can itself be a header.
+        for (auto id = 1u; id <= 15; ++id) data.nearbyBases.insert(id);
+        vm.SetData(data);
+        EXPECT(vm.HandleCommand("scroll", "2"));
+        EXPECT(vm.HandleCommand("move", "1"));
+        checkRow(16);
+        EXPECT(vm.HandleCommand("scroll", "-2"));
+        EXPECT(vm.BuildSnapshot().rows.back().isHeader);
+        checkRow(15);
+
+        EXPECT(vm.HandleCommand("tab", "1"));
+        EXPECT(vm.HandleCommand("scroll", "99"));
+        checkRow(10);
+        EXPECT(vm.HandleCommand("activate"));
+        EXPECT(vm.BuildSnapshot().detailTitle == "Pack 10");
+        EXPECT(vm.HandleCommand("clickChoice", "3"));
+        EXPECT(vm.BuildSnapshot().selectableCount == 1);
+        checkRow(10);
+        EXPECT(vm.HandleCommand("back"));
+        EXPECT(vm.BuildSnapshot().selectableCount == 26);
+
+        for (const auto* command : { "toggleTab", "tab" }) {
+            EXPECT(vm.HandleCommand("tab", "1"));
+            EXPECT(vm.HandleCommand("openRow", "0"));
+            EXPECT(vm.HandleCommand("clickChoice", "3"));
+            EXPECT(vm.HandleCommand(command, "1"));
+            EXPECT(vm.BuildSnapshot().packFilter.empty());
+            EXPECT(!vm.HandleCommand("back"));
+            EXPECT(vm.HandleCommand("tab", "0"));
+            EXPECT(vm.BuildSnapshot().selectableCount == 26);
+        }
+        EXPECT(vm.HandleCommand("activate"));
+        vm.SetData({});
+        EXPECT(vm.BuildSnapshot().mode == UI::ViewMode::kList);
+        EXPECT(vm.PreviewNpcFormID() == 0 && !vm.HandleCommand("activate"));
     }
 
     void TestDetailScrollActivateAndPendingAvm()
@@ -976,6 +1074,7 @@ int main()
     TestFriendlyNamesAndPlainIssues();
     TestPackProblems();
     TestManagerViewModelFlow();
+    TestListNavigation();
     TestDetailScrollActivateAndPendingAvm();
 
     if (g_failures > 0) {

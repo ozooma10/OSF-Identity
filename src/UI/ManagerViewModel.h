@@ -151,41 +151,42 @@ namespace UI
         static constexpr std::size_t kVisibleDetailChoices = 9;
         static constexpr std::size_t kVisibleDetailChoicesExpanded = 5;
 
-        explicit ManagerViewModel(ManagerCallbacks a_callbacks = {});
+        explicit ManagerViewModel(ManagerCallbacks callbacks = {});
 
-        void SetData(ManagerDataSource a_data);
+        void SetData(ManagerDataSource data);
         void Refresh();
         [[nodiscard]] std::size_t DataRevision() const noexcept { return m_dataRevision; }
         void PreviewFailed(std::uint32_t id, Runtime::AppearanceError error);
 
-        bool HandleCommand(std::string_view a_command, std::string_view a_arg = {});
+        bool HandleCommand(std::string_view command, std::string_view arg = {});
         [[nodiscard]] bool ConsumeChanged() noexcept;
-        [[nodiscard]] bool IsChanged() const noexcept { return m_changed; }
         [[nodiscard]] std::uint32_t PreviewNpcFormID() const;
         [[nodiscard]] ManagerViewSnapshot BuildSnapshot() const;
 
     private:
-        struct FlatEntry
+        struct ListItem
         {
-            bool isHeader{ false };
-            std::string headerTitle;
-            std::size_t dataIndex{ 0 };
-            std::uint8_t groupKind{ 0 }; // 0=attention, 1=nearby, 2=elsewhere
+            std::size_t dataIndex;
+            std::size_t flatIndex;  // Includes headers, unlike the selectable index used by the movie.
+            std::string_view header;  // Group title immediately above this item, if any.
+            bool needsAttention{};
         };
 
         [[nodiscard]] std::size_t VisibleDetailChoiceLimit() const noexcept
         {
             return m_showTechnical ? kVisibleDetailChoicesExpanded : kVisibleDetailChoices;
         }
-        [[nodiscard]] std::vector<FlatEntry> BuildPeopleFlatList() const;
-        [[nodiscard]] std::size_t SelectableListCount() const;
-        [[nodiscard]] std::size_t SelectableIndexToFlat(const std::vector<FlatEntry>& a_flat, std::size_t a_sel) const;
+        [[nodiscard]] const std::string& ItemKey(const ListItem& item) const;
+        [[nodiscard]] const Config::CatalogNpc* PreviewNpc() const;
+        [[nodiscard]] std::size_t FlatTotal() const noexcept;
+        void RebuildList();
+        void ShowList(ManagerTab tab, std::string filter = {});
         [[nodiscard]] std::size_t DetailChoiceCount() const;
 
         void ClampListWindow();
         void ClampChoiceWindow();
-        void RejectChoice(const DetailChoiceRow& a_choice);
-        bool ExecuteChoice(std::size_t a_choiceIndex);
+        void RejectChoice(const DetailChoiceRow& choice);
+        bool ExecuteChoice(std::size_t choiceIndex);
 
         ManagerCallbacks m_callbacks;
         ManagerDataSource m_data;
@@ -194,12 +195,12 @@ namespace UI
         ViewMode m_mode{ ViewMode::kList };
         std::string m_packFilter;
 
+        std::vector<ListItem> m_items;
+        std::size_t m_attentionCount{};
+        std::size_t m_nearbyCount{};
         std::size_t m_selectedItem{ 0 };
         std::size_t m_flatOffset{ 0 };
 
-        // Selected entity identity while in kDetail mode
-        std::string m_detailNpcKey;
-        std::string m_detailPackID;
         std::size_t m_choiceSelected{ 0 };
         std::size_t m_choiceOffset{ 0 };
         bool m_showTechnical{ false };
@@ -209,7 +210,7 @@ namespace UI
     };
 
     // Humanizes pack folder names (e.g. "01_Frontier_Sarah" -> "Frontier Sarah").
-    [[nodiscard]] std::string FriendlyDisplayName(std::string_view a_raw);
-    [[nodiscard]] std::string PlainIssueSummary(const Config::CatalogIssue& a_issue);
-    [[nodiscard]] const char* RuntimeStageLabel(Runtime::OverlayPlan::Stage a_stage) noexcept;
+    [[nodiscard]] std::string FriendlyDisplayName(std::string_view raw);
+    [[nodiscard]] std::string PlainIssueSummary(const Config::CatalogIssue& issue);
+    [[nodiscard]] const char* RuntimeStageLabel(Runtime::OverlayPlan::Stage stage) noexcept;
 }
