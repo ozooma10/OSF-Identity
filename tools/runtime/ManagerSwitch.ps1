@@ -13,6 +13,22 @@ function Invoke-IdentityManagerSwitch {
         if (Test-Path -LiteralPath $probeLog) { return [string](Get-Content -LiteralPath $probeLog -Raw -ErrorAction SilentlyContinue) }
         return ''
     }
+    function Open-Andreja {
+        # The Nearby group can put Sarah first on some saves.
+        Send-PortraitRequest Open
+        Start-Sleep -Seconds 1
+        $offset = (Get-ProbeText).Length
+        for ($i=0; $i -lt 8; $i++) {
+            Send-PortraitRequest Read
+            Start-Sleep -Milliseconds 500
+            $txt = Get-ProbeText
+            if ($txt.Length -gt $offset -and $txt.Substring($offset) -match 'count=2 target=true name=\[(Andreja|Sarah Morgan)\]') {
+                if ($Matches[1] -eq 'Sarah Morgan') { Send-PortraitRequest Other }
+                return
+            }
+        }
+        throw '[failed] Could not identify the selected portrait fixture'
+    }
     function Test-PortraitFrame([string]$Step) {
         Start-Sleep -Seconds 4
         $offset = (Get-ProbeText).Length
@@ -26,7 +42,10 @@ function Invoke-IdentityManagerSwitch {
                 break
             }
         }
-        $null = Save-Capture $Step
+        # Keep distinct visual checks within the relay budget even on a 4K runner.
+        if ($Step -in 'portrait-first','portrait-rotated','portrait-zoom','active','vanilla','portrait-next') {
+            $null = Save-Capture $Step
+        }
         Add-Evidence 'portrait' "Observed $Step" @{target=$ready; probe=(Get-ProbeText).Substring($offset)}
         return $ready
     }
@@ -36,8 +55,9 @@ function Invoke-IdentityManagerSwitch {
         Send-PortraitRequest Closed
         Start-Sleep -Seconds 1
     }
-    Send-PortraitRequest Open
+    Open-Andreja
     $firstName = Test-PortraitFrame 'portrait-first'
+    Assert-Test ($firstName -eq 'Andreja') 'Selected Andreja before switching looks' (Get-ProbeText)
     Send-PortraitRequest Orbit
     $rotated = Test-PortraitFrame 'portrait-rotated'
     Send-PortraitRequest Zoom
@@ -69,7 +89,7 @@ function Invoke-IdentityManagerSwitch {
     $again = Test-IdentitySwitch 'vanilla-repeat' 'Original look' 1
     Assert-Test ($again -eq $vanilla) 'Repeated preview restored the same vanilla appearance' @($vanilla,$again)
     Close-Portrait
-    Send-PortraitRequest Open
+    Open-Andreja
     $revert = Test-IdentitySwitch 'vanilla-reopen' 'Original look' 0
     Assert-Test ($revert -eq $vanilla) 'Committed vanilla still matches after reopen' @($vanilla,$revert)
     Send-PortraitRequest Details
@@ -78,13 +98,13 @@ function Invoke-IdentityManagerSwitch {
     $reapply = Test-IdentitySwitch 'pack-return' 'osf\.identity companion smoke' 1
     Assert-Test ($reapply -eq $active) 'Pack reapplied after live restore' @($active,$reapply)
     Close-Portrait
-    Send-PortraitRequest Open
+    Open-Andreja
     $committed = Test-IdentitySwitch 'pack-reopen' 'osf\.identity companion smoke' 0
     Assert-Test ($committed -eq $active) 'Pack matches after close and reopen' @($active,$committed)
-    Send-PortraitRequest Next
+    Send-PortraitRequest Other
     $secondName = Test-PortraitFrame 'portrait-next'
     Close-Portrait
-    Send-PortraitRequest Open
+    Open-Andreja
     $reopened = Test-PortraitFrame 'portrait-reopen'
     Close-Portrait
     Send-PortraitRequest End
@@ -93,7 +113,7 @@ function Invoke-IdentityManagerSwitch {
     Assert-Test ($probe -match 'rotation accepted' -and $probe -match 'zoom accepted') 'Portrait accepted camera input' $probe
     Assert-Test ($probe -notmatch 'accepted=false') 'Manager accepted every requested change' $probe
     Assert-Test ($firstName -and $secondName -and $reopened) 'Manager rendered a ready portrait on open, selection and reopen' $probe
-    Assert-Test ($firstName -ne $secondName -and $probe -match 'Portrait probe moved=true') 'Manager switched the portrait target' @($firstName,$secondName,$reopened)
+    Assert-Test ($secondName -eq 'Sarah Morgan' -and $reopened -eq 'Andreja' -and $probe -match 'Portrait probe moved=true') 'Manager switched the portrait target' @($firstName,$secondName,$reopened)
     Assert-Test ([regex]::Matches($probe,'Portrait probe closed=true').Count -eq 4) 'Manager closed four times' $probe
     $resumed = Get-GameState
     Start-Sleep -Seconds 2

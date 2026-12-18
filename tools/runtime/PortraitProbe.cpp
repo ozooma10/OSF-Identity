@@ -19,8 +19,8 @@ namespace
 {
     using Value = RE::Scaleform::GFx::Value;
     using Queue = RE::BSService::TaskQueue;
-    enum class Request : DWORD { kOpen, kRead, kNext, kClose, kClosed, kOrbit, kZoom, kDetails, kOriginal, kPack, kEnd };
-    constexpr std::array kSignals{ L"Open", L"Read", L"Next", L"Close", L"Closed", L"Orbit", L"Zoom", L"Details", L"Original", L"Pack", L"End" };
+    enum class Request : DWORD { kOpen, kRead, kOther, kClose, kClosed, kOrbit, kZoom, kDetails, kOriginal, kPack, kEnd };
+    constexpr std::array kSignals{ L"Open", L"Read", L"Other", L"Close", L"Closed", L"Orbit", L"Zoom", L"Details", L"Original", L"Pack", L"End" };
 
     void Process(Request request)
     {
@@ -69,16 +69,10 @@ namespace
             return;
         }
         if (request >= kDetails && request <= kPack) {
-            const Value args[]{ Value(request == kDetails ? "openRow" : "clickChoice"),
-                Value(request == kOriginal ? "1" : "0") };
+            const Value args[]{ Value(request == kDetails ? "activate" : "clickChoice"),
+                Value(request == kDetails ? "" : request == kOriginal ? "1" : "0") };
             const bool accepted = code.Invoke("command", &result, args, 2) && result.IsBoolean() && result.GetBoolean();
             REX::INFO("Portrait command {} {} accepted={}", args[0].GetString(), args[1].GetString(), accepted);
-            return;
-        }
-        if (request == kNext) {
-            const Value args[]{ Value("move"), Value("1") };
-            const bool moved = code.Invoke("command", &result, args, 2) && result.IsBoolean() && result.GetBoolean();
-            REX::INFO("Portrait probe moved={}", moved);
             return;
         }
         const Value force(true);
@@ -92,6 +86,17 @@ namespace
             !result.GetMember("feedbackBanner", &feedback) || !feedback.IsString() ||
             !result.GetMember("previewLookName", &look) || !look.IsString()) {
             REX::WARN("Portrait probe has no snapshot");
+            return;
+        }
+        if (request == kOther) {
+            Value selected;
+            if (count.GetNumber() != 2 || !result.GetMember("selectedItem", &selected) || !selected.IsNumber()) {
+                REX::WARN("Expected two selectable portrait fixtures");
+                return;
+            }
+            const Value args[]{ Value("move"), Value(selected.GetNumber() == 0 ? "1" : "-1") };
+            const bool moved = code.Invoke("command", &result, args, 2) && result.IsBoolean() && result.GetBoolean();
+            REX::INFO("Portrait probe moved={}", moved);
             return;
         }
         REX::INFO("Portrait probe state={} count={} target={} name=[{}] look=[{}] pending={} feedback=[{}]",

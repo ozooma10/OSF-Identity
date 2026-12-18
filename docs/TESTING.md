@@ -31,9 +31,11 @@ Run the two-companion fixture separately on an English client. The private
 & $submit -Action script -ScriptPath (Resolve-Path '.\tools\test-runtime.ps1').Path -ScriptArgs @('-ManagerSwitch') -TimeoutSeconds 1800
 ```
 
-The scenario checks Andreja's original look, undo, both directions across
-close and reopen, Sarah's unchanged record, orbit, zoom and resumed gameplay.
-Review the captures and portrait.log alongside the two confirmed writes in
+The probe selects Andreja by name on each open because either NPC can appear
+first. It checks her original look, undo, both directions across close and
+reopen, Sarah's unchanged record, orbit, zoom and resumed gameplay.
+The runner captures six frames for the camera, hairstyles and NPC change.
+Review those frames and all steps in portrait.log alongside the two confirmed writes in
 OSF Identity.log. A ready portrait alone cannot establish which look was
 applied. The runner isolates manager.json and restores its prior state after exit.
 
