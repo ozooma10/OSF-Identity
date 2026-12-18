@@ -1,5 +1,5 @@
 /* OSF Identity Pack Maker — Multi-Pack Conflict & Mix Resolver Engine
- * Mirrors src/Config/AssignmentSelection.cpp ordinal ASCII tie-breaking so
+ * Mirrors src/Config/ManagerConfig.cpp ordinal ASCII tie-breaking so
  * players can simulate in-game pack precedence and mix looks from 2+ packs.
  */
 (function (root) {
@@ -20,7 +20,7 @@
     return sa.length - sb.length;
   }
 
-  // Exact mirror of Config::IdentityLess in src/Config/AssignmentSelection.cpp
+  // Exact mirror of ManagerConfig::ComparePacks in src/Config/ManagerConfig.cpp
   function compareCandidateIdentity(left, right) {
     const lp = String(left.packId || "");
     const rp = String(right.packId || "");

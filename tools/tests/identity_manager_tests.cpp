@@ -1,4 +1,3 @@
-#include "Config/AssignmentSelection.h"
 #include "Config/IdentityCatalog.h"
 #include "Config/ManagerConfig.h"
 #include "Runtime/OverlayPlan.h"
@@ -150,46 +149,61 @@ namespace
 
     void TestPriorityAndSelection()
     {
-        const std::vector<Config::ResolvedAssignmentIdentity> candidates{
-            { 0x00005983, "AlphaPack", "Starfield.esm", 0x5983 },
-            { 0x00005983, "BetaPack", "Starfield.esm", 0x5983 },
-            { 0x00005983, "GammaPack", "Starfield.esm", 0x5983 },
-            { 0x00005998, "AlphaPack", "Starfield.esm", 0x5998 },
-            { 0x00005998, "BetaPack", "Starfield.esm", 0x5998 },
+        using enum Config::CandidateStatus;
+        Config::IdentityCatalog catalog;
+        Config::ManagerConfig config;
+        const std::vector<std::string> installed{ "alpha", "Beta", "Gamma" };
+        for (const auto& id : installed) catalog.packs.push_back({ .id = id });
+        for (const auto* key : { "Starfield.esm:00005983", "Starfield.esm:00005998" }) {
+            auto& npc = catalog.npcs.emplace_back();
+            npc.canonicalKey = key;
+            npc.targetResolved = true;
+            npc.candidates = { { .packID = "Gamma" }, { .packID = "Beta" }, { .packID = "alpha" } };
+        }
+        auto& sarah = catalog.npcs.front();
+        auto& other = catalog.npcs.back();
+        const auto winner = [](const Config::CatalogNpc& npc) {
+            return npc.candidates.at(npc.activeCandidateIndex.value()).packID;
         };
+        Config::RecomputeCatalogState(catalog, config);
+        EXPECT(winner(sarah) == "alpha" && winner(other) == "alpha");
+        EXPECT(catalog.packs.front().activeCount == 2);
+        EXPECT(config.MovePack(installed, "Beta", -1));
+        Config::RecomputeCatalogState(catalog, config);
+        EXPECT(winner(sarah) == "Beta" && winner(other) == "Beta");
 
-        // Empty config matches alphabetical order identically.
-        const Config::ManagerConfig empty{};
-        const auto alphaRes = Config::SelectAlphabeticalAssignments(candidates);
-        const auto cfgDefaultRes = Config::SelectConfiguredAssignments(candidates, empty);
-        EXPECT(alphaRes.winnerIndices == cfgDefaultRes.winnerIndices);
-        EXPECT(alphaRes.winnerForCandidate == cfgDefaultRes.winnerForCandidate);
+        config.SetNpcOverride(sarah.canonicalKey, { Config::NpcOverrideMode::kPack, "GAMMA" });
+        config.SetNpcOverride(other.canonicalKey, { Config::NpcOverrideMode::kVanilla, {} });
+        Config::RecomputeCatalogState(catalog, config);
+        EXPECT(winner(sarah) == "Gamma" && !other.activeCandidateIndex);
+        EXPECT(other.candidates.front().status == kDisabledByNpc);
+        config.SetPackDisabled("gamma", true);
+        Config::RecomputeCatalogState(catalog, config);
+        EXPECT(winner(sarah) == "Beta" && sarah.candidates.back().status == kDisabledByPack);
 
-        // Reordering packs via MovePack promotes BetaPack above AlphaPack.
-        Config::ManagerConfig cfg{};
-        const std::vector<std::string> installed{ "AlphaPack", "BetaPack", "GammaPack" };
-        EXPECT(cfg.MovePack(installed, "BetaPack", -1));
-        EXPECT(cfg.ComparePacks("BetaPack", "AlphaPack"));
-        const auto reordered = Config::SelectConfiguredAssignments(candidates, cfg);
-        EXPECT(reordered.winnerForCandidate[0] == 1); // BetaPack wins 5983
-        EXPECT(reordered.winnerForCandidate[3] == 4); // BetaPack wins 5998
+        config.SetPackDisabled("Gamma", false);
+        std::vector<std::string> attempted;
+        Config::RecomputeCatalogState(catalog, config, [&](const auto& npc, auto& candidate) {
+            EXPECT(npc.canonicalKey == sarah.canonicalKey);
+            attempted.push_back(candidate.packID);
+            if (candidate.packID == "Gamma") candidate.status = kParseFailed;
+        });
+        EXPECT(attempted == std::vector<std::string>({ "Gamma", "Beta" }));
+        EXPECT(winner(sarah) == "Beta" && sarah.candidates[1].status == kShadowed);
+        EXPECT(catalog.packs.back().failedCount == 1);
+        EXPECT(catalog.packs[1].shadowedCount == 1);
 
-        // Per-NPC pin overrides pack order; per-NPC vanilla forces kNoWinner.
-        cfg.SetNpcOverride("Starfield.esm:00005983", { Config::NpcOverrideMode::kPack, "GammaPack" });
-        cfg.SetNpcOverride("Starfield.esm:00005998", { Config::NpcOverrideMode::kVanilla, {} });
-        const auto pinned = Config::SelectConfiguredAssignments(candidates, cfg);
-        EXPECT(pinned.winnerForCandidate[0] == 2); // GammaPack pinned on 5983
-        EXPECT(pinned.winnerForCandidate[3] == Config::AssignmentSelectionResult::kNoWinner);
-        EXPECT(pinned.winnerIndices.size() == 1 && pinned.winnerIndices[0] == 2);
-
-        // Disabling the pinned pack falls back to next enabled pack in priority order.
-        cfg.SetPackDisabled("GammaPack", true);
-        const auto fallback = Config::SelectConfiguredAssignments(candidates, cfg);
-        EXPECT(fallback.winnerForCandidate[0] == 1); // BetaPack wins 5983
-
-        // ResetPackOrder restores alphabetical priority.
-        cfg.ResetPackOrder();
-        EXPECT(cfg.ComparePacks("AlphaPack", "BetaPack"));
+        attempted.clear();
+        Config::RecomputeCatalogState(catalog, config, [&](const auto&, auto& candidate) {
+            attempted.push_back(candidate.packID);
+            candidate.status = kDependencyFailed;
+        });
+        EXPECT(attempted == std::vector<std::string>({ "Beta", "alpha" }));
+        EXPECT(!sarah.activeCandidateIndex && sarah.SelectionFailed(config));
+        EXPECT(!other.SelectionFailed(config));
+        config.ResetPackOrder();
+        Config::RecomputeCatalogState(catalog, config);
+        EXPECT(catalog.packs.front().id == "alpha" && !sarah.activeCandidateIndex);
     }
 
     void TestOverlayPlanLiveTransitionsAndMenuSuspend()

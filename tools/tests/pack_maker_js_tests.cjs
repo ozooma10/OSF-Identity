@@ -591,7 +591,7 @@ async function run() {
   assert.match(linkedReadme, /ExampleHairMod\.esm \[needed for: only Sarah Morgan\] — https:\/\/www\.nexusmods\.com\/starfield\/mods\/8364/);
   console.log("PASS per-dependency NPC attribution and sanitized Nexus URL links in BBCode & README");
 
-  // 15. Multi-pack conflict analyzer (exact AssignmentSelection.cpp ordinal ASCII ordering)
+  // 15. Multi-pack conflict analyzer (exact ManagerConfig.cpp ordinal ASCII ordering)
   const mixSlots = [
     { id: 1, sourcePackName: "aa_pack", target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983" } },
     { id: 2, sourcePackName: "a_pack", target: { name: "Sarah Morgan", plugin: "Starfield.esm", localFormId: "00005983" } },
@@ -620,7 +620,7 @@ async function run() {
   assert.equal(mixer.suggestOverridePackName("a-pack", ["a-pack", "a_pack"], ""), "00_Custom_Mix");
   assert.equal(mixer.suggestOverridePackName("a-pack", ["a-pack", "a_pack"], "ozooma10"), "00_ozooma10_Custom_Mix");
   assert.equal(mixer.suggestOverridePackName("My_Roster", ["a-pack", "a_pack"], ""), "00_My_Roster");
-  console.log("PASS multi-pack conflict analyzer (AssignmentSelection.cpp ordinal ASCII parity)");
+  console.log("PASS multi-pack conflict analyzer (ManagerConfig.cpp ordinal ASCII parity)");
 
   // 16. Live MO2 / USVFS loopback bridge client (offline gating, token stripping, base64, badges)
   assert.equal(bridge.initFromLocation({ hostname: "", search: "?token=0123456789abcdef0123456789abcdef" }, null), false);

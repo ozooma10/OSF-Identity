@@ -98,7 +98,7 @@ namespace Runtime
     }
 
     bool IdentityService::EnsureCandidatePreparedLocked(
-        Config::CatalogNpc& npc,
+        const Config::CatalogNpc& npc,
         Config::CatalogCandidate& candidate,
         Config::ResolverContext* resolverContext)
     {
@@ -121,22 +121,10 @@ namespace Runtime
             m_catalog.packsRoot,
             std::move(cachedPreset),
             resolverContext);
-        candidate.parsed = true;
-        candidate.avmLayerCount = loaded.avmLayerCount;
-        candidate.headPartCount = loaded.headPartCount;
-        candidate.presetEditorID = std::move(loaded.presetEditorID);
-        candidate.presetSex = std::move(loaded.presetSex);
-
-        if (!loaded.prepared) {
-            candidate.status = loaded.failureStatus;
-            candidate.issues = std::move(loaded.issues);
-            return false;
-        }
-
-        if (loaded.prepared->preset) {
-            m_parsedPresetCache.insert_or_assign(cacheKey, loaded.prepared->preset);
-        }
-        m_preparedCache.insert_or_assign(cacheKey, std::move(loaded.prepared));
+        auto prepared = std::move(loaded).ApplyTo(candidate);
+        if (!prepared) return false;
+        m_parsedPresetCache.insert_or_assign(cacheKey, prepared->preset);
+        m_preparedCache.insert_or_assign(cacheKey, std::move(prepared));
         return true;
     }
 
@@ -144,22 +132,14 @@ namespace Runtime
     {
         std::optional<Config::PluginLookupCache> plugins;
         std::optional<Config::ResolverContext> resolver;
-        bool failed;
-        do {
-            // Reuse catalog precedence for fallback. Each failed candidate drops out of the next pass.
-            Config::RecomputeCatalogState(m_catalog, m_config);
-            failed = false;
-            for (auto& npc : m_catalog.npcs) {
-                if (!npc.activeCandidateIndex || WinnerLocked(npc)) continue;
-                if (!resolver) {
-                    plugins.emplace(RE::TESDataHandler::GetSingleton());
-                    resolver.emplace(Config::ResolverContext{ &*plugins });
-                }
-                if (!EnsureCandidatePreparedLocked(npc, npc.candidates[*npc.activeCandidateIndex], &*resolver)) {
-                    failed = true;
-                }
+        Config::RecomputeCatalogState(m_catalog, m_config, [&](const auto& npc, auto& candidate) {
+            if (!resolver) {
+                if (m_preparedCache.contains(CacheKey(npc.canonicalKey, candidate.packID))) return;
+                plugins.emplace(RE::TESDataHandler::GetSingleton());
+                resolver.emplace(Config::ResolverContext{ &*plugins });
             }
-        } while (failed);
+            EnsureCandidatePreparedLocked(npc, candidate, &*resolver);
+        });
     }
 
     std::shared_ptr<const Config::PreparedAssignment> IdentityService::WinnerLocked(const Config::CatalogNpc& npc) const

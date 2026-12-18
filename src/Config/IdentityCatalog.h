@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -149,7 +150,9 @@ namespace Config
 
     [[nodiscard]] const char* CandidateStatusLabel(CandidateStatus a_status) noexcept;
 
-    // Re-orders packs & per-NPC candidate lists according to a_config and recomputes
-    // per-pack summary counters. Preserves already-parsed candidate errors & metadata.
-    void RecomputeCatalogState(IdentityCatalog& a_catalog, const ManagerConfig& a_config);
+    // Prepare only a possible winner. Marking it failed tries the next eligible candidate for that NPC.
+    void RecomputeCatalogState(
+        IdentityCatalog& catalog,
+        const ManagerConfig& config,
+        const std::function<void(const CatalogNpc&, CatalogCandidate&)>& prepare = {});
 }

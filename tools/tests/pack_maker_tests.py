@@ -442,7 +442,7 @@ process.stdout.write(JSON.stringify(files));
                 self.assertEqual(installed_ref.read_text(encoding="utf-8"), "MyExport.json\n")
                 self.assertIn("SHADOWED: Example_Dist_Pack", proc_ref.stdout)
 
-                # -CheckConflicts ordinal ASCII ordering matches C++ AssignmentSelection.cpp ('a-z' < 'a_z' < 'aa')
+                # -CheckConflicts ordinal ASCII ordering matches C++ ManagerConfig.cpp ('a-z' < 'a_z' < 'aa')
                 # and JSON without Dependencies property does not crash under Set-StrictMode.
                 ord_packs = sh_root / "OrdinalPacks"
                 for pname in ("aa_pack", "a_pack", "a-pack"):

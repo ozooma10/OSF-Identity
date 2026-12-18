@@ -63,7 +63,7 @@ namespace Runtime
         [[nodiscard]] static std::string CacheKey(std::string_view canonicalKey, std::string_view packID);
         void EnsureWinningCandidatesPreparedLocked();
         bool EnsureCandidatePreparedLocked(
-            Config::CatalogNpc& npc,
+            const Config::CatalogNpc& npc,
             Config::CatalogCandidate& candidate,
             Config::ResolverContext* resolverContext = nullptr);
         [[nodiscard]] std::expected<Config::PreparedAssignmentMap, std::uint32_t> PrepareLiveChangesLocked();

@@ -1,5 +1,5 @@
 // Benchmark-only executable. The plugin never links the allocation overrides.
-#include "Config/AssignmentSelection.h"
+#include "Config/IdentityCatalog.h"
 #include "Config/Config.h"
 #include "Config/Preset.h"
 #include "Runtime/GeneratedFaceFlags.h"
@@ -168,17 +168,24 @@ namespace
     {
         const auto suffix = "." + std::to_string(n);
         for (const ID fanIn : {1U, 8U}) {
-            std::vector<Config::ResolvedAssignmentIdentity> candidates;
-            for (ID i = 0; i < n; ++i) {
-                const auto id = 1 + i / fanIn;
-                candidates.push_back({id, "osf.identity.benchmark.pack." + std::to_string(9 - i % fanIn), "Starfield.esm", id});
+            Config::IdentityCatalog catalog;
+            for (ID i = 0; i < fanIn; ++i) {
+                catalog.packs.push_back({ .id = "osf.identity.benchmark.pack." + std::to_string(9 - i) });
             }
+            for (ID i = 0; i < n / fanIn; ++i) {
+                auto& npc = catalog.npcs.emplace_back();
+                npc.canonicalKey = Config::CanonicalTargetKey("Starfield.esm", i + 1);
+                npc.targetResolved = true;
+                for (const auto& pack : catalog.packs) npc.candidates.push_back({ .packID = pack.id });
+            }
+            const auto expected = catalog.packs.back().id;
             cases.push_back({(fanIn == 1 ? "select.unique" : "select.shadowed") + suffix, n,
-                [candidates, fanIn] {
-                    auto selected = Config::SelectAlphabeticalAssignments(candidates);
-                    Require(selected.winnerIndices.size() * fanIn == candidates.size() &&
-                        selected.winnerForCandidate.front() == fanIn - 1, "selection winner changed");
-                    return selected.winnerForCandidate.size();
+                [catalog = std::move(catalog), fanIn, n, expected]() mutable {
+                    Config::RecomputeCatalogState(catalog, {});
+                    const auto& first = catalog.packs.front();
+                    Require(first.activeCount == n / fanIn && first.id == expected &&
+                        (fanIn == 1 || catalog.packs.back().shadowedCount == first.activeCount), "selection winner changed");
+                    return first.activeCount * fanIn;
                 }});
         }
         for (bool shared : {true, false}) {

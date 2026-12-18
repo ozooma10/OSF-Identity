@@ -571,7 +571,7 @@ function Invoke-CheckConflicts {
     $grouped = @($candidates | Group-Object -Property TargetKey)
     $conflictCount = 0
     foreach ($g in ($grouped | Sort-Object Name)) {
-        # Exact OSF Identity alphabetical ordering (mirrors AssignmentSelection.cpp):
+        # Exact OSF Identity alphabetical ordering (mirrors ManagerConfig.cpp):
         # ASCII-folded PackId (ordinal), raw PackId (ordinal), plugin, then local FormID.
         $orderedList = [Collections.Generic.List[object]]::new()
         foreach ($item in $g.Group) { $orderedList.Add($item) }

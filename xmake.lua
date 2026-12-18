@@ -86,7 +86,6 @@ target("npc-appearance-config-tests")
     set_rundir(os.projectdir())
     add_files(
         "tools/tests/npc_appearance_config_tests.cpp",
-        "src/Config/AssignmentSelection.cpp",
         "src/Config/ConfigDetail.cpp",
         "src/Config/PackDiscovery.cpp",
         "src/Config/RuntimeFormID.cpp"
@@ -112,7 +111,6 @@ target("identity-manager-tests")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
     add_files(
         "tools/tests/identity_manager_tests.cpp",
-        "src/Config/AssignmentSelection.cpp",
         "src/Config/ConfigDetail.cpp",
         "src/Config/IdentityCatalog.cpp",
         "src/Config/ManagerConfig.cpp",
@@ -175,7 +173,7 @@ target("identity-bench")
     add_includedirs("src")
     add_packages("glaze")
     add_files("tools/profiling/Benchmark.cpp",
-        "src/Config/AssignmentSelection.cpp", "src/Config/ConfigDetail.cpp",
+        "src/Config/IdentityCatalog.cpp", "src/Config/ManagerConfig.cpp", "src/Config/ConfigDetail.cpp",
         "src/Config/PackDiscovery.cpp", "src/Config/Preset.cpp")
 
 -- Standalone optimized profiling DLL. No commonlibsf.plugin deployment rule.

@@ -29,32 +29,29 @@ namespace Config
         std::size_t headPartCount{ 0 };
         std::string presetEditorID;
         std::string presetSex;
+
+        [[nodiscard]] std::shared_ptr<const PreparedAssignment> ApplyTo(CatalogCandidate& candidate) &&;
     };
 
     std::filesystem::path DefaultPacksDirectory();
     std::filesystem::path DefaultChargenPresetsDirectory();
     std::filesystem::path DefaultManagerConfigPath();
 
-    RE::TESNPC* ResolveTarget(const Target& a_target, const RE::TESDataHandler* a_handler);
-    RE::TESNPC* ResolveTarget(const Target& a_target, const PluginLookupCache& a_plugins);
-
-    PreparedAssignmentMap RunScan(
-        const std::filesystem::path& a_packsRoot,
-        const std::filesystem::path& a_chargenPresetsRoot = {});
+    RE::TESNPC* ResolveTarget(const Target& target, const PluginLookupCache& plugins);
 
     ScanResult RunScanWithCatalog(
-        const std::filesystem::path& a_packsRoot,
-        const std::filesystem::path& a_chargenPresetsRoot,
-        const ManagerConfig& a_config);
+        const std::filesystem::path& packsRoot,
+        const std::filesystem::path& chargenPresetsRoot,
+        const ManagerConfig& config);
 
     // Parses and validates a single candidate on demand (e.g. when switching to a
     // previously shadowed pack live in-game, or re-resolving after a world reset).
-    // When a_cachedPreset is non-null, skips disk read/JSON parsing and only re-resolves
+    // When cachedPreset is non-null, skips disk read/JSON parsing and only re-resolves
     // engine forms in the current world. Must be called where engine form lookups are valid.
     CandidateLoadResult LoadAndResolveCandidate(
-        const Target& a_target,
-        const CatalogCandidate& a_candidate,
-        const std::filesystem::path& a_packsRoot,
-        std::shared_ptr<const AppearancePreset> a_cachedPreset = {},
-        ResolverContext* a_resolverContext = nullptr);
+        const Target& target,
+        const CatalogCandidate& candidate,
+        const std::filesystem::path& packsRoot,
+        std::shared_ptr<const AppearancePreset> cachedPreset = {},
+        ResolverContext* resolverContext = nullptr);
 }

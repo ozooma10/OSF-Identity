@@ -28,7 +28,6 @@ cxxflags=(-std=c++23 -Wall -Wextra -Werror -Isrc -isystem "$glaze_dir/include")
 echo "[verify-host] building host test suites with $cxx"
 "$cxx" "${cxxflags[@]}" \
     tools/tests/npc_appearance_config_tests.cpp \
-    src/Config/AssignmentSelection.cpp \
     src/Config/ConfigDetail.cpp \
     src/Config/PackDiscovery.cpp \
     src/Config/RuntimeFormID.cpp \
@@ -40,7 +39,6 @@ echo "[verify-host] building host test suites with $cxx"
     -o "$build_dir/npc-appearance-preset-tests"
 "$cxx" "${cxxflags[@]}" -pthread \
     tools/tests/identity_manager_tests.cpp \
-    src/Config/AssignmentSelection.cpp \
     src/Config/ConfigDetail.cpp \
     src/Config/IdentityCatalog.cpp \
     src/Config/ManagerConfig.cpp \

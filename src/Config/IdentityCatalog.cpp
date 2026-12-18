@@ -132,18 +132,22 @@ namespace Config
         return all;
     }
 
-    void RecomputeCatalogState(IdentityCatalog& a_catalog, const ManagerConfig& a_config)
+    void RecomputeCatalogState(
+        IdentityCatalog& catalog,
+        const ManagerConfig& config,
+        const std::function<void(const CatalogNpc&, CatalogCandidate&)>& prepare)
     {
-        std::ranges::sort(a_catalog.packs, [&](const CatalogPack& a_left, const CatalogPack& a_right) {
-            return a_config.ComparePacks(a_left.id, a_right.id);
-        });
+        const auto priority = [&](std::string_view left, std::string_view right) {
+            return config.ComparePacks(left, right);
+        };
+        std::ranges::sort(catalog.packs, priority, &CatalogPack::id);
 
         std::unordered_map<std::string, std::size_t> packIndexByFoldedID;
-        packIndexByFoldedID.reserve(a_catalog.packs.size());
-        for (std::size_t i = 0; i < a_catalog.packs.size(); ++i) {
-            auto& pack = a_catalog.packs[i];
+        packIndexByFoldedID.reserve(catalog.packs.size());
+        for (std::size_t i = 0; i < catalog.packs.size(); ++i) {
+            auto& pack = catalog.packs[i];
             pack.priorityIndex = i;
-            pack.enabled = !a_config.IsPackDisabled(pack.id);
+            pack.enabled = !config.IsPackDisabled(pack.id);
             pack.totalEntries = 0;
             pack.activeCount = 0;
             pack.shadowedCount = 0;
@@ -153,72 +157,51 @@ namespace Config
             packIndexByFoldedID.emplace(Util::FoldASCII(pack.id), i);
         }
 
-        for (const auto& issue : a_catalog.discoveryIssues) {
+        for (const auto& issue : catalog.discoveryIssues) {
             if (!issue.packID.empty()) {
                 if (const auto it = packIndexByFoldedID.find(Util::FoldASCII(issue.packID)); it != packIndexByFoldedID.end()) {
-                    ++a_catalog.packs[it->second].issueCount;
+                    ++catalog.packs[it->second].issueCount;
                 }
             }
         }
 
-        for (auto& npc : a_catalog.npcs) {
-            std::ranges::sort(npc.candidates, [&](const CatalogCandidate& a_left, const CatalogCandidate& a_right) {
-                return a_config.ComparePacks(a_left.packID, a_right.packID);
-            });
-
-            npc.effectiveOverride = a_config.GetNpcOverride(npc.canonicalKey);
+        for (auto& npc : catalog.npcs) {
+            std::ranges::sort(npc.candidates, priority, &CatalogCandidate::packID);
+            npc.effectiveOverride = config.GetNpcOverride(npc.canonicalKey);
             npc.activeCandidateIndex.reset();
 
-            if (!npc.targetResolved) {
-                for (auto& candidate : npc.candidates) {
-                    candidate.status = CandidateStatus::kTargetUnresolved;
-                }
-            } else if (npc.effectiveOverride.mode == NpcOverrideMode::kVanilla) {
-                for (auto& candidate : npc.candidates) {
-                    if (candidate.IsFailed()) {
-                        continue;
-                    }
-                    candidate.status = a_config.IsPackDisabled(candidate.packID)
-                        ? CandidateStatus::kDisabledByPack
-                        : CandidateStatus::kDisabledByNpc;
-                }
-            } else {
-                std::optional<std::size_t> winner;
-                if (npc.effectiveOverride.mode == NpcOverrideMode::kPack && !npc.effectiveOverride.pack.empty()) {
-                    for (std::size_t i = 0; i < npc.candidates.size(); ++i) {
-                        const auto& candidate = npc.candidates[i];
-                        if (Util::EqualsASCIIFolded(candidate.packID, npc.effectiveOverride.pack) &&
-                            !a_config.IsPackDisabled(candidate.packID) &&
-                            !candidate.IsFailed()) {
-                            winner = i;
-                            break;
-                        }
+            using enum CandidateStatus;
+            std::optional<std::size_t> pinned;
+            for (std::size_t i = 0; i < npc.candidates.size(); ++i) {
+                auto& candidate = npc.candidates[i];
+                if (!npc.targetResolved) {
+                    candidate.status = kTargetUnresolved;
+                } else if (candidate.IsFailed()) {
+                    continue;
+                } else if (config.IsPackDisabled(candidate.packID)) {
+                    candidate.status = kDisabledByPack;
+                } else if (npc.effectiveOverride.mode == NpcOverrideMode::kVanilla) {
+                    candidate.status = kDisabledByNpc;
+                } else {
+                    candidate.status = kShadowed;
+                    if (npc.effectiveOverride.mode == NpcOverrideMode::kPack &&
+                        Util::EqualsASCIIFolded(candidate.packID, npc.effectiveOverride.pack)) {
+                        pinned = i;
                     }
                 }
-                if (!winner.has_value()) {
-                    for (std::size_t i = 0; i < npc.candidates.size(); ++i) {
-                        const auto& candidate = npc.candidates[i];
-                        if (!a_config.IsPackDisabled(candidate.packID) && !candidate.IsFailed()) {
-                            winner = i;
-                            break;
-                        }
-                    }
-                }
+            }
 
-                npc.activeCandidateIndex = winner;
-                for (std::size_t i = 0; i < npc.candidates.size(); ++i) {
-                    auto& candidate = npc.candidates[i];
-                    if (candidate.IsFailed()) {
-                        continue;
-                    }
-                    if (a_config.IsPackDisabled(candidate.packID)) {
-                        candidate.status = CandidateStatus::kDisabledByPack;
-                    } else if (winner.has_value() && *winner == i) {
-                        candidate.status = CandidateStatus::kActive;
-                    } else {
-                        candidate.status = CandidateStatus::kShadowed;
-                    }
-                }
+            const auto trySelect = [&](std::size_t index) {
+                auto& candidate = npc.candidates[index];
+                if (candidate.status != kShadowed) return;
+                if (prepare) prepare(npc, candidate);
+                if (candidate.IsFailed()) return;
+                candidate.status = kActive;
+                npc.activeCandidateIndex = index;
+            };
+            if (pinned) trySelect(*pinned);
+            for (std::size_t i = 0; !npc.activeCandidateIndex && i < npc.candidates.size(); ++i) {
+                trySelect(i);
             }
 
             for (const auto& candidate : npc.candidates) {
@@ -226,7 +209,7 @@ namespace Config
                 if (it == packIndexByFoldedID.end()) {
                     continue;
                 }
-                auto& pack = a_catalog.packs[it->second];
+                auto& pack = catalog.packs[it->second];
                 ++pack.totalEntries;
                 pack.issueCount += candidate.issues.size();
                 switch (candidate.status) {
