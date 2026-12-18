@@ -78,11 +78,10 @@ namespace UI
             return "Face textures couldn't load.";
         }
 
-        std::string PackProblem(const Config::CatalogPack& a_pack)
+        std::string PackProblem(const Config::CatalogPack& pack)
         {
-            const auto count = std::max(a_pack.failedCount, a_pack.issueCount);
-            return count == 0 ? std::string{}
-                : std::format("{} {} can't load.", count, count == 1 ? "look" : "looks");
+            if (pack.failedCount == 0) return pack.issueCount ? "Check pack files." : "";
+            return std::format("{} {} can't load.", pack.failedCount, pack.failedCount == 1 ? "look" : "looks");
         }
 
         std::string SummarizeIssueValues(const Config::CatalogNpc& a_npc, const std::string_view a_code)
@@ -1020,11 +1019,8 @@ namespace UI
                         row.subtitleKind = StatusKind::kMuted;
                         row.rightTag = "Off";
                         row.rightTagKind = StatusKind::kMuted;
-                    } else if (pack.failedCount > 0 || pack.issueCount > 0) {
-                        const auto issueTotal = std::max(pack.failedCount, pack.issueCount);
-                        row.subtitle = std::format("{} {} · {} can't load",
-                            pack.activeCount, pack.activeCount == 1 ? "person" : "people",
-                            issueTotal);
+                    } else if (row.needsAttention) {
+                        row.subtitle = std::format("{} active · {}", pack.activeCount, PackProblem(pack));
                         row.subtitleKind = StatusKind::kWarning;
                         row.rightTag = std::format("#{}", pack.priorityIndex + 1);
                         row.rightTagKind = StatusKind::kWarning;

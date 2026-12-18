@@ -405,6 +405,43 @@ namespace
         EXPECT(pluginPlain.find("CustomHair.esm") != std::string::npos);
     }
 
+    void TestPackProblems()
+    {
+        UI::ManagerDataSource data;
+        auto& catalog = data.catalog;
+        catalog.packs.push_back({ .id = "Example" });
+        catalog.discoveryIssues.push_back({ .code = "invalid_reference", .packID = "Example" });
+
+        const auto checkProblem = [&](std::string_view message, std::size_t failed, std::size_t issues) {
+            Config::RecomputeCatalogState(catalog, data.config);
+            EXPECT(catalog.packs.front().failedCount == failed);
+            EXPECT(catalog.packs.front().issueCount == issues);
+            UI::ManagerViewModel vm;
+            vm.SetData(data);
+            EXPECT(vm.HandleCommand("tab", "1"));
+            const auto list = vm.BuildSnapshot();
+            EXPECT(list.attentionBanner == message);
+            EXPECT(list.rows.at(0).subtitle.ends_with(message));
+            EXPECT(vm.HandleCommand("activate"));
+            EXPECT(vm.BuildSnapshot().attentionBanner == message);
+        };
+        checkProblem("Check pack files.", 0, 1);
+
+        auto& npc = catalog.npcs.emplace_back();
+        npc.targetResolved = true;
+        auto& candidate = npc.candidates.emplace_back();
+        candidate.packID = "Example";
+        candidate.status = Config::CandidateStatus::kDependencyFailed;
+        for (const auto* slider : { "Jaw", "Nose", "Chin" }) {
+            candidate.issues.push_back({ .code = "bone_slider_not_found", .packID = "Example", .value = slider });
+        }
+        checkProblem("1 look can't load.", 1, 4);
+        catalog.discoveryIssues.clear();
+        checkProblem("1 look can't load.", 1, 3);
+        catalog.npcs.emplace_back().candidates.push_back({ .packID = "Example" });
+        checkProblem("2 looks can't load.", 2, 3);
+    }
+
     void TestManagerViewModelFlow()
     {
         Config::IdentityCatalog catalog{};
@@ -788,6 +825,7 @@ int main()
     TestFailedAppearanceChanges();
     TestUnavailableLookIsNotVanilla();
     TestFriendlyNamesAndPlainIssues();
+    TestPackProblems();
     TestManagerViewModelFlow();
     TestDetailScrollActivateAndPendingAvm();
 
