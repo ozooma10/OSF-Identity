@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -35,7 +36,9 @@ namespace Config
     class AsyncStudioPresetWriter
     {
     public:
-        explicit AsyncStudioPresetWriter(std::filesystem::path studioRoot);
+        using ErrorCallback = std::function<void(std::string_view)>;
+
+        explicit AsyncStudioPresetWriter(std::filesystem::path studioRoot, ErrorCallback onError = {});
         ~AsyncStudioPresetWriter();
 
         AsyncStudioPresetWriter(const AsyncStudioPresetWriter&) = delete;
@@ -64,6 +67,7 @@ namespace Config
 #endif
 
         std::filesystem::path m_studioRoot;
+        ErrorCallback m_onError;
         mutable std::mutex m_mutex;
         std::condition_variable m_cv;
         std::deque<Op> m_queue;

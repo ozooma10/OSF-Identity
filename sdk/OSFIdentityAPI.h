@@ -1,5 +1,5 @@
 // OSF Identity native service API.
-// Self-contained public C ABI header for external in-game editors such as CharUI Next.
+// Self-contained public C/vtable ABI header for external in-game editors such as CharUI Next.
 #pragma once
 
 #include <cstdint>
@@ -68,7 +68,7 @@ namespace OSFIdentity::API
         const char* displayName{};
         bool active{};                 // false when shadowed by another pack or disabled
     };
-    static_assert(std::is_standard_layout_v<StudioOverrideEntry>);
+    static_assert(std::is_standard_layout_v<StudioOverrideEntry> && std::is_trivially_copyable_v<StudioOverrideEntry>);
 
     // Return false to stop enumeration early. All strings are borrowed for the call only.
     using OverrideVisitorFn = bool (*)(const StudioOverrideEntry& entry, void* context) noexcept;
@@ -148,8 +148,8 @@ namespace OSFIdentity::API
         if (!fn) return nullptr;
         std::uint32_t actual{};
         auto* api = fn(version, &actual);
-        if (!api || !Supports(actual, version)) return nullptr;
         if (outVersion) *outVersion = actual;
+        if (!api || !Supports(actual, version)) return nullptr;
         return static_cast<IIdentity*>(api);
     }
 
@@ -231,3 +231,7 @@ namespace OSFIdentity::API
         std::uint32_t m_version{};
     };
 }
+
+#ifdef OSFIDENTITY_API_HAS_REX_W32
+#    undef OSFIDENTITY_API_HAS_REX_W32
+#endif

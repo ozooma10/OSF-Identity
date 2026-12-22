@@ -366,6 +366,15 @@ namespace Config
             if (it->is_directory(ec) && !ec) {
                 auto path = it->path();
                 auto name = path.filename().string();
+                if (Util::EqualsASCIIFolded(name, kStudioPackID)) {
+                    result.issues.push_back({
+                        std::move(path),
+                        0,
+                        "reserved_pack_name",
+                        "pack folder name 'CharUI Studio' is reserved for in-game Studio overrides"
+                    });
+                    continue;
+                }
                 packDirectories.push_back({ std::move(path), std::move(name), isLink });
             } else if (!ec) {
                 result.issues.push_back({ it->path(), 0, "stray_package_root_file", "files directly under the packs root are ignored; every pack must be its own folder" });

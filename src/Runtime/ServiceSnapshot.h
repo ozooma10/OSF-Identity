@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Config/IdentityCatalog.h"
+#include "Config/StudioStore.h"
 #include "OverlayPlan.h"
 
 #include <cstddef>
@@ -24,5 +25,6 @@ namespace Runtime
         bool runtimeOperational{ false };
         std::string statusBanner;
         std::shared_ptr<const Config::AsyncManagerConfigWriter> configWriter;
+        std::shared_ptr<const Config::AsyncStudioPresetWriter> studioWriter;
     };
 }

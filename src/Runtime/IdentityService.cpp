@@ -65,7 +65,11 @@ namespace Runtime
 
         m_studioWriter.reset();
         if (!m_studioDir.empty()) {
-            m_studioWriter = std::make_shared<Config::AsyncStudioPresetWriter>(m_studioDir);
+            m_studioWriter = std::make_shared<Config::AsyncStudioPresetWriter>(
+                m_studioDir,
+                [](const std::string_view err) {
+                    REX::ERROR("[StudioStore] background Studio preset I/O failed: {}", err);
+                });
         }
 
         m_initialized = true;
@@ -74,7 +78,8 @@ namespace Runtime
     bool IdentityService::IsOperational() const noexcept
     {
         const std::scoped_lock lock{ m_mutex };
-        return m_initialized && m_runtimeOperational && GetOverlayRuntime().IsArmed();
+        return m_initialized && m_runtimeOperational && GetOverlayRuntime().IsArmed() &&
+               !m_studioDir.empty() && m_studioWriter != nullptr;
     }
 
     void IdentityService::OnWorldReset() noexcept
@@ -97,6 +102,7 @@ namespace Runtime
             snap.runtimeOperational = m_runtimeOperational && GetOverlayRuntime().IsArmed();
             snap.statusBanner = m_statusBanner;
             snap.configWriter = m_writer;
+            snap.studioWriter = m_studioWriter;
         }
         GetOverlayRuntime().SnapshotLiveState(snap);
         return snap;
@@ -174,7 +180,6 @@ namespace Runtime
 
     void IdentityService::PersistConfigLocked()
     {
-        m_edited = true;
         if (m_writer) {
             m_writer->ScheduleSave(m_config);
         }
@@ -187,6 +192,7 @@ namespace Runtime
         const bool nowDisabled = !m_config.IsPackDisabled(packID);
         m_config.SetPackDisabled(packID, nowDisabled);
         EnsureWinningCandidatesPreparedLocked();
+        m_edited = true;
         PersistConfigLocked();
         return true;
     }
@@ -204,6 +210,7 @@ namespace Runtime
             return false;
         }
         EnsureWinningCandidatesPreparedLocked();
+        m_edited = true;
         PersistConfigLocked();
         return true;
     }
@@ -214,6 +221,7 @@ namespace Runtime
         if (!m_initialized) return false;
         m_config.ResetPackOrder();
         EnsureWinningCandidatesPreparedLocked();
+        m_edited = true;
         PersistConfigLocked();
         return true;
     }
@@ -257,6 +265,7 @@ namespace Runtime
 
         m_config.SetNpcOverride(npcIt->canonicalKey, override);
         EnsureWinningCandidatesPreparedLocked();
+        m_edited = true;
         PersistConfigLocked();
         return true;
     }
@@ -317,7 +326,8 @@ namespace Runtime
         const auto& runtime = GetOverlayRuntime();
         {
             const std::scoped_lock lock{ m_mutex };
-            status.operational = m_initialized && m_runtimeOperational && runtime.IsArmed();
+            status.operational = m_initialized && m_runtimeOperational && runtime.IsArmed() &&
+                                 !m_studioDir.empty() && m_studioWriter != nullptr;
             if (!status.operational || configuredBaseId == 0) {
                 return status;
             }
@@ -326,7 +336,7 @@ namespace Runtime
                 for (const auto& cand : npcIt->candidates) {
                     if (Util::EqualsASCIIFolded(cand.packID, Config::kStudioPackID)) {
                         status.hasStudioOverride = true;
-                    } else if (!cand.IsFailed()) {
+                    } else if (!cand.IsFailed() && !m_config.IsPackDisabled(cand.packID)) {
                         status.hasPackOverride = true;
                     }
                 }
@@ -336,14 +346,7 @@ namespace Runtime
             }
         }
 
-        ServiceSnapshot live;
-        runtime.SnapshotLiveState(live);
-        if (const auto stage = live.runtimeStages.find(configuredBaseId);
-            stage != live.runtimeStages.end() && stage->second == OverlayPlan::Stage::Disabled) {
-            status.failed = true;
-        } else if (live.failures.contains(configuredBaseId)) {
-            status.failed = true;
-        }
+        status.failed = runtime.IsBaseFailed(configuredBaseId);
         return status;
     }
 
@@ -411,14 +414,16 @@ namespace Runtime
             return false;
         }
 
+        const auto world = GetOverlayRuntime().WorldGeneration();
+
         const auto* handler = RE::TESDataHandler::GetSingleton();
         if (!handler) {
             errorOut = "TESDataHandler is unavailable.";
             return false;
         }
 
-        const Config::Target target{ std::string(plugin), localFormId };
         const Config::PluginLookupCache plugins{ handler };
+        const Config::Target target{ std::string(plugins.CanonicalName(plugin)), localFormId };
         auto* baseNpc = Config::ResolveTarget(target, plugins);
         if (!baseNpc) {
             errorOut = "Could not resolve target NPC base record.";
@@ -463,13 +468,21 @@ namespace Runtime
             }
             return {};
         }();
+        const auto baseFormId = baseNpc->GetFormID();
+        const auto baseEdid = [&]() -> std::string {
+            const char* edid = baseNpc->GetFormEditorID();
+            return edid ? std::string(edid) : std::string{};
+        }();
+        const bool baseFemale = baseNpc->IsFemale();
+        const bool baseUnique = baseNpc->IsUnique();
 
-        if (!studioWriter->ScheduleWrite(*studioPath, std::string(ckNpcJson))) {
-            errorOut = "Could not queue Studio preset write.";
+        // Apply to runtime BEFORE mutating catalog/config or scheduling disk writes so
+        // runtime rejections or intervening world resets leave no stale disk/catalog state.
+        if (!GetOverlayRuntime().ApplyStudioChange(world, baseFormId, liveCloneBaseId, prepared, false)) {
+            errorOut = "Could not apply Studio preset to runtime NPC.";
             return false;
         }
 
-        const auto world = GetOverlayRuntime().WorldGeneration();
         {
             const std::scoped_lock lock{ m_mutex };
             if (!m_initialized || !m_runtimeOperational) {
@@ -485,15 +498,12 @@ namespace Runtime
                     .id = std::string(Config::kStudioPackID),
                     .rootPath = studioDir
                 });
-                if (!m_config.PackPriorityRank(Config::kStudioPackID).has_value()) {
-                    m_config.packOrder.insert(m_config.packOrder.begin(), std::string(Config::kStudioPackID));
-                }
             }
             // Ensure CharUI Studio is enabled when explicitly saving from Studio.
             m_config.SetPackDisabled(Config::kStudioPackID, false);
 
             auto npcIt = std::ranges::find_if(m_catalog.npcs, [&](const Config::CatalogNpc& n) {
-                return (n.targetResolved && n.runtimeFormID == baseNpc->GetFormID()) ||
+                return (n.targetResolved && n.runtimeFormID == baseFormId) ||
                        Util::EqualsASCIIFolded(n.canonicalKey, canonicalKey);
             });
             bool addedNpc = false;
@@ -501,12 +511,12 @@ namespace Runtime
                 auto& added = m_catalog.npcs.emplace_back();
                 added.canonicalKey = canonicalKey;
                 added.target = target;
-                added.runtimeFormID = baseNpc->GetFormID();
+                added.runtimeFormID = baseFormId;
                 added.displayName = safeName;
-                if (const char* edid = baseNpc->GetFormEditorID()) added.editorID = edid;
+                added.editorID = baseEdid;
                 added.raceName = raceName;
-                added.sex = baseNpc->IsFemale() ? "Female" : "Male";
-                added.isUnique = baseNpc->IsUnique();
+                added.sex = baseFemale ? "Female" : "Male";
+                added.isUnique = baseUnique;
                 added.targetResolved = true;
                 npcIt = std::prev(m_catalog.npcs.end());
                 addedNpc = true;
@@ -537,13 +547,14 @@ namespace Runtime
             m_parsedPresetCache.insert_or_assign(key, sharedPreset);
             m_preparedCache.insert_or_assign(key, prepared);
 
-            // Guarantee the newly saved Studio look wins immediately even if the NPC had an older
-            // Vanilla/Pack pin or the user moved CharUI Studio lower in pack priority.
+            // CharUI Studio defaults to top priority unless explicitly placed lower in packOrder.
+            // Clear stale pins to kAuto when Studio already ranks #1; only pin kPack("CharUI Studio")
+            // if the user explicitly moved another pack ahead of CharUI Studio.
             const auto studioRank = m_config.PackPriorityRank(Config::kStudioPackID);
-            const bool studioIsTop = studioRank.has_value() && *studioRank == 0;
-            if (studioIsTop && npcIt->candidates.size() == 1) {
+            const bool studioIsTop = !studioRank.has_value() || *studioRank == 0;
+            if (studioIsTop) {
                 m_config.SetNpcOverride(npcIt->canonicalKey, Config::NpcOverride{ Config::NpcOverrideMode::kAuto });
-            } else if (!studioIsTop || m_config.GetNpcOverride(npcIt->canonicalKey).mode != Config::NpcOverrideMode::kAuto) {
+            } else {
                 m_config.SetNpcOverride(npcIt->canonicalKey, Config::NpcOverride{
                     Config::NpcOverrideMode::kPack, std::string(Config::kStudioPackID) });
             }
@@ -559,12 +570,10 @@ namespace Runtime
 
             EnsureWinningCandidatesPreparedLocked();
             PersistConfigLocked();
-            m_edited = false;
         }
 
-        if (!GetOverlayRuntime().ApplyStudioChange(world, baseNpc->GetFormID(), liveCloneBaseId, prepared, false)) {
-            errorOut = "Could not apply Studio preset to runtime NPC.";
-            return false;
+        if (!studioWriter->ScheduleWrite(*studioPath, std::string(ckNpcJson))) {
+            REX::ERROR("[IdentityService] failed to queue Studio preset write for {}", canonicalKey);
         }
         return true;
     }
@@ -579,13 +588,15 @@ namespace Runtime
             return false;
         }
 
+        const auto world = GetOverlayRuntime().WorldGeneration();
         const auto canonicalKey = Config::CanonicalTargetKey(plugin, localFormId);
         std::uint32_t runtimeBaseId = 0;
         std::shared_ptr<const Config::PreparedAssignment> fallback;
         std::filesystem::path fileToDelete;
         std::shared_ptr<Config::AsyncStudioPresetWriter> studioWriter;
 
-        const auto world = GetOverlayRuntime().WorldGeneration();
+        // Stage 1: compute the fallback assignment and resolve target without mutating
+        // persisted state or deleting the Studio file until runtime application succeeds.
         {
             const std::scoped_lock lock{ m_mutex };
             if (!m_initialized || !m_runtimeOperational || !GetOverlayRuntime().IsArmed()) {
@@ -599,10 +610,78 @@ namespace Runtime
             const auto npcIt = std::ranges::find_if(m_catalog.npcs, [&](const Config::CatalogNpc& n) {
                 return Util::EqualsASCIIFolded(n.canonicalKey, canonicalKey);
             });
-            if (npcIt != m_catalog.npcs.end()) {
-                if (npcIt->targetResolved) {
-                    runtimeBaseId = npcIt->runtimeFormID;
+            if (npcIt != m_catalog.npcs.end() && npcIt->targetResolved) {
+                runtimeBaseId = npcIt->runtimeFormID;
+                if (!forceVanilla) {
+                    std::optional<Config::PluginLookupCache> plugins;
+                    std::optional<Config::ResolverContext> resolver;
+                    auto tryCandidate = [&](Config::CatalogCandidate& cand) -> bool {
+                        if (Util::EqualsASCIIFolded(cand.packID, Config::kStudioPackID) ||
+                            cand.IsFailed() || m_config.IsPackDisabled(cand.packID)) {
+                            return false;
+                        }
+                        if (!resolver) {
+                            if (!m_preparedCache.contains(CacheKey(npcIt->canonicalKey, cand.packID))) {
+                                plugins.emplace(RE::TESDataHandler::GetSingleton());
+                                resolver.emplace(Config::ResolverContext{ &*plugins });
+                            }
+                        }
+                        if (!EnsureCandidatePreparedLocked(*npcIt, cand, resolver ? &*resolver : nullptr)) {
+                            return false;
+                        }
+                        const auto it = m_preparedCache.find(CacheKey(npcIt->canonicalKey, cand.packID));
+                        if (it != m_preparedCache.end() && it->second) {
+                            fallback = it->second;
+                            return true;
+                        }
+                        return false;
+                    };
+
+                    const auto prevOverride = m_config.GetNpcOverride(npcIt->canonicalKey);
+                    if (prevOverride.mode == Config::NpcOverrideMode::kPack &&
+                        !Util::EqualsASCIIFolded(prevOverride.pack, Config::kStudioPackID)) {
+                        for (auto& cand : npcIt->candidates) {
+                            if (Util::EqualsASCIIFolded(cand.packID, prevOverride.pack)) {
+                                (void)tryCandidate(cand);
+                                break;
+                            }
+                        }
+                    }
+                    if (!fallback && prevOverride.mode != Config::NpcOverrideMode::kVanilla) {
+                        for (auto& cand : npcIt->candidates) {
+                            if (tryCandidate(cand)) {
+                                break;
+                            }
+                        }
+                    }
                 }
+            }
+        }
+
+        if (runtimeBaseId == 0) {
+            if (const auto* handler = RE::TESDataHandler::GetSingleton()) {
+                const Config::PluginLookupCache plugins{ handler };
+                if (auto* npc = Config::ResolveTarget(Config::Target{ std::string(plugin), localFormId }, plugins)) {
+                    runtimeBaseId = npc->GetFormID();
+                }
+            }
+        }
+
+        if (runtimeBaseId != 0 &&
+            !GetOverlayRuntime().ApplyStudioChange(world, runtimeBaseId, liveCloneBaseId, fallback, true)) {
+            return false;
+        }
+
+        // Stage 2: commit catalog/config removal and schedule Studio file deletion.
+        {
+            const std::scoped_lock lock{ m_mutex };
+            if (!m_initialized || !m_runtimeOperational) {
+                return false;
+            }
+            const auto npcIt = std::ranges::find_if(m_catalog.npcs, [&](const Config::CatalogNpc& n) {
+                return Util::EqualsASCIIFolded(n.canonicalKey, canonicalKey);
+            });
+            if (npcIt != m_catalog.npcs.end()) {
                 const auto cacheKey = CacheKey(npcIt->canonicalKey, Config::kStudioPackID);
                 m_parsedPresetCache.erase(cacheKey);
                 m_preparedCache.erase(cacheKey);
@@ -612,18 +691,15 @@ namespace Runtime
                 });
 
                 const auto prevOverride = m_config.GetNpcOverride(npcIt->canonicalKey);
-                if (forceVanilla) {
+                if (npcIt->candidates.empty()) {
+                    // Never leave an orphaned kVanilla pin when no packs remain for this NPC.
+                    m_config.SetNpcOverride(npcIt->canonicalKey, Config::NpcOverride{ Config::NpcOverrideMode::kAuto });
+                    m_catalog.npcs.erase(npcIt);
+                } else if (forceVanilla) {
                     m_config.SetNpcOverride(npcIt->canonicalKey, Config::NpcOverride{ Config::NpcOverrideMode::kVanilla });
                 } else if (prevOverride.mode == Config::NpcOverrideMode::kPack &&
                            Util::EqualsASCIIFolded(prevOverride.pack, Config::kStudioPackID)) {
                     m_config.SetNpcOverride(npcIt->canonicalKey, Config::NpcOverride{ Config::NpcOverrideMode::kAuto });
-                }
-
-                if (npcIt->candidates.empty()) {
-                    if (!forceVanilla) {
-                        m_config.SetNpcOverride(npcIt->canonicalKey, Config::NpcOverride{ Config::NpcOverrideMode::kAuto });
-                    }
-                    m_catalog.npcs.erase(npcIt);
                 }
             }
 
@@ -636,34 +712,19 @@ namespace Runtime
                 std::erase_if(m_catalog.packs, [](const Config::CatalogPack& p) {
                     return Util::EqualsASCIIFolded(p.id, Config::kStudioPackID);
                 });
+                if (m_config.packOrder.size() == 1 &&
+                    Util::EqualsASCIIFolded(m_config.packOrder.front(), Config::kStudioPackID)) {
+                    m_config.packOrder.clear();
+                }
             }
 
             EnsureWinningCandidatesPreparedLocked();
-            if (runtimeBaseId != 0) {
-                const auto updatedIt = std::ranges::find(m_catalog.npcs, runtimeBaseId, &Config::CatalogNpc::runtimeFormID);
-                if (updatedIt != m_catalog.npcs.end()) {
-                    fallback = WinnerLocked(*updatedIt);
-                }
-            }
             PersistConfigLocked();
-            m_edited = false;
         }
 
         if (studioWriter && !fileToDelete.empty()) {
             (void)studioWriter->ScheduleDelete(fileToDelete);
         }
-
-        if (runtimeBaseId == 0) {
-            if (const auto* handler = RE::TESDataHandler::GetSingleton()) {
-                const Config::PluginLookupCache plugins{ handler };
-                if (auto* npc = Config::ResolveTarget(Config::Target{ std::string(plugin), localFormId }, plugins)) {
-                    runtimeBaseId = npc->GetFormID();
-                }
-            }
-        }
-        if (runtimeBaseId == 0) {
-            return true;
-        }
-        return GetOverlayRuntime().ApplyStudioChange(world, runtimeBaseId, liveCloneBaseId, std::move(fallback), true);
+        return true;
     }
 }

@@ -82,6 +82,9 @@ namespace Config
         if (a_code == "stray_package_root_file") {
             return "Move loose files into a named pack folder under Data/SFSE/Plugins/OSF/Identity/Packs/<PackName>/.";
         }
+        if (a_code == "reserved_pack_name") {
+            return "Rename this folder under Data/SFSE/Plugins/OSF/Identity/Packs/; 'CharUI Studio' is reserved for in-game Studio overrides.";
+        }
         if (a_code == "invalid_convention_layout") {
             return "Place presets at Packs/<PackName>/<OwningPlugin>/<LocalFormID>.<json|npc|ref>.";
         }

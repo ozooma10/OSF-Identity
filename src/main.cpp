@@ -64,11 +64,49 @@ namespace
                                     .message = "Preset could not be applied to the base NPC record at startup.",
                                     .hint = Config::DiagnosticHintForCode("startup_apply_failed")
                                 });
+                                npc.activeCandidateIndex.reset();
                                 break;
                             }
                         }
                     }
-                    Config::RecomputeCatalogState(scan.catalog, configLoad.config);
+                    // Recount pack totals without promoting unparsed/unapplied fallback candidates.
+                    for (auto& pack : scan.catalog.packs) {
+                        pack.activeCount = 0;
+                        pack.shadowedCount = 0;
+                        pack.vanillaExcludedCount = 0;
+                        pack.failedCount = 0;
+                        pack.issueCount = 0;
+                        pack.totalEntries = 0;
+                    }
+                    for (const auto& issue : scan.catalog.discoveryIssues) {
+                        if (issue.packID.empty()) continue;
+                        for (auto& pack : scan.catalog.packs) {
+                            if (Util::EqualsASCIIFolded(pack.id, issue.packID)) {
+                                ++pack.issueCount;
+                                break;
+                            }
+                        }
+                    }
+                    for (const auto& npc : scan.catalog.npcs) {
+                        for (const auto& cand : npc.candidates) {
+                            for (auto& pack : scan.catalog.packs) {
+                                if (!Util::EqualsASCIIFolded(pack.id, cand.packID)) continue;
+                                ++pack.totalEntries;
+                                pack.issueCount += cand.issues.size();
+                                switch (cand.status) {
+                                case Config::CandidateStatus::kActive: ++pack.activeCount; break;
+                                case Config::CandidateStatus::kShadowed: ++pack.shadowedCount; break;
+                                case Config::CandidateStatus::kDisabledByNpc: ++pack.vanillaExcludedCount; break;
+                                case Config::CandidateStatus::kParseFailed:
+                                case Config::CandidateStatus::kDependencyFailed:
+                                case Config::CandidateStatus::kTargetUnresolved:
+                                case Config::CandidateStatus::kApplyFailed: ++pack.failedCount; break;
+                                default: break;
+                                }
+                                break;
+                            }
+                        }
+                    }
                 }
                 set3dSource->RegisterSink(Events::ReferenceSet3dEventHandler::GetSingleton());
                 runtimeOperational = true;

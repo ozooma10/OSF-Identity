@@ -48,6 +48,11 @@ namespace Config
         explicit PluginLookupCache(const RE::TESDataHandler* a_handler);
 
         [[nodiscard]] std::optional<LoadedPlugin> Find(std::string_view a_pluginName) const noexcept;
+        [[nodiscard]] std::string_view CanonicalName(std::string_view a_pluginName) const noexcept
+        {
+            const auto it = m_plugins.find(a_pluginName);
+            return it != m_plugins.end() ? std::string_view{ it->first } : a_pluginName;
+        }
 
     private:
         std::unordered_map<std::string, LoadedPlugin, FoldedASCIIHash, FoldedASCIIEqual> m_plugins;

@@ -7,6 +7,7 @@
 #include "Util/Log.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <exception>
 #include <string>
@@ -14,6 +15,21 @@
 namespace
 {
     using namespace OSFIdentity::API;
+
+    constexpr std::uint32_t kNpcStatusV1Size =
+        static_cast<std::uint32_t>(offsetof(NpcStatus, activePack) + sizeof(NpcStatus::activePack));
+    static_assert(kNpcStatusV1Size <= sizeof(NpcStatus));
+
+    [[nodiscard]] bool OnGameDrain(const char* method) noexcept
+    {
+        const auto owner = RE::BSService::TaskQueue::GetDrainOwnerThreadID();
+        const auto current = REX::W32::GetCurrentThreadId();
+        if (owner != 0 && owner == current) {
+            return true;
+        }
+        REX::ERROR("[StudioAPI] {} called off the game drain thread (tid={} drainOwnerTid={})", method, current, owner);
+        return false;
+    }
 
     class IdentityAPIImpl final : public IIdentity
     {
@@ -29,7 +45,7 @@ namespace
 
         bool QueryNpcStatus(const std::uint32_t configuredBaseId, NpcStatus* out) noexcept override
         {
-            if (!out || out->structSize < sizeof(NpcStatus)) {
+            if (!out || out->structSize < kNpcStatusV1Size) {
                 return false;
             }
             try {
@@ -54,13 +70,19 @@ namespace
 
         bool BeginStudioEdit(const std::uint32_t configuredBaseId, const std::uint32_t liveCloneBaseId) noexcept override
         {
+            if (!OnGameDrain("BeginStudioEdit")) {
+                return false;
+            }
             return Runtime::GetOverlayRuntime().BeginStudioEdit(configuredBaseId, liveCloneBaseId);
         }
 
         void SetStudioGeneratedFace(const std::uint32_t targetBaseId, const bool desired) noexcept override
         {
+            if (!OnGameDrain("SetStudioGeneratedFace")) {
+                return;
+            }
             try {
-                if (targetBaseId == 0) return;
+                if (targetBaseId == 0 || !Runtime::GetIdentityService().IsOperational()) return;
                 auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(targetBaseId);
                 if (!npc) return;
                 const bool before = Runtime::GeneratedFaceFlags::Read(npc->actorData.actorBaseFlags.underlying());
@@ -79,6 +101,10 @@ namespace
             const char* ckNpcJson,
             const TextSink errorOut) noexcept override
         {
+            if (!OnGameDrain("CommitStudioPreset")) {
+                errorOut("CommitStudioPreset must be called on the game drain thread.");
+                return false;
+            }
             if (!plugin || !ckNpcJson) {
                 errorOut("Missing plugin name or preset JSON.");
                 return false;
@@ -107,6 +133,9 @@ namespace
             const std::uint32_t liveCloneBaseId,
             const bool forceVanilla) noexcept override
         {
+            if (!OnGameDrain("ClearStudioPreset")) {
+                return false;
+            }
             if (!plugin) {
                 return false;
             }
@@ -126,7 +155,19 @@ namespace
             const std::uint32_t liveCloneBaseId,
             const bool committed) noexcept override
         {
+            if (!OnGameDrain("EndStudioEdit")) {
+                return;
+            }
             Runtime::GetOverlayRuntime().EndStudioEdit(configuredBaseId, liveCloneBaseId, committed);
+            if (committed) {
+                try {
+                    Runtime::GetIdentityService().FlushConfig();
+                } catch (const std::exception& e) {
+                    REX::ERROR("[StudioAPI] EndStudioEdit flush failed: {}", e.what());
+                } catch (...) {
+                    REX::ERROR("[StudioAPI] EndStudioEdit flush threw unknown exception");
+                }
+            }
         }
 
         void EnumerateStudioOverrides(const OverrideVisitorFn visitor, void* context) noexcept override

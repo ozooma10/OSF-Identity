@@ -5,6 +5,7 @@
 #include "Util/String.h"
 
 #include <chrono>
+#include <cwchar>
 #include <format>
 #include <fstream>
 #include <system_error>
@@ -70,9 +71,21 @@ namespace Config
 #endif
         }
 
-        bool PathsMatch(const std::filesystem::path& left, const std::filesystem::path& right) noexcept
+        std::filesystem::path PathFromUTF8(const std::string_view text)
         {
-            return Util::EqualsASCIIFolded(left.lexically_normal().string(), right.lexically_normal().string());
+            return std::filesystem::path(
+                std::u8string_view(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+        }
+
+        bool PathsMatch(const std::filesystem::path& left, const std::filesystem::path& right)
+        {
+            const auto normLeft = left.lexically_normal();
+            const auto normRight = right.lexically_normal();
+#ifdef _WIN32
+            return ::_wcsicmp(normLeft.c_str(), normRight.c_str()) == 0;
+#else
+            return Util::EqualsASCIIFolded(normLeft.string(), normRight.string());
+#endif
         }
     }
 
@@ -84,7 +97,7 @@ namespace Config
         if (studioRoot.empty() || !Detail::IsPluginName(plugin) || localFormID == 0 || localFormID > 0x00FFFFFFu) {
             return std::nullopt;
         }
-        return studioRoot / std::filesystem::path(plugin) / std::format("{:08X}.npc", localFormID);
+        return studioRoot / PathFromUTF8(plugin) / std::format("{:08X}.npc", localFormID);
     }
 
     bool SaveStudioPresetAtomic(
@@ -165,10 +178,12 @@ namespace Config
             return false;
         }
 
-        // Remove the plugin subdirectory when it becomes empty, leaving studioRoot intact.
+        // Remove the plugin subdirectory when it becomes empty, strictly confined to direct children of studioRoot.
         if (!studioRoot.empty() && path.has_parent_path()) {
             const auto parent = path.parent_path();
-            if (!PathsMatch(parent, studioRoot)) {
+            if (parent.has_parent_path() &&
+                !PathsMatch(parent, studioRoot) &&
+                PathsMatch(parent.parent_path(), studioRoot)) {
                 std::error_code dirEc;
                 if (std::filesystem::is_empty(parent, dirEc) && !dirEc) {
                     std::filesystem::remove(parent, dirEc);
@@ -211,13 +226,25 @@ namespace Config
             error = "unknown Studio preset I/O error";
         }
 
-        const std::scoped_lock lock{ m_mutex };
-        SetErrorLocked(ok ? std::string{} : std::move(error));
+        ErrorCallback callback;
+        {
+            const std::scoped_lock lock{ m_mutex };
+            SetErrorLocked(ok ? std::string{} : error);
+            if (!ok) {
+                callback = m_onError;
+            }
+        }
+        if (callback) {
+            try {
+                callback(error);
+            } catch (...) {
+            }
+        }
     }
 
 #ifdef _WIN32
-    AsyncStudioPresetWriter::AsyncStudioPresetWriter(std::filesystem::path studioRoot)
-        : m_studioRoot(std::move(studioRoot))
+    AsyncStudioPresetWriter::AsyncStudioPresetWriter(std::filesystem::path studioRoot, ErrorCallback onError)
+        : m_studioRoot(std::move(studioRoot)), m_onError(std::move(onError))
     {
         if (!m_studioRoot.empty()) {
             m_work = ::CreateThreadpoolWork(
@@ -299,8 +326,8 @@ namespace Config
         }
     }
 #else
-    AsyncStudioPresetWriter::AsyncStudioPresetWriter(std::filesystem::path studioRoot)
-        : m_studioRoot(std::move(studioRoot))
+    AsyncStudioPresetWriter::AsyncStudioPresetWriter(std::filesystem::path studioRoot, ErrorCallback onError)
+        : m_studioRoot(std::move(studioRoot)), m_onError(std::move(onError))
     {
         if (!m_studioRoot.empty()) {
             m_worker = std::thread([this] { Run(); });

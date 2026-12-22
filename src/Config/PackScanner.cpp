@@ -160,9 +160,9 @@ namespace Config
                 if (!loaded.preset) {
                     out.failureStatus = CandidateStatus::kParseFailed;
                     for (const auto& issue : loaded.issues) {
-                        const auto issueLabel = candidate.referencedPreset.empty()
-                            ? RelativeLogPath(issue.path, normalizedRoot)
-                            : candidate.relativeLabel;
+                        const auto issueLabel = !candidate.relativeLabel.empty()
+                            ? candidate.relativeLabel
+                            : RelativeLogPath(issue.path, normalizedRoot);
                         REX::WARN("[PackScanner] preset issue: {}:{}: {} ({})", issueLabel, issue.offset, issue.code, issue.message);
                         out.issues.push_back(CatalogIssue{
                             .severity = IssueSeverity::kError,
@@ -374,6 +374,9 @@ namespace Config
                         auto& npc = npcs.emplace_back();
                         npc.canonicalKey = canonicalKey;
                         npc.target = assignment.target;
+                        if (base) {
+                            npc.target.plugin = std::string(pluginCache.CanonicalName(assignment.target.plugin));
+                        }
                         npc.displayName = SafeNpcDisplayName(base, canonicalKey);
                         if (base) {
                             npc.runtimeFormID = base->GetFormID();
@@ -435,7 +438,8 @@ namespace Config
             if (npc.effectiveOverride.mode == NpcOverrideMode::kPack &&
                 Util::EqualsASCIIFolded(npc.effectiveOverride.pack, winner.packID)) {
                 reason = "pin";
-            } else if (config.PackPriorityRank(winner.packID)) {
+            } else if (config.PackPriorityRank(winner.packID) ||
+                       Util::EqualsASCIIFolded(winner.packID, kStudioPackID)) {
                 reason = "priority";
             }
             for (const auto& candidate : npc.candidates) {

@@ -193,10 +193,18 @@ namespace Config
     {
         const auto leftRank = PackPriorityRank(left);
         const auto rightRank = PackPriorityRank(right);
-        if (leftRank.has_value() != rightRank.has_value()) {
-            return leftRank.has_value();
+        const auto tierOf = [](const std::string_view packID, const std::optional<std::size_t> rank) noexcept -> int {
+            if (!rank.has_value() && Util::EqualsASCIIFolded(packID, kStudioPackID)) {
+                return 0; // Built-in CharUI Studio defaults above Nexus packs unless explicitly reordered.
+            }
+            return rank.has_value() ? 1 : 2;
+        };
+        const int leftTier = tierOf(left, leftRank);
+        const int rightTier = tierOf(right, rightRank);
+        if (leftTier != rightTier) {
+            return leftTier < rightTier;
         }
-        if (leftRank.has_value() && *leftRank != *rightRank) {
+        if (leftTier == 1 && *leftRank != *rightRank) {
             return *leftRank < *rightRank;
         }
         return AlphabeticalPackLess(left, right);
