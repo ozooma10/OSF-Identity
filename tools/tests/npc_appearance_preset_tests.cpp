@@ -478,6 +478,16 @@ int main(const int argc, char* argv[])
 
     modified = baselineJson;
     Check(ReplaceOnce(modified, "[ 0, 0.20999999344348907, 0, 0, 0 ]",
+                      "[ -0.45, 0.20999999344348907, 0, -1, 1 ]") && Accepts(modified),
+          "signed body morph region values in [-1, 1] accepted");
+
+    modified = baselineJson;
+    Check(ReplaceOnce(modified, "[ 0, 0.20999999344348907, 0, 0, 0 ]",
+                      "[ 0, -1.25, 0, 0, 0 ]") && Rejects(modified),
+          "below-range signed body value rejected");
+
+    modified = baselineJson;
+    Check(ReplaceOnce(modified, "[ 0, 0.20999999344348907, 0, 0, 0 ]",
                       "[ 0, 1.25, 0, 0, 0 ]") && Rejects(modified),
           "out-of-range body value rejected");
 

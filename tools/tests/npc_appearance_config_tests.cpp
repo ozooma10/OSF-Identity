@@ -716,6 +716,26 @@ int main()
               HasIssue(missingPresetsDir, "referenced_preset_missing"),
           "missing Chargen/Presets directory diagnoses referenced_preset_missing");
 
+    const auto missingStudio = Config::DiscoverStudioPack(root / "no-such-studio");
+    Check(missingStudio.packs.empty() && missingStudio.issues.empty(),
+          "missing Studio directory is quiet and empty");
+
+    const auto emptyStudioRoot = root / "empty-studio";
+    std::filesystem::create_directories(emptyStudioRoot, ec);
+    const auto emptyStudio = Config::DiscoverStudioPack(emptyStudioRoot);
+    Check(emptyStudio.packs.empty() && emptyStudio.issues.empty(),
+          "empty Studio directory produces no empty pack entry");
+
+    const auto studioRoot = root / "studio";
+    Write(studioRoot / "Starfield.esm" / "00005983.npc", "{}");
+    const auto studioDiscovery = Config::DiscoverStudioPack(studioRoot);
+    const auto* studioPack = FindPack(studioDiscovery, std::string(Config::kStudioPackID));
+    Check(studioDiscovery.packs.size() == 1 && studioDiscovery.issues.empty() &&
+              studioPack && studioPack->assignments.size() == 1 &&
+              studioPack->assignments.front().target.plugin == "Starfield.esm" &&
+              studioPack->assignments.front().target.localFormID == 0x5983u,
+          "Studio directory is discovered as the built-in CharUI Studio pack");
+
     std::filesystem::remove_all(root, ec);
     std::cout << "RESULT failed=" << g_failed << '\n';
     return g_failed == 0 ? 0 : 1;

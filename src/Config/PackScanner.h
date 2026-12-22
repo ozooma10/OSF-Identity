@@ -36,13 +36,15 @@ namespace Config
     std::filesystem::path DefaultPacksDirectory();
     std::filesystem::path DefaultChargenPresetsDirectory();
     std::filesystem::path DefaultManagerConfigPath();
+    std::filesystem::path DefaultStudioDirectory();
 
     RE::TESNPC* ResolveTarget(const Target& target, const PluginLookupCache& plugins);
 
     ScanResult RunScanWithCatalog(
         const std::filesystem::path& packsRoot,
         const std::filesystem::path& chargenPresetsRoot,
-        const ManagerConfig& config);
+        const ManagerConfig& config,
+        const std::filesystem::path& studioRoot = {});
 
     // Parses and validates a single candidate on demand (e.g. when switching to a
     // previously shadowed pack live in-game, or re-resolving after a world reset).

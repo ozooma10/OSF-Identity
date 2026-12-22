@@ -44,7 +44,15 @@ namespace Config
         std::vector<ConfigIssue> issues;
     };
 
+    inline constexpr std::string_view kStudioPackID = "CharUI Studio";
+
     [[nodiscard]] DiscoveryResult DiscoverPacks(
         const std::filesystem::path& a_packsRoot,
         const std::filesystem::path& a_chargenPresetsRoot = {});
+
+    // Scans the optional user-writable CharUI Studio directory as a single built-in pack
+    // (kStudioPackID). A missing or empty directory is normal and produces no issues.
+    [[nodiscard]] DiscoveryResult DiscoverStudioPack(
+        const std::filesystem::path& studioRoot,
+        const std::filesystem::path& chargenPresetsRoot = {});
 }

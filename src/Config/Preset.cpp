@@ -362,7 +362,7 @@ namespace Config
             return result;
         }
         for (const auto value : document.BodyMorphRegionValuesA) {
-            if (!validator.Bounded(value, 0.0, 1.0, "body morph region value")) {
+            if (!validator.Bounded(value, -1.0, 1.0, "body morph region value")) {
                 return result;
             }
         }
@@ -508,7 +508,7 @@ namespace Config
         }
         if (document.BodyMorphRegionValues) {
             for (const auto value : *document.BodyMorphRegionValues) {
-                if (!validator.Bounded(value, 0.0, 1.0, "body morph region value")) {
+                if (!validator.Bounded(value, -1.0, 1.0, "body morph region value")) {
                     return result;
                 }
             }

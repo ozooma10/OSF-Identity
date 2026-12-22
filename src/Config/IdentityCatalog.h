@@ -120,6 +120,7 @@ namespace Config
     {
         std::filesystem::path packsRoot;
         std::filesystem::path chargenPresetsRoot;
+        std::filesystem::path studioRoot;
         std::vector<CatalogPack> packs;
         std::vector<CatalogNpc> npcs;
         std::vector<CatalogIssue> discoveryIssues;

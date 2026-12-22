@@ -387,4 +387,37 @@ namespace Config
 
         return result;
     }
+
+    DiscoveryResult DiscoverStudioPack(
+        const std::filesystem::path& studioRoot,
+        const std::filesystem::path& chargenPresetsRoot)
+    {
+        DiscoveryResult result;
+        if (studioRoot.empty()) {
+            return result;
+        }
+        std::error_code ec;
+        if (!std::filesystem::is_directory(studioRoot, ec) || ec) {
+            return result;
+        }
+        const bool isLink = std::filesystem::is_symlink(studioRoot, ec);
+        ec.clear();
+        const auto absRoot = studioRoot.is_absolute() ? studioRoot : std::filesystem::absolute(studioRoot, ec);
+        if (ec) {
+            result.issues.push_back({ studioRoot, 0, "pack_scan_failed", ec.message() });
+            return result;
+        }
+
+        PresetsRootState presetsRoot{ .configuredRoot = chargenPresetsRoot };
+        const DirEntry studioEntry{
+            .path = studioRoot,
+            .name = std::string(kStudioPackID),
+            .isSymlink = isLink
+        };
+        auto scanned = ScanPackDirectory(studioEntry, absRoot, false, presetsRoot);
+        if (scanned.packs.size() == 1 && scanned.packs.front().assignments.empty() && scanned.issues.empty()) {
+            return result;
+        }
+        return scanned;
+    }
 }

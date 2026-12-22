@@ -52,10 +52,19 @@ namespace Config
             return it->string();
         }
 
-        std::string AssignmentLogLabel(const Assignment& assignment, const std::filesystem::path& normalizedRoot)
+        std::string AssignmentLogLabel(
+            const Assignment& assignment,
+            const std::string_view packID,
+            const std::filesystem::path& normalizedRoot,
+            const std::filesystem::path& normalizedStudioRoot)
         {
             const auto& sourcePath = assignment.sourcePath.empty() ? assignment.presetPath : assignment.sourcePath;
-            auto label = RelativeLogPath(sourcePath, normalizedRoot);
+            std::string label;
+            if (!normalizedStudioRoot.empty() && Util::EqualsASCIIFolded(packID, kStudioPackID)) {
+                label = std::string(kStudioPackID) + "/" + RelativeLogPath(sourcePath, normalizedStudioRoot);
+            } else {
+                label = RelativeLogPath(sourcePath, normalizedRoot);
+            }
             if (!assignment.referencedPreset.empty()) {
                 label += " -> ";
                 label += assignment.referencedPreset;
@@ -247,18 +256,57 @@ namespace Config
         return {};
     }
 
+    std::filesystem::path DefaultStudioDirectory()
+    {
+        if (const auto logs = SFSE::log::log_directory(); logs && !logs->empty()) {
+            return logs->parent_path() / L"OSFIdentity" / L"Studio";
+        }
+        return {};
+    }
+
     ScanResult RunScanWithCatalog(
         const std::filesystem::path& packsRoot,
         const std::filesystem::path& chargenPresetsRoot,
-        const ManagerConfig& config)
+        const ManagerConfig& config,
+        const std::filesystem::path& studioRoot)
     {
         IDENTITY_SCOPE("startup.scan", 0);
         ScanResult scan{};
         const auto normalizedRoot = packsRoot.lexically_normal();
+        const auto normalizedStudioRoot = studioRoot.lexically_normal();
         scan.catalog.packsRoot = normalizedRoot;
         scan.catalog.chargenPresetsRoot = chargenPresetsRoot.lexically_normal();
+        scan.catalog.studioRoot = normalizedStudioRoot;
 
         auto discovery = IDENTITY_TIME("startup.discover", 0, DiscoverPacks(packsRoot, chargenPresetsRoot));
+        if (!studioRoot.empty()) {
+            auto studio = DiscoverStudioPack(studioRoot, chargenPresetsRoot);
+            for (auto& issue : studio.issues) {
+                const auto relLabel = std::string(kStudioPackID) + "/" + RelativeLogPath(issue.path, normalizedStudioRoot);
+                REX::WARN("[PackScanner] studio discovery issue: {}:{}: {} ({})", relLabel, issue.offset, issue.code, issue.message);
+                scan.catalog.discoveryIssues.push_back(CatalogIssue{
+                    .severity = IssueSeverity::kError,
+                    .code = issue.code,
+                    .packID = std::string(kStudioPackID),
+                    .targetKey = {},
+                    .npcName = {},
+                    .fileLabel = relLabel,
+                    .field = {},
+                    .value = {},
+                    .message = issue.message,
+                    .hint = DiagnosticHintForCode(issue.code)
+                });
+            }
+            for (auto& studioPack : studio.packs) {
+                // Keep user-writable CharUI Studio distinct from any identically named Data/ pack.
+                const bool exists = std::ranges::any_of(discovery.packs, [&](const Pack& existing) {
+                    return Util::EqualsASCIIFolded(existing.id, studioPack.id);
+                });
+                if (!exists) {
+                    discovery.packs.push_back(std::move(studioPack));
+                }
+            }
+        }
 
         for (const auto& issue : discovery.issues) {
             const auto relLabel = RelativeLogPath(issue.path, normalizedRoot);
@@ -344,7 +392,7 @@ namespace Config
                 candidate.packID = pack.id;
                 candidate.presetPath = assignment.presetPath;
                 candidate.sourcePath = assignment.sourcePath.empty() ? assignment.presetPath : assignment.sourcePath;
-                candidate.relativeLabel = AssignmentLogLabel(assignment, normalizedRoot);
+                candidate.relativeLabel = AssignmentLogLabel(assignment, pack.id, normalizedRoot, normalizedStudioRoot);
                 candidate.fileName = candidate.sourcePath.filename().string();
                 candidate.format = FormatLabelForAssignment(assignment);
                 candidate.referencedPreset = assignment.referencedPreset;
