@@ -238,15 +238,19 @@ function Invoke-IdentityManagerSwitch($Fixture) {
         $pin = Test-NavigationStep Details 'detail=[Sarah Morgan] subtitle=[Needs attention] problems=1'
         Assert-Test ($pin.Contains('look=[osf.identity companion smoke]') -and $pin.Contains('Uses a custom hair')) 'Failed palette pin keeps the active fallback' $pin
         $first = Test-NavigationStep Technical 'FAILED PACK|03Palette'
-        Assert-Test ($first.Contains('DETAIL|') -and $first.Contains('MissingHairColor') -and $first.Contains('MissingEyeColor') -and
-            $first.Contains('NEXT')) 'Visible first page describes only the failed palette' $first
+        Assert-Test ($first.Contains('DETAIL|') -and $first.Contains('MissingHairColor') -and $first.Contains('MissingEyeColor')) 'Visible technical details describe the failed palette' $first
         $null = Save-Capture 'technical-first'
-        $last = Test-NavigationStep Right 'FIRST'
-        $pages = $first + $last
-        Assert-Test ($pages.Contains('ACTIVE PACK|osf.identity-companion-smoke') -and $pages.Contains('LAYERS / PARTS') -and
-            !$last.Contains('FAILED PACK|')) 'Both pages expose the active fallback and last technical rows' $pages
-        $null = Save-Capture 'technical-last'
-        $null = Test-NavigationStep Right 'FAILED PACK|03Palette'
+        if ($first.Contains('NEXT')) {
+            $last = Test-NavigationStep Right 'FIRST'
+            $pages = $first + $last
+            Assert-Test ($pages.Contains('ACTIVE PACK|osf.identity-companion-smoke') -and $pages.Contains('LAYERS / PARTS') -and
+                !$last.Contains('FAILED PACK|')) 'Both pages expose the active fallback and last technical rows' $pages
+            $null = Save-Capture 'technical-last'
+            $null = Test-NavigationStep Right 'FAILED PACK|03Palette'
+        } else {
+            Assert-Test ($first.Contains('ACTIVE PACK|osf.identity-companion-smoke') -and $first.Contains('LAYERS / PARTS') -and
+                $first.Contains('RUNTIME STATE|Ready')) 'Single technical page exposes all rows without pagination' $first
+        }
         $null = Test-NavigationStep Back 'row=[Sarah Morgan]'
     }
     Close-Portrait
