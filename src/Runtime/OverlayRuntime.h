@@ -48,6 +48,7 @@ namespace Runtime
         void RequestLiveReconcile(std::uint64_t world, std::expected<AssignmentMap, std::uint32_t> desired);
         [[nodiscard]] bool NeedsReconcile() const;
         [[nodiscard]] bool HasLiveAppearance(std::uint32_t id) const;
+        [[nodiscard]] bool IsBaseFailed(std::uint32_t id) const;
         void SnapshotLiveState(ServiceSnapshot& snapshot) const;
         // Must be called on the game thread (e.g. during menu tick/call).
         [[nodiscard]] std::unordered_set<std::uint32_t> SnapshotNearbyConfiguredBases() const;
@@ -62,8 +63,11 @@ namespace Runtime
         void PumpPendingBases();
         void RunLiveReconcile(std::uint64_t world) noexcept;
         void ClearRetiredState(bool textures);
-        void RefreshActors(std::uint64_t world, const AssignmentMap& changes);
-        void RestoreClones(const AssignmentMap& changes);
+        void RefreshActors(
+            std::uint64_t world,
+            const AssignmentMap& changes,
+            const std::unordered_set<std::uint32_t>& unrestoredClones);
+        [[nodiscard]] std::unordered_set<std::uint32_t> RestoreClones(const AssignmentMap& changes);
         void Run(const Step& step) noexcept;
         Result Execute(Step& step, FaceTextureComposite*& output,
             std::shared_ptr<const Config::PreparedAssignment>& prepared, std::uintptr_t& replacement);
@@ -102,7 +106,7 @@ namespace Runtime
         std::optional<AssignmentMap> m_pendingReconcile;
         bool m_reconcileInFlight{ false };
         bool m_managerSuspended{ false };
-        bool m_studioSuspended{ false };
+        std::uint32_t m_studioSessionDepth{ 0 };
         bool m_clearRetainedTextures{ false };
         bool m_clearVanillaSnapshots{ false };
         bool m_clearCloneSnapshots{ false };

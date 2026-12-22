@@ -68,5 +68,27 @@ namespace Runtime
             const Frame frameDelta = static_cast<Frame>(*currentWriteFrame - *writeFrame);
             return cursorDelta < kHalfPositionRange && frameDelta > 0 && frameDelta < kHalfFrameRange;
         }
+
+        // Polls whether this ticket has committed and guards against a delayed-consume
+        // frame: if writeFrame already advanced while the packet was still unconsumed,
+        // rebase writeFrame to currentWriteFrame so a later frame's consumption must
+        // also observe its own StorageTable commit.
+        [[nodiscard]] constexpr bool PollCommitted(
+            const Position consumed,
+            const std::optional<Frame> currentWriteFrame) noexcept
+        {
+            if (!Valid() || consumed >= kInvalidPosition || !currentWriteFrame) {
+                return false;
+            }
+            const Position cursorDelta = (consumed - end) & kPositionMask;
+            const Frame frameDelta = static_cast<Frame>(*currentWriteFrame - *writeFrame);
+            if (cursorDelta >= kHalfPositionRange) {
+                if (frameDelta > 0 && frameDelta < kHalfFrameRange) {
+                    writeFrame = *currentWriteFrame;
+                }
+                return false;
+            }
+            return frameDelta > 0 && frameDelta < kHalfFrameRange;
+        }
     };
 }

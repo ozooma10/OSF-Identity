@@ -27,6 +27,8 @@ namespace Runtime
         // reset, or disabled slots so a later Submit() cannot overwrite
         // CustomizationLayerConstants in the same uncommitted StorageTable frame.
         std::optional<PublicationTicket> g_pendingPublication;
+        std::uint64_t g_pendingPublicationId{ 0 };
+        std::uint64_t g_nextPublicationId{ 0 };
 
         // Proven on Starfield 1.16.244.0 (candidate for upstream CommonLibSF forge):
         //   REL::ID(937240) -> 0x145FC2DA0 (double-indirected AppWriterSchedule**).
@@ -109,7 +111,7 @@ namespace Runtime
                 ticket = PublicationTicket::Fence(
                     RE::CreationRenderer::ReadPublishedCursor(), ReadStorageTableWriteFrame());
             }
-            return ticket.Committed(RE::CreationRenderer::ReadConsumedCursor(), ReadStorageTableWriteFrame());
+            return ticket.PollCommitted(RE::CreationRenderer::ReadConsumedCursor(), ReadStorageTableWriteFrame());
         }
 
         [[nodiscard]] bool IsPendingPublicationCommitted() noexcept
@@ -121,6 +123,7 @@ namespace Runtime
                 return false;
             }
             g_pendingPublication.reset();
+            g_pendingPublicationId = 0;
             return true;
         }
     }
@@ -129,6 +132,7 @@ namespace Runtime
     {
         RE::BSFaceGenUtils::FaceTextureCompositeOutput output{};
         PublicationTicket update;
+        std::uint64_t publicationId{ 0 };
         Textures targets{};
     };
 
@@ -205,8 +209,10 @@ namespace Runtime
         composite->output.Finalize();
         const auto after = RE::CreationRenderer::ReadPublishedCursor();
         const auto writeFrame = ReadStorageTableWriteFrame();
+        composite->publicationId = ++g_nextPublicationId;
         composite->update = PublicationTicket::Capture(before, after, writeFrame);
         g_pendingPublication = composite->update;
+        g_pendingPublicationId = composite->publicationId;
         if (!composite->update.Valid()) {
             REX::WARN("[FaceTextureCompositor] finalization ticket invalid (before={} after={} hasFrame={}), waiting for all published work",
                 before, after, writeFrame.has_value());
@@ -220,11 +226,18 @@ namespace Runtime
         if (!composite) {
             return false;
         }
-        if (!IsCommitted(composite->update)) {
-            return false;
+        const bool committed = IsCommitted(composite->update);
+        if (g_pendingPublication && g_pendingPublicationId == composite->publicationId) {
+            if (committed) {
+                g_pendingPublication.reset();
+                g_pendingPublicationId = 0;
+            } else {
+                // Keep the global gate synchronized if Fence() or PollCommitted() updated the ticket.
+                *g_pendingPublication = composite->update;
+            }
         }
-        if (g_pendingPublication && *g_pendingPublication == composite->update) {
-            g_pendingPublication.reset();
+        if (!committed) {
+            return false;
         }
         return RE::BSFaceGenUtils::IsFaceTexturePublicationIdle();
     }

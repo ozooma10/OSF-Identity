@@ -178,18 +178,78 @@ namespace Runtime
                 }
             }
 
+            // Mirror NPCPresetApplicator's extraParts-aware strategy so linked anatomy
+            // (e.g. Tongue, Eye Tears, paired hair parts) is applied through its parent
+            // rather than directly overwriting a sibling slot.
+            std::vector<RE::BGSHeadPart*> desiredExtraParts;
+            desiredExtraParts.reserve(8);
+            auto collectExtras = [&](auto& self, RE::BGSHeadPart* parent, const std::size_t depth) -> void {
+                if (!parent || depth >= 8) {
+                    return;
+                }
+                for (auto* extra : parent->extraParts) {
+                    if (!extra) {
+                        continue;
+                    }
+                    if (std::ranges::find(desiredExtraParts, extra) == desiredExtraParts.end()) {
+                        desiredExtraParts.push_back(extra);
+                        self(self, extra, depth + 1);
+                    }
+                }
+            };
+            for (auto* part : desiredParts) {
+                collectExtras(collectExtras, part, 0);
+            }
+
             std::vector<RE::BGSHeadPart*> currentParts;
             {
                 auto headParts = target.headParts.Lock();
                 currentParts.assign((*headParts).begin(), (*headParts).end());
             }
+            std::size_t keptCount = 0;
             for (auto* part : currentParts) {
                 if (!part) {
                     continue;
                 }
-                if (std::ranges::find(desiredParts, part) == desiredParts.end()) {
+                if (std::ranges::find(desiredParts, part) != desiredParts.end() ||
+                    std::ranges::find(desiredExtraParts, part) != desiredExtraParts.end()) {
+                    currentParts[keptCount++] = part;
+                } else {
                     target.RemoveHeadPart(part, false);
                 }
+            }
+            currentParts.resize(keptCount);
+
+            auto hasAllExtras = [&](auto& self, const RE::BGSHeadPart* parent, const std::size_t depth) -> bool {
+                if (!parent || depth >= 8) {
+                    return true;
+                }
+                for (auto* extra : parent->extraParts) {
+                    if (!extra) {
+                        continue;
+                    }
+                    if (std::ranges::find(currentParts, extra) == currentParts.end()) {
+                        return false;
+                    }
+                    if (!self(self, extra, depth + 1)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+
+            for (auto* part : desiredParts) {
+                if (std::ranges::find(desiredExtraParts, part) != desiredExtraParts.end()) {
+                    continue;
+                }
+                if (std::ranges::find(currentParts, part) == currentParts.end() ||
+                    !hasAllExtras(hasAllExtras, part, 0)) {
+                    target.ChangeHeadPart(part);
+                }
+            }
+            {
+                auto headParts = target.headParts.Lock();
+                currentParts.assign((*headParts).begin(), (*headParts).end());
             }
             for (auto* part : desiredParts) {
                 if (std::ranges::find(currentParts, part) == currentParts.end()) {
@@ -198,12 +258,12 @@ namespace Runtime
             }
 
             target.skinToneIndex = snapshot.skinToneIndex;
-            target.teeth = RE::BSFixedString{ snapshot.teeth.c_str() };
-            target.jewelryColor = RE::BSFixedString{ snapshot.jewelryColor.c_str() };
-            target.eyeColor = RE::BSFixedString{ snapshot.eyeColor.c_str() };
-            target.hairColor = RE::BSFixedString{ snapshot.hairColor.c_str() };
-            target.facialColor = RE::BSFixedString{ snapshot.facialColor.c_str() };
-            target.eyebrowColor = RE::BSFixedString{ snapshot.eyebrowColor.c_str() };
+            target.teeth = snapshot.teeth;
+            target.jewelryColor = snapshot.jewelryColor;
+            target.eyeColor = snapshot.eyeColor;
+            target.hairColor = snapshot.hairColor;
+            target.facialColor = snapshot.facialColor;
+            target.eyebrowColor = snapshot.eyebrowColor;
 
             std::vector<RE::BSFixedString> existingCategories;
             existingCategories.reserve(target.tintAVMData.size());

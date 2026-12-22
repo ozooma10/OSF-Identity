@@ -72,9 +72,9 @@ namespace Runtime
         void Add(ID id, std::uintptr_t token, std::size_t layerCount)
         {
             auto& slot = slots[id];
+            slot = Slot{};
             slot.token = token;
             slot.layers = layerCount;
-            slot.composeRetries = 0;
             slot.stage = layerCount ? Stage::Dormant : Stage::Ready;
         }
 
@@ -196,6 +196,9 @@ namespace Runtime
                     if (slot.started != Clock::time_point{}) {
                         slot.started += paused;
                     }
+                    if (slot.submitNextTry != Clock::time_point{}) {
+                        slot.submitNextTry += paused;
+                    }
                     for (auto& req : slot.waiting) {
                         if (req.started != Clock::time_point{}) req.started += paused;
                         if (req.firstSeen != Clock::time_point{}) req.firstSeen += paused;
@@ -242,18 +245,30 @@ namespace Runtime
             if (bindOnly && (!new3D || !slot.layers)) return false;
             if (inFlight && checking == actor) {
                 // A new 3D event can race the unloaded check. Remember it
-                // only until that check finishes. Self-refreshes coalesce.
+                // only until that check finishes. Self-refreshes coalesce, while
+                // an explicit forceRefresh requests a fresh pass after completion.
                 observedAgain = true;
+                if (forceRefresh) observedForceRefresh = true;
                 return false;
             }
-            for (const auto& pending : slot.waiting) {
-                if (pending.actor == actor) return false;
+            for (auto& pending : slot.waiting) {
+                if (pending.actor == actor) {
+                    if (forceRefresh && pending.bindMaterial) {
+                        pending.bindMaterial = false;
+                        pending.previousFace = 0;
+                        pending.firstSeen = {};
+                        pending.nextSample = {};
+                        pending.started = Clock::now();
+                        return true;
+                    }
+                    return false;
+                }
             }
             slot.waiting.push_back({ actor, 0, bindOnly, 0, Clock::now() });
             if (slot.stage == Stage::Dormant) {
                 slot.stage = slot.token ? Stage::Submit : Stage::Rebind;
                 Enqueue(actor.configured, slot);
-            } else if (slot.waiting.size() == 1 && slot.stage != Stage::Rebind)
+            } else if (slot.stage == Stage::Ready && slot.waiting.size() == 1)
                 Enqueue(actor.configured, slot);
             return true;
         }
@@ -282,6 +297,7 @@ namespace Runtime
                     slot.next = 0;
                     slot.composeRetries = 0;
                     slot.started = {};
+                    slot.submitNextTry = {};
                     slot.waiting.clear();
                     // A reset can replace the entire form table, even if the
                     // allocator reuses addresses. Re-resolve every template.
@@ -320,13 +336,18 @@ namespace Runtime
         bool HasPendingRebinds() const noexcept { return rebind.head != 0; }
 
         // Earliest time the pump should post work. Returns epoch when work is
-        // ready now, or the earliest bindMaterial sample time when only settling
-        // actors remain.
+        // ready now, or the earliest nextSample / submitNextTry when only
+        // throttled material settles or blocked submissions remain.
         Clock::time_point NextDispatchTime(Clock::time_point now) const noexcept
         {
             if (!Dispatchable()) return Clock::time_point::max();
-            if (active || rebind.head || submit.head) return Clock::time_point{};
+            if (active || rebind.head) return Clock::time_point{};
             auto earliest = Clock::time_point::max();
+            if (submit.head) {
+                const auto submitAt = slots.at(submit.head).submitNextTry;
+                if (submitAt <= now) return Clock::time_point{};
+                earliest = submitAt;
+            }
             for (ID id = ready.head; id; id = slots.at(id).next) {
                 for (const auto& req : slots.at(id).waiting) {
                     if (!req.bindMaterial || req.nextSample <= now) return Clock::time_point{};
@@ -356,7 +377,8 @@ namespace Runtime
                 return {};
             }
             if (result != Result::Applied && result != Result::Ready) return {};
-            if (result == Result::Ready && submit.head && !rebind.head && completed + 1 < maxBatch)
+            if (result == Result::Ready && submit.head && !rebind.head && completed + 1 < maxBatch &&
+                (now == Clock::time_point::max() || slots.at(submit.head).submitNextTry <= now))
                 return Reserve(submit.head);
             return TakeReady(now);
         }
@@ -369,13 +391,15 @@ namespace Runtime
         std::optional<Step> TakeReady(Clock::time_point now)
         {
             if (loading || menuSuspended || inFlight) return {};
+            const bool submitDue = submit.head &&
+                (now == Clock::time_point::max() || slots.at(submit.head).submitNextTry <= now);
             // A slow compositor must not delay actors whose textures are ready.
             // Alternate with polling so a stream of spawns cannot starve it.
             ID id = active ? active : rebind.head;
-            if (!rebind.head && (!servedReady || (!active && !submit.head))) {
+            if (!rebind.head && (!servedReady || (!active && !submitDue))) {
                 if (const ID due = FindDueReady(now)) id = due;
             }
-            if (!id) id = submit.head;
+            if (!id && submitDue) id = submit.head;
             if (!id) return {};
             return Reserve(id);
         }
@@ -396,10 +420,17 @@ namespace Runtime
             auto& slot = slots.at(step.id);
             inFlight = 0;
             inFlightID = 0;
+            const bool rerunForced = step.stage == Stage::Ready && observedForceRefresh;
+            observedForceRefresh = false;
             switch (result) {
             case Result::Wait:
-                if (step.stage == Stage::Submit && slot.started == Clock::time_point{}) slot.started = now;
-                if (step.bindMaterial) {
+                if (step.stage == Stage::Submit) {
+                    if (slot.started == Clock::time_point{}) slot.started = now;
+                    slot.submitNextTry = now + std::chrono::milliseconds(50);
+                }
+                if (rerunForced) {
+                    slot.waiting.front() = Request{ step.actor, 0, false, 0, now };
+                } else if (step.bindMaterial) {
                     if (now >= step.nextSample) {
                         slot.waiting.front().nextSample = now + std::chrono::milliseconds(50);
                     }
@@ -409,6 +440,7 @@ namespace Runtime
             case Result::Submitted:
                 slot.stage = Stage::Compose;
                 slot.started = now;
+                slot.submitNextTry = {};
                 active = step.id;
                 break;
             case Result::Finalized:
@@ -418,6 +450,7 @@ namespace Runtime
             case Result::Ready:
                 slot.stage = Stage::Ready;
                 slot.composeRetries = 0;
+                slot.submitNextTry = {};
                 if (step.stage == Stage::Rebind && !step.configuredToken) {
                     slot.token = replacement;
                     if (!replacement) {
@@ -431,28 +464,42 @@ namespace Runtime
                 break;
             case Result::Disable:
                 slot.stage = Stage::Disabled;
+                slot.submitNextTry = {};
                 slot.waiting.clear();
                 if (active == step.id) active = 0;
                 break;
             case Result::Unloaded:
                 // An unloaded actor is still eligible on its next 3D event.
-                if (!observedAgain) slot.waiting.pop_front();
+                if (rerunForced) {
+                    slot.waiting.front() = Request{ step.actor, 0, false, 0, now };
+                } else if (!observedAgain) {
+                    slot.waiting.pop_front();
+                }
                 break;
             case Result::Refreshed:
-                slot.waiting.front().bindMaterial = true;
-                slot.waiting.front().started = now;
-                RotateWaitingFront(slot);
+                if (rerunForced) {
+                    slot.waiting.front() = Request{ step.actor, 0, false, 0, now };
+                } else {
+                    slot.waiting.front().bindMaterial = true;
+                    slot.waiting.front().started = now;
+                    RotateWaitingFront(slot);
+                }
                 break;
             case Result::Settling:
-                slot.waiting.front().previousFace = step.previousFace;
-                slot.waiting.front().firstSeen = now;
-                slot.waiting.front().nextSample = now + std::chrono::milliseconds(50);
-                RotateWaitingFront(slot);
+                if (rerunForced) {
+                    slot.waiting.front() = Request{ step.actor, 0, false, 0, now };
+                } else {
+                    slot.waiting.front().previousFace = step.previousFace;
+                    slot.waiting.front().firstSeen = now;
+                    slot.waiting.front().nextSample = now + std::chrono::milliseconds(50);
+                    RotateWaitingFront(slot);
+                }
                 break;
             case Result::Retry:
                 if (step.stage == Stage::Compose || step.stage == Stage::Publish) {
                     if (active == step.id) active = 0;
                     slot.started = {};
+                    slot.submitNextTry = {};
                     if (++slot.composeRetries < maxAttempts) {
                         slot.stage = Stage::Submit;
                     } else {
@@ -466,6 +513,10 @@ namespace Runtime
                 [[fallthrough]];
             case Result::Rejected:
             case Result::Applied:
+                if (result == Result::Applied && rerunForced) {
+                    slot.waiting.front() = Request{ step.actor, 0, false, 0, now };
+                    break;
+                }
                 finished.insert_or_assign(step.actor.ref, Receipt{ step.actor, result });
                 slot.waiting.pop_front();
                 break;
@@ -538,10 +589,11 @@ namespace Runtime
             inFlightID = id;
             checking = step.actor;
             observedAgain = false;
+            observedForceRefresh = false;
             return step;
         }
 
-        void Cancel() noexcept { ++generation; inFlight = 0; inFlightID = 0; }
+        void Cancel() noexcept { ++generation; inFlight = 0; inFlightID = 0; observedForceRefresh = false; }
         struct Request
         {
             Binding actor;
@@ -561,6 +613,7 @@ namespace Runtime
             std::size_t layers{};
             std::deque<Request> waiting;
             Clock::time_point started{};
+            Clock::time_point submitNextTry{};
             unsigned composeRetries{};
         };
 
@@ -683,6 +736,6 @@ namespace Runtime
         std::uint64_t sequence{}, inFlight{}, generation{};
         ID active{}, inFlightID{};
         Clock::time_point suspendedAt{};
-        bool observedAgain{}, servedReady{}, loading{}, menuSuspended{};
+        bool observedAgain{}, observedForceRefresh{}, servedReady{}, loading{}, menuSuspended{};
     };
 }

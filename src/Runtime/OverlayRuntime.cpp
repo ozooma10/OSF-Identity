@@ -7,8 +7,8 @@
 #include "FaceTextureCompositor.h"
 #include "FaceSaveGuard.h"
 #include "GeneratedFaceFlags.h"
-#include "IdentityService.h"
 #include "NPCPresetApplicator.h"
+#include "ServiceSnapshot.h"
 
 #include <REX/TScopeExit.h>
 #include <Util/NativeMainThreadQueue.h>
@@ -183,7 +183,7 @@ namespace Runtime
         const auto now = OverlayPlan::Clock::now();
         const std::scoped_lock lock{ m_stateMutex };
         m_managerSuspended = suspended;
-        m_plan.SetMenuSuspended(m_managerSuspended || m_studioSuspended, now);
+        m_plan.SetMenuSuspended(m_managerSuspended || m_studioSessionDepth > 0, now);
         m_generation.store(m_plan.Generation(), std::memory_order_release);
         UpdatePumpSchedule(now);
     }
@@ -192,28 +192,41 @@ namespace Runtime
     {
         try {
             const std::scoped_lock write{ m_writeMutex };
+            if (configuredBaseId == 0) {
+                return false;
+            }
             {
                 const std::scoped_lock lock{ m_stateMutex };
-                if (!IsArmed() || m_plan.Loading() || FaceSaveInProgress()) {
+                if (!IsArmed() || m_plan.Loading() || FaceSaveInProgress() ||
+                    m_managerSuspended || m_plan.Blocked(configuredBaseId)) {
                     return false;
                 }
                 const auto now = OverlayPlan::Clock::now();
-                m_studioSuspended = true;
+                ++m_studioSessionDepth;
                 m_plan.SetMenuSuspended(true, now);
                 m_generation.store(m_plan.Generation(), std::memory_order_release);
                 UpdatePumpSchedule(now);
             }
 
+            bool committed = false;
+            const REX::TScopeExit rollback{ [this, &committed]() noexcept {
+                if (committed) {
+                    return;
+                }
+                const auto now = OverlayPlan::Clock::now();
+                const std::scoped_lock lock{ m_stateMutex };
+                if (m_studioSessionDepth > 0) {
+                    --m_studioSessionDepth;
+                }
+                m_plan.SetMenuSuspended(m_managerSuspended || m_studioSessionDepth > 0, now);
+                m_generation.store(m_plan.Generation(), std::memory_order_release);
+                UpdatePumpSchedule(now);
+            } };
+
             ClearRetiredState(false);
 
             auto* configured = RE::TESForm::LookupByID<RE::TESNPC>(configuredBaseId);
             if (!configured) {
-                const auto now = OverlayPlan::Clock::now();
-                const std::scoped_lock lock{ m_stateMutex };
-                m_studioSuspended = false;
-                m_plan.SetMenuSuspended(m_managerSuspended, now);
-                m_generation.store(m_plan.Generation(), std::memory_order_release);
-                UpdatePumpSchedule(now);
                 return false;
             }
 
@@ -222,26 +235,38 @@ namespace Runtime
                 VanillaAppearanceSnapshot original;
                 if (!CaptureVanillaAppearance(*configured, original)) {
                     REX::WARN("[OverlayRuntime] failed to capture vanilla snapshot for studio base=0x{:08X}", configuredBaseId);
-                } else {
-                    m_vanillaSnapshots.emplace(configuredBaseId, std::move(original));
+                    return false;
                 }
+                m_vanillaSnapshots.emplace(configuredBaseId, std::move(original));
+            } else if (it->second.npcToken != Token(configured)) {
+                REX::WARN("[OverlayRuntime] vanilla snapshot token mismatch for studio base=0x{:08X}", configuredBaseId);
+                return false;
             }
 
             if (liveCloneBaseId != 0 && liveCloneBaseId != configuredBaseId) {
-                if (auto* clone = RE::TESForm::LookupByID<RE::TESNPC>(liveCloneBaseId); clone && clone->IsCreated()) {
-                    if (!m_cloneVanillaSnapshots.contains(liveCloneBaseId)) {
-                        VanillaAppearanceSnapshot cloneOriginal;
-                        if (!CaptureVanillaAppearance(*clone, cloneOriginal)) {
-                            REX::WARN("[OverlayRuntime] failed to capture vanilla snapshot for studio clone=0x{:08X}", liveCloneBaseId);
-                        } else {
-                            m_cloneVanillaSnapshots.emplace(
-                                liveCloneBaseId,
-                                CloneVanillaEntry{ configuredBaseId, std::move(cloneOriginal), false });
-                        }
+                auto* clone = RE::TESForm::LookupByID<RE::TESNPC>(liveCloneBaseId);
+                if (!clone || !clone->IsCreated()) {
+                    return false;
+                }
+                if (const auto cloneIt = m_cloneVanillaSnapshots.find(liveCloneBaseId);
+                    cloneIt == m_cloneVanillaSnapshots.end()) {
+                    VanillaAppearanceSnapshot cloneOriginal;
+                    if (!CaptureVanillaAppearance(*clone, cloneOriginal)) {
+                        REX::WARN("[OverlayRuntime] failed to capture vanilla snapshot for studio clone=0x{:08X}", liveCloneBaseId);
+                        return false;
                     }
+                    m_cloneVanillaSnapshots.emplace(
+                        liveCloneBaseId,
+                        CloneVanillaEntry{ configuredBaseId, std::move(cloneOriginal), false });
+                } else if (cloneIt->second.incomplete ||
+                           cloneIt->second.configuredBaseFormID != configuredBaseId ||
+                           cloneIt->second.snapshot.npcToken != Token(clone)) {
+                    REX::WARN("[OverlayRuntime] clone snapshot mismatch or incomplete for studio clone=0x{:08X}", liveCloneBaseId);
+                    return false;
                 }
             }
 
+            committed = true;
             return true;
         } catch (const std::exception& e) {
             REX::ERROR("[OverlayRuntime] BeginStudioEdit failed for base=0x{:08X}: {}", configuredBaseId, e.what());
@@ -260,11 +285,15 @@ namespace Runtime
     {
         try {
             std::unique_lock write{ m_writeMutex };
+            bool hadLiveBase = false;
             {
+                const std::shared_lock assignLock{ m_assignmentsMutex };
                 const std::scoped_lock lock{ m_stateMutex };
-                if (!IsArmed() || world != WorldGeneration() || m_plan.Loading() || FaceSaveInProgress()) {
+                if (!IsArmed() || world != WorldGeneration() || m_plan.Loading() ||
+                    FaceSaveInProgress() || m_plan.Blocked(configuredBaseId)) {
                     return false;
                 }
+                hadLiveBase = m_assignments.contains(configuredBaseId) || m_previews.contains(configuredBaseId);
             }
 
             ClearRetiredState(true);
@@ -274,13 +303,17 @@ namespace Runtime
                 return false;
             }
 
-            const auto writeResult = WriteBase(*configured, next.get());
-            if (!writeResult) {
-                const std::scoped_lock lock{ m_stateMutex };
-                if (m_plan.FailChange(configuredBaseId, writeResult.error(), false)) m_output = nullptr;
-                REX::ERROR("[OverlayRuntime] Studio change failed for base=0x{:08X} error={}",
-                    configuredBaseId, std::to_underlying(writeResult.error()));
-                return false;
+            // Clearing an inactive/disabled/already-vanilla Studio override requires no base restore.
+            const bool alreadyVanilla = !next && !hadLiveBase && !m_vanillaSnapshots.contains(configuredBaseId);
+            if (!alreadyVanilla) {
+                const auto writeResult = WriteBase(*configured, next.get());
+                if (!writeResult) {
+                    const std::scoped_lock lock{ m_stateMutex };
+                    if (m_plan.FailChange(configuredBaseId, writeResult.error(), false)) m_output = nullptr;
+                    REX::ERROR("[OverlayRuntime] Studio change failed for base=0x{:08X} error={}",
+                        configuredBaseId, std::to_underlying(writeResult.error()));
+                    return false;
+                }
             }
 
             const std::size_t layers = next ? next->dependencies.avmLayers.size() : 0u;
@@ -304,11 +337,33 @@ namespace Runtime
 
             AssignmentMap singleChange;
             singleChange.emplace(configuredBaseId, next);
+            std::unordered_set<std::uint32_t> unrestoredClones;
+            bool cloneUpdated = false;
             if (!next) {
-                RestoreClones(singleChange);
+                unrestoredClones = RestoreClones(singleChange);
             } else if (refreshLiveNow && liveCloneBaseId != 0 && liveCloneBaseId != configuredBaseId) {
                 if (auto* clone = RE::TESForm::LookupByID<RE::TESNPC>(liveCloneBaseId); clone && clone->IsCreated()) {
-                    (void)ApplyPresetToNPC(*clone, *next, configured);
+                    auto saved = m_cloneVanillaSnapshots.find(liveCloneBaseId);
+                    if (saved == m_cloneVanillaSnapshots.end()) {
+                        VanillaAppearanceSnapshot original;
+                        if (CaptureVanillaAppearance(*clone, original)) {
+                            saved = m_cloneVanillaSnapshots.emplace(
+                                liveCloneBaseId, CloneVanillaEntry{ configuredBaseId, std::move(original), false }).first;
+                        }
+                    }
+                    if (saved != m_cloneVanillaSnapshots.end() &&
+                        !saved->second.incomplete &&
+                        saved->second.configuredBaseFormID == configuredBaseId &&
+                        saved->second.snapshot.npcToken == Token(clone)) {
+                        const auto cloneRes = ApplyPresetToNPC(*clone, *next, configured);
+                        if (cloneRes) {
+                            cloneUpdated = true;
+                        } else if (cloneRes.error() == AppearanceError::kIncomplete) {
+                            saved->second.incomplete = true;
+                            const std::scoped_lock lock{ m_stateMutex };
+                            m_plan.FailChange(configuredBaseId, AppearanceError::kCloneRestore, false);
+                        }
+                    }
                 }
             }
             if (refreshLiveNow && next && !next->dependencies.avmLayers.empty()) {
@@ -334,11 +389,11 @@ namespace Runtime
                     if (!owner || (created && owner == base) || owner->GetFormID() != configuredBaseId) continue;
 
                     if (!next) {
-                        if (refreshLiveNow && (!created || !m_cloneVanillaSnapshots.contains(base->GetFormID()))) {
+                        if (refreshLiveNow && !alreadyVanilla && (!created || !unrestoredClones.contains(base->GetFormID()))) {
                             actor->RefreshAppearance(false, 0x08, false);
                         }
                     } else {
-                        if (refreshLiveNow) {
+                        if (refreshLiveNow && (!created || (cloneUpdated && base->GetFormID() == liveCloneBaseId))) {
                             actor->RefreshAppearance(false, 0x08, false);
                         }
                         const OverlayPlan::Binding binding{
@@ -374,22 +429,21 @@ namespace Runtime
             const auto world = WorldGeneration();
             bool needRebind = false;
             {
-                const std::scoped_lock write{ m_writeMutex };
                 const std::shared_lock assignLock{ m_assignmentsMutex };
-                const auto now = OverlayPlan::Clock::now();
                 const std::scoped_lock lock{ m_stateMutex };
-                m_studioSuspended = false;
-                m_plan.SetMenuSuspended(m_managerSuspended, now);
-                m_generation.store(m_plan.Generation(), std::memory_order_release);
+                if (m_studioSessionDepth == 0) {
+                    return;
+                }
                 if (!committed && configuredBaseId != 0) {
                     if (const auto it = m_assignments.find(configuredBaseId);
                         it != m_assignments.end() && it->second && !it->second->dependencies.avmLayers.empty()) {
                         needRebind = true;
                     }
                 }
-                UpdatePumpSchedule(now);
             }
 
+            // Observe cancelled targets BEFORE resuming the pump so waiting/in-flight
+            // bindings cannot race ahead of the forced rebind observation.
             if (needRebind) {
                 static_cast<void>(liveCloneBaseId);
                 auto* lists = RE::ProcessLists::GetSingleton();
@@ -410,8 +464,18 @@ namespace Runtime
                         m_plan.Observe(binding, true, true);
                     }
                 }
+            }
+
+            {
+                const std::scoped_lock write{ m_writeMutex };
+                const auto now = OverlayPlan::Clock::now();
                 const std::scoped_lock lock{ m_stateMutex };
-                UpdatePumpSchedule(OverlayPlan::Clock::now());
+                if (m_studioSessionDepth > 0) {
+                    --m_studioSessionDepth;
+                }
+                m_plan.SetMenuSuspended(m_managerSuspended || m_studioSessionDepth > 0, now);
+                m_generation.store(m_plan.Generation(), std::memory_order_release);
+                UpdatePumpSchedule(now);
             }
         } catch (const std::exception& e) {
             REX::ERROR("[OverlayRuntime] EndStudioEdit failed for base=0x{:08X}: {}", configuredBaseId, e.what());
@@ -507,6 +571,16 @@ namespace Runtime
         return !m_plan.Blocked(id) && (m_assignments.contains(id) || m_previews.contains(id));
     }
 
+    bool OverlayRuntime::IsBaseFailed(std::uint32_t id) const
+    {
+        const std::scoped_lock lock{ m_stateMutex };
+        if (m_plan.Failures().contains(id)) {
+            return true;
+        }
+        const auto stage = m_plan.StageOf(id);
+        return stage.has_value() && *stage == OverlayPlan::Stage::Disabled;
+    }
+
     void OverlayRuntime::SnapshotLiveState(ServiceSnapshot& snapshot) const
     {
         const std::shared_lock assignments{ m_assignmentsMutex };
@@ -596,12 +670,12 @@ namespace Runtime
                 // finalize or publish a detached carrier from its old callback.
                 m_output = nullptr;
                 m_clearCloneSnapshots = true;
+                m_studioSessionDepth = 0;
+                m_plan.SetMenuSuspended(m_managerSuspended, OverlayPlan::Clock::now());
                 ForgetGeneratedFaces();
                 if (event == OverlayPlan::Transition::Reset) {
                     // Release retained GPU face textures on the next native drain
                     // because GameResetEvent can arrive off-thread.
-                    m_studioSuspended = false;
-                    m_plan.SetMenuSuspended(m_managerSuspended, OverlayPlan::Clock::now());
                     m_clearRetainedTextures = true;
                     m_clearVanillaSnapshots = true;
                     ++m_worldGeneration;
@@ -813,16 +887,19 @@ namespace Runtime
                     id, next ? next->packID : "vanilla", layers);
                 ++it;
             }
-            RestoreClones(changes);
+            const auto unrestoredClones = RestoreClones(changes);
             write.unlock();
-            if (!changes.empty()) RefreshActors(world, changes);
+            if (!changes.empty()) RefreshActors(world, changes, unrestoredClones);
         } catch (const std::exception& e) {
             REX::ERROR("[OverlayRuntime] live reconcile failed: {}", e.what());
+        } catch (...) {
+            REX::ERROR("[OverlayRuntime] live reconcile threw unknown exception");
         }
     }
 
-    void OverlayRuntime::RestoreClones(const AssignmentMap& changes)
+    std::unordered_set<std::uint32_t> OverlayRuntime::RestoreClones(const AssignmentMap& changes)
     {
+        std::unordered_set<std::uint32_t> unrestored;
         for (auto it = m_cloneVanillaSnapshots.begin(); it != m_cloneVanillaSnapshots.end();) {
             auto& [cloneID, saved] = *it;
             const auto id = saved.configuredBaseFormID;
@@ -832,7 +909,12 @@ namespace Runtime
                 continue;
             }
             auto* clone = RE::TESForm::LookupByID<RE::TESNPC>(cloneID);
-            if (!saved.incomplete && clone && clone->IsCreated()) {
+            if (!clone || !clone->IsCreated() || Token(clone) != saved.snapshot.npcToken) {
+                // Despawned or recycled dynamic clone no longer requires restoration.
+                it = m_cloneVanillaSnapshots.erase(it);
+                continue;
+            }
+            if (!saved.incomplete) {
                 const auto restored = RestoreVanillaAppearance(*clone, saved.snapshot);
                 if (restored) {
                     it = m_cloneVanillaSnapshots.erase(it);
@@ -840,14 +922,19 @@ namespace Runtime
                 }
                 saved.incomplete = restored.error() == AppearanceError::kIncomplete;
             }
+            unrestored.insert(cloneID);
             REX::ERROR("[OverlayRuntime] failed to restore clone=0x{:08X} base=0x{:08X}", cloneID, id);
             const std::scoped_lock lock{ m_stateMutex };
             m_plan.FailChange(id, AppearanceError::kCloneRestore, false);
             ++it;
         }
+        return unrestored;
     }
 
-    void OverlayRuntime::RefreshActors(std::uint64_t world, const AssignmentMap& changes)
+    void OverlayRuntime::RefreshActors(
+        std::uint64_t world,
+        const AssignmentMap& changes,
+        const std::unordered_set<std::uint32_t>& unrestoredClones)
     {
         auto* lists = RE::ProcessLists::GetSingleton();
         if (!lists) return;
@@ -864,7 +951,7 @@ namespace Runtime
             const auto change = changes.find(id);
             if (change == changes.end()) continue;
             if (!change->second) {
-                if (!created || !m_cloneVanillaSnapshots.contains(base->GetFormID())) {
+                if (!created || !unrestoredClones.contains(base->GetFormID())) {
                     actor->RefreshAppearance(false, 0x28, false);
                 }
                 continue;
@@ -924,12 +1011,18 @@ namespace Runtime
 
                 {
                     const std::scoped_lock write{ m_writeMutex };
-                    if (!Current(step)) return;
+                    if (!Current(step)) {
+                        Drop(step);
+                        return;
+                    }
                     ClearRetiredState(true);
                 }
 
                 std::uintptr_t replacement{};
                 const auto result = Execute(step, output, assignment, replacement);
+                if (result == Result::Disable && step.stage != OverlayPlan::Stage::Ready) {
+                    ReleaseRetainedFaceTextures(step.id);
+                }
                 const auto now = OverlayPlan::Clock::now();
                 bool releaseRebindCache = false;
                 std::optional<Step> next;
@@ -1134,7 +1227,13 @@ namespace Runtime
                 return Result::Rejected;
             }
             if (!Current(step)) return Result::Wait;
-            if (!BindFaceTextures(step.id, *face)) return Result::Retry;
+            if (!BindFaceTextures(step.id, *face)) {
+                if (step.FinalAttempt()) {
+                    REX::WARN("[OverlayRuntime] could not enqueue face material ref=0x{:08X} configuredBase=0x{:08X}",
+                        binding.ref, step.id);
+                }
+                return Result::Retry;
+            }
             IDENTITY_DEBUG("[OverlayRuntime] queued face material ref=0x{:08X} configuredBase=0x{:08X} layers={} elapsedMs={}",
                 binding.ref, step.id, assignment.dependencies.avmLayers.size(),
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - step.started).count());
