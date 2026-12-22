@@ -41,8 +41,8 @@ target("OSF Identity")
         "src/UI/*.cpp",
         "src/Integration/*.cpp"
     )
-    add_headerfiles("src/**.h")
-    add_includedirs("src")
+    add_headerfiles("src/**.h", "sdk/*.h")
+    add_includedirs("src", "sdk")
     set_pcxxheader("src/pch.h")
 
 
@@ -114,11 +114,12 @@ target("identity-manager-tests")
         "src/Config/ConfigDetail.cpp",
         "src/Config/IdentityCatalog.cpp",
         "src/Config/ManagerConfig.cpp",
+        "src/Config/StudioStore.cpp",
         "src/Integration/SettingsHandoff.cpp",
         "src/Integration/SettingsIssues.cpp",
         "src/UI/ManagerViewModel.cpp"
     )
-    add_includedirs("src")
+    add_includedirs("src", "sdk")
     add_packages("glaze")
 
 -- Native portrait regressions run without loading the game.
@@ -186,7 +187,7 @@ target("identity-profile")
     set_targetdir("$(builddir)/identity-profile")
     add_deps("commonlibsf")
     add_packages("glaze")
-    add_includedirs("src", "tools/profiling")
+    add_includedirs("src", "sdk", "tools/profiling")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "NOGDI", "OSF_IDENTITY_PROFILE")
     set_pcxxheader("src/pch.h")
     add_files("src/main.cpp", "src/Util/*.cpp", "src/Config/*.cpp", "src/Runtime/*.cpp",

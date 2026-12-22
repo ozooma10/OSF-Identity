@@ -1,6 +1,8 @@
 #include "Config/IdentityCatalog.h"
 #include "Config/ManagerConfig.h"
+#include "Config/StudioStore.h"
 #include "Integration/SettingsBridge.h"
+#include "OSFIdentityAPI.h"
 #include "Runtime/OverlayPlan.h"
 #include "UI/ManagerViewModel.h"
 
@@ -1359,6 +1361,64 @@ namespace
         const auto afterBadClick = vm.BuildSnapshot();
         EXPECT(afterBadClick.choices.front().index == snap.choices.front().index);
     }
+
+    void TestStudioStoreAndPackPriority()
+    {
+        EXPECT(OSFIdentity::API::Supports(OSFIdentity::API::kVersion, OSFIdentity::API::kBaseVersion));
+        EXPECT(!OSFIdentity::API::Supports(0x00020000u, OSFIdentity::API::kBaseVersion));
+
+        const auto studioRoot = MakeTempDir("studio_store");
+        EXPECT(!Config::StudioPresetPath(studioRoot, "NotAPlugin.txt", 0x5983).has_value());
+        EXPECT(!Config::StudioPresetPath(studioRoot, "Starfield.esm", 0).has_value());
+        EXPECT(!Config::StudioPresetPath(studioRoot, "Starfield.esm", 0x01000000u).has_value());
+
+        const auto sarahPath = Config::StudioPresetPath(studioRoot, "Starfield.esm", 0x5983u);
+        EXPECT(sarahPath.has_value());
+        EXPECT(sarahPath->filename() == "00005983.npc");
+
+        {
+            Config::AsyncStudioPresetWriter writer{ studioRoot };
+            EXPECT(writer.ScheduleWrite(*sarahPath, R"({"first":true})"));
+            EXPECT(writer.ScheduleWrite(*sarahPath, R"({"second":true})"));
+            writer.Flush();
+            EXPECT(writer.LastError().empty());
+            {
+                std::ifstream in{ *sarahPath, std::ios::binary };
+                std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                EXPECT(body == R"({"second":true})");
+            }
+
+            EXPECT(writer.ScheduleDelete(*sarahPath));
+            writer.Flush();
+            EXPECT(writer.LastError().empty());
+            EXPECT(!std::filesystem::exists(*sarahPath));
+            EXPECT(!std::filesystem::exists(sarahPath->parent_path()));
+            EXPECT(std::filesystem::exists(studioRoot));
+        }
+
+        // Studio pack prepended into packOrder wins over Nexus packs and appears at priority 0.
+        Config::ManagerConfig cfg;
+        cfg.packOrder.push_back(std::string(Config::kStudioPackID));
+        Config::IdentityCatalog cat;
+        cat.packs.push_back({ .id = "AlphaPack" });
+        cat.packs.push_back({ .id = std::string(Config::kStudioPackID) });
+        auto& npc = cat.npcs.emplace_back();
+        npc.canonicalKey = "Starfield.esm:00005983";
+        npc.target = { "Starfield.esm", 0x5983u };
+        npc.runtimeFormID = 0x5983u;
+        npc.displayName = "Sarah Morgan";
+        npc.targetResolved = true;
+        npc.candidates.push_back({ .packID = "AlphaPack", .status = Config::CandidateStatus::kShadowed });
+        npc.candidates.push_back({ .packID = std::string(Config::kStudioPackID), .status = Config::CandidateStatus::kShadowed });
+
+        Config::RecomputeCatalogState(cat, cfg);
+        EXPECT(cat.packs.front().id == Config::kStudioPackID);
+        EXPECT(npc.activeCandidateIndex.has_value());
+        EXPECT(npc.candidates[*npc.activeCandidateIndex].packID == Config::kStudioPackID);
+
+        std::error_code ec;
+        std::filesystem::remove_all(studioRoot, ec);
+    }
 }
 
 int main()
@@ -1382,6 +1442,7 @@ int main()
     TestListNavigation();
     TestChoiceFeedback();
     TestDetailScrollActivateAndPendingAvm();
+    TestStudioStoreAndPackPriority();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " test check(s) failed.\n";

@@ -182,9 +182,242 @@ namespace Runtime
         const std::scoped_lock write{ m_writeMutex };
         const auto now = OverlayPlan::Clock::now();
         const std::scoped_lock lock{ m_stateMutex };
-        m_plan.SetMenuSuspended(suspended, now);
+        m_managerSuspended = suspended;
+        m_plan.SetMenuSuspended(m_managerSuspended || m_studioSuspended, now);
         m_generation.store(m_plan.Generation(), std::memory_order_release);
         UpdatePumpSchedule(now);
+    }
+
+    bool OverlayRuntime::BeginStudioEdit(const std::uint32_t configuredBaseId, const std::uint32_t liveCloneBaseId) noexcept
+    {
+        try {
+            const std::scoped_lock write{ m_writeMutex };
+            {
+                const std::scoped_lock lock{ m_stateMutex };
+                if (!IsArmed() || m_plan.Loading() || FaceSaveInProgress()) {
+                    return false;
+                }
+                const auto now = OverlayPlan::Clock::now();
+                m_studioSuspended = true;
+                m_plan.SetMenuSuspended(true, now);
+                m_generation.store(m_plan.Generation(), std::memory_order_release);
+                UpdatePumpSchedule(now);
+            }
+
+            ClearRetiredState(false);
+
+            auto* configured = RE::TESForm::LookupByID<RE::TESNPC>(configuredBaseId);
+            if (!configured) {
+                const auto now = OverlayPlan::Clock::now();
+                const std::scoped_lock lock{ m_stateMutex };
+                m_studioSuspended = false;
+                m_plan.SetMenuSuspended(m_managerSuspended, now);
+                m_generation.store(m_plan.Generation(), std::memory_order_release);
+                UpdatePumpSchedule(now);
+                return false;
+            }
+
+            // Capture pristine vanilla snapshots BEFORE CharUI mutates TESNPC for live preview.
+            if (const auto it = m_vanillaSnapshots.find(configuredBaseId); it == m_vanillaSnapshots.end()) {
+                VanillaAppearanceSnapshot original;
+                if (!CaptureVanillaAppearance(*configured, original)) {
+                    REX::WARN("[OverlayRuntime] failed to capture vanilla snapshot for studio base=0x{:08X}", configuredBaseId);
+                } else {
+                    m_vanillaSnapshots.emplace(configuredBaseId, std::move(original));
+                }
+            }
+
+            if (liveCloneBaseId != 0 && liveCloneBaseId != configuredBaseId) {
+                if (auto* clone = RE::TESForm::LookupByID<RE::TESNPC>(liveCloneBaseId); clone && clone->IsCreated()) {
+                    if (!m_cloneVanillaSnapshots.contains(liveCloneBaseId)) {
+                        VanillaAppearanceSnapshot cloneOriginal;
+                        if (!CaptureVanillaAppearance(*clone, cloneOriginal)) {
+                            REX::WARN("[OverlayRuntime] failed to capture vanilla snapshot for studio clone=0x{:08X}", liveCloneBaseId);
+                        } else {
+                            m_cloneVanillaSnapshots.emplace(
+                                liveCloneBaseId,
+                                CloneVanillaEntry{ configuredBaseId, std::move(cloneOriginal), false });
+                        }
+                    }
+                }
+            }
+
+            return true;
+        } catch (const std::exception& e) {
+            REX::ERROR("[OverlayRuntime] BeginStudioEdit failed for base=0x{:08X}: {}", configuredBaseId, e.what());
+        } catch (...) {
+            REX::ERROR("[OverlayRuntime] BeginStudioEdit threw unknown exception for base=0x{:08X}", configuredBaseId);
+        }
+        return false;
+    }
+
+    bool OverlayRuntime::ApplyStudioChange(
+        const std::uint64_t world,
+        const std::uint32_t configuredBaseId,
+        const std::uint32_t liveCloneBaseId,
+        std::shared_ptr<const Config::PreparedAssignment> next,
+        const bool refreshLiveNow) noexcept
+    {
+        try {
+            std::unique_lock write{ m_writeMutex };
+            {
+                const std::scoped_lock lock{ m_stateMutex };
+                if (!IsArmed() || world != WorldGeneration() || m_plan.Loading() || FaceSaveInProgress()) {
+                    return false;
+                }
+            }
+
+            ClearRetiredState(true);
+
+            auto* configured = RE::TESForm::LookupByID<RE::TESNPC>(configuredBaseId);
+            if (!configured) {
+                return false;
+            }
+
+            const auto writeResult = WriteBase(*configured, next.get());
+            if (!writeResult) {
+                const std::scoped_lock lock{ m_stateMutex };
+                if (m_plan.FailChange(configuredBaseId, writeResult.error(), false)) m_output = nullptr;
+                REX::ERROR("[OverlayRuntime] Studio change failed for base=0x{:08X} error={}",
+                    configuredBaseId, std::to_underlying(writeResult.error()));
+                return false;
+            }
+
+            const std::size_t layers = next ? next->dependencies.avmLayers.size() : 0u;
+            {
+                const std::unique_lock assignLock{ m_assignmentsMutex };
+                const std::scoped_lock lock{ m_stateMutex };
+                if (next) {
+                    if (m_plan.ReplaceSlot(configuredBaseId, Token(configured), layers)) m_output = nullptr;
+                    m_assignments.insert_or_assign(configuredBaseId, next);
+                } else {
+                    if (m_plan.RemoveSlot(configuredBaseId)) m_output = nullptr;
+                    m_assignments.erase(configuredBaseId);
+                }
+                m_previews.erase(configuredBaseId);
+                UpdatePumpSchedule(OverlayPlan::Clock::now());
+            }
+
+            if (!layers) {
+                ReleaseRetainedFaceTextures(configuredBaseId);
+            }
+
+            AssignmentMap singleChange;
+            singleChange.emplace(configuredBaseId, next);
+            if (!next) {
+                RestoreClones(singleChange);
+            } else if (refreshLiveNow && liveCloneBaseId != 0 && liveCloneBaseId != configuredBaseId) {
+                if (auto* clone = RE::TESForm::LookupByID<RE::TESNPC>(liveCloneBaseId); clone && clone->IsCreated()) {
+                    (void)ApplyPresetToNPC(*clone, *next, configured);
+                }
+            }
+            if (refreshLiveNow && next && !next->dependencies.avmLayers.empty()) {
+                // While Studio is still open and paused, keep 0x8000 enabled so fallback pack
+                // tints render immediately in-place; OverlayRuntime still composites & retains
+                // the per-base texture once Studio closes.
+                EnableRuntimeGeneratedFace(*configured);
+            }
+            write.unlock();
+
+            // Observe all currently loaded actors for this base so Identity composites/retains
+            // per-base AVM textures and refreshes/propagates to other instances & leveled clones.
+            auto* lists = RE::ProcessLists::GetSingleton();
+            if (lists) {
+                for (const auto& handle : lists->highActorHandles) {
+                    if (world != WorldGeneration() || FaceSaveInProgress()) break;
+                    auto actor = handle.get();
+                    if (!actor || !HasLoaded3D(*actor)) continue;
+                    auto* base = BaseOf(actor.get());
+                    if (!base) continue;
+                    const bool created = base->IsCreated();
+                    auto* owner = created ? GetConfiguredLeveledBase(actor.get()) : base;
+                    if (!owner || (created && owner == base) || owner->GetFormID() != configuredBaseId) continue;
+
+                    if (!next) {
+                        if (refreshLiveNow && (!created || !m_cloneVanillaSnapshots.contains(base->GetFormID()))) {
+                            actor->RefreshAppearance(false, 0x08, false);
+                        }
+                    } else {
+                        if (refreshLiveNow) {
+                            actor->RefreshAppearance(false, 0x08, false);
+                        }
+                        const OverlayPlan::Binding binding{
+                            actor->GetFormID(), base->GetFormID(), configuredBaseId, Token(actor.get()), Token(base) };
+                        const std::scoped_lock lock{ m_stateMutex };
+                        if (world != WorldGeneration()) break;
+                        m_plan.Observe(binding, true, true);
+                    }
+                }
+            }
+
+            {
+                const std::scoped_lock lock{ m_stateMutex };
+                UpdatePumpSchedule(OverlayPlan::Clock::now());
+            }
+            REX::INFO("[OverlayRuntime] Studio applied base=0x{:08X} pack='{}' layers={} refreshNow={}",
+                configuredBaseId, next ? next->packID : "vanilla", layers, refreshLiveNow);
+            return true;
+        } catch (const std::exception& e) {
+            REX::ERROR("[OverlayRuntime] ApplyStudioChange threw for base=0x{:08X}: {}", configuredBaseId, e.what());
+        } catch (...) {
+            REX::ERROR("[OverlayRuntime] ApplyStudioChange threw unknown exception for base=0x{:08X}", configuredBaseId);
+        }
+        return false;
+    }
+
+    void OverlayRuntime::EndStudioEdit(
+        const std::uint32_t configuredBaseId,
+        const std::uint32_t liveCloneBaseId,
+        const bool committed) noexcept
+    {
+        try {
+            const auto world = WorldGeneration();
+            bool needRebind = false;
+            {
+                const std::scoped_lock write{ m_writeMutex };
+                const std::shared_lock assignLock{ m_assignmentsMutex };
+                const auto now = OverlayPlan::Clock::now();
+                const std::scoped_lock lock{ m_stateMutex };
+                m_studioSuspended = false;
+                m_plan.SetMenuSuspended(m_managerSuspended, now);
+                m_generation.store(m_plan.Generation(), std::memory_order_release);
+                if (!committed && configuredBaseId != 0) {
+                    if (const auto it = m_assignments.find(configuredBaseId);
+                        it != m_assignments.end() && it->second && !it->second->dependencies.avmLayers.empty()) {
+                        needRebind = true;
+                    }
+                }
+                UpdatePumpSchedule(now);
+            }
+
+            if (needRebind) {
+                static_cast<void>(liveCloneBaseId);
+                auto* lists = RE::ProcessLists::GetSingleton();
+                if (lists) {
+                    for (const auto& handle : lists->highActorHandles) {
+                        if (world != WorldGeneration() || FaceSaveInProgress()) break;
+                        auto actor = handle.get();
+                        if (!actor || !HasLoaded3D(*actor)) continue;
+                        auto* base = BaseOf(actor.get());
+                        if (!base) continue;
+                        const bool created = base->IsCreated();
+                        auto* owner = created ? GetConfiguredLeveledBase(actor.get()) : base;
+                        if (!owner || (created && owner == base) || owner->GetFormID() != configuredBaseId) continue;
+                        const OverlayPlan::Binding binding{
+                            actor->GetFormID(), base->GetFormID(), configuredBaseId, Token(actor.get()), Token(base) };
+                        const std::scoped_lock lock{ m_stateMutex };
+                        if (world != WorldGeneration()) break;
+                        m_plan.Observe(binding, true, true);
+                    }
+                }
+                const std::scoped_lock lock{ m_stateMutex };
+                UpdatePumpSchedule(OverlayPlan::Clock::now());
+            }
+        } catch (const std::exception& e) {
+            REX::ERROR("[OverlayRuntime] EndStudioEdit failed for base=0x{:08X}: {}", configuredBaseId, e.what());
+        } catch (...) {
+            REX::ERROR("[OverlayRuntime] EndStudioEdit threw unknown exception for base=0x{:08X}", configuredBaseId);
+        }
     }
 
     void OverlayRuntime::ClearRetiredState(bool textures)
@@ -367,6 +600,8 @@ namespace Runtime
                 if (event == OverlayPlan::Transition::Reset) {
                     // Release retained GPU face textures on the next native drain
                     // because GameResetEvent can arrive off-thread.
+                    m_studioSuspended = false;
+                    m_plan.SetMenuSuspended(m_managerSuspended, OverlayPlan::Clock::now());
                     m_clearRetainedTextures = true;
                     m_clearVanillaSnapshots = true;
                     ++m_worldGeneration;

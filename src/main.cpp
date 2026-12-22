@@ -16,11 +16,13 @@ namespace
         IDENTITY_SCOPE("startup.total", 0);
 
         const auto configPath = Config::DefaultManagerConfigPath();
+        const auto studioDir = Config::DefaultStudioDirectory();
         auto configLoad = Config::LoadManagerConfig(configPath);
         auto scan = Config::RunScanWithCatalog(
             Config::DefaultPacksDirectory(),
             Config::DefaultChargenPresetsDirectory(),
-            configLoad.config);
+            configLoad.config,
+            studioDir);
 
         if (!configLoad.CanSave()) {
             REX::WARN("[ManagerConfig] session only, leaving '{}' untouched. {}", configPath.string(), configLoad.error);
@@ -29,59 +31,51 @@ namespace
         bool runtimeOperational = false;
         std::string runtimeWarning;
 
-        const bool hasAnyAssignments = !scan.assignments.empty();
-        const bool hasAnyPacks = !scan.catalog.packs.empty();
-
-        if (!hasAnyAssignments && !hasAnyPacks) {
-            REX::WARN("[PackScanner] startup scan found no valid assignments");
+        // Always arm FaceSaveGuard, ReferenceSet3d, and OverlayRuntime even when zero packs
+        // are installed so live edits from CharUI Studio work immediately without restarting.
+        auto* set3dSource = RE::RuntimeComponentDBFactory::ReferenceSet3d::GetEventSource();
+        if (!set3dSource) {
+            runtimeWarning = "Identity couldn't start, so NPCs keep their original looks. See OSF Identity.log.";
+            REX::WARN("[PackScanner] failed to get ReferenceSet3d event source");
+        } else if (!Runtime::InstallFaceSaveGuard()) {
+            runtimeWarning = "Identity couldn't start, so NPCs keep their original looks. See OSF Identity.log.";
+            REX::ERROR("[PackScanner] save protection unavailable; leaving NPCs untouched");
         } else {
-            auto* set3dSource = RE::RuntimeComponentDBFactory::ReferenceSet3d::GetEventSource();
-            if (!set3dSource) {
+            auto& runtime = Runtime::GetOverlayRuntime();
+            std::vector<std::uint32_t> failedStartupBases;
+            if (!runtime.Arm(scan.assignments, /*allowEmpty=*/true, failedStartupBases)) {
                 runtimeWarning = "Identity couldn't start, so NPCs keep their original looks. See OSF Identity.log.";
-                REX::WARN("[PackScanner] failed to get ReferenceSet3d event source");
-            } else if (!Runtime::InstallFaceSaveGuard()) {
-                runtimeWarning = "Identity couldn't start, so NPCs keep their original looks. See OSF Identity.log.";
-                REX::ERROR("[PackScanner] save protection unavailable; leaving NPCs untouched");
+                REX::WARN("[PackScanner] failed to arm overlay runtime");
             } else {
-                auto& runtime = Runtime::GetOverlayRuntime();
-                // Arm even with 0 initial active assignments if packs are installed
-                // (e.g. all packs currently disabled or all NPCs overridden to Vanilla)
-                // so live switching inside the Manager UI works immediately.
-                std::vector<std::uint32_t> failedStartupBases;
-                if (!runtime.Arm(scan.assignments, hasAnyPacks, failedStartupBases)) {
-                    runtimeWarning = "Identity couldn't start, so NPCs keep their original looks. See OSF Identity.log.";
-                    REX::WARN("[PackScanner] failed to arm overlay runtime");
-                } else {
-                    if (!failedStartupBases.empty()) {
-                        for (const auto failedBaseID : failedStartupBases) {
-                            scan.assignments.erase(failedBaseID);
-                            for (auto& npc : scan.catalog.npcs) {
-                                if (npc.targetResolved && npc.runtimeFormID == failedBaseID && npc.activeCandidateIndex.has_value()) {
-                                    auto& cand = npc.candidates[*npc.activeCandidateIndex];
-                                    cand.status = Config::CandidateStatus::kApplyFailed;
-                                    cand.issues.push_back(Config::CatalogIssue{
-                                        .severity = Config::IssueSeverity::kError,
-                                        .code = "startup_apply_failed",
-                                        .packID = cand.packID,
-                                        .targetKey = npc.canonicalKey,
-                                        .npcName = npc.displayName,
-                                        .fileLabel = cand.relativeLabel,
-                                        .message = "Preset could not be applied to the base NPC record at startup.",
-                                        .hint = Config::DiagnosticHintForCode("startup_apply_failed")
-                                    });
-                                    break;
-                                }
+                if (!failedStartupBases.empty()) {
+                    for (const auto failedBaseID : failedStartupBases) {
+                        scan.assignments.erase(failedBaseID);
+                        for (auto& npc : scan.catalog.npcs) {
+                            if (npc.targetResolved && npc.runtimeFormID == failedBaseID && npc.activeCandidateIndex.has_value()) {
+                                auto& cand = npc.candidates[*npc.activeCandidateIndex];
+                                cand.status = Config::CandidateStatus::kApplyFailed;
+                                cand.issues.push_back(Config::CatalogIssue{
+                                    .severity = Config::IssueSeverity::kError,
+                                    .code = "startup_apply_failed",
+                                    .packID = cand.packID,
+                                    .targetKey = npc.canonicalKey,
+                                    .npcName = npc.displayName,
+                                    .fileLabel = cand.relativeLabel,
+                                    .message = "Preset could not be applied to the base NPC record at startup.",
+                                    .hint = Config::DiagnosticHintForCode("startup_apply_failed")
+                                });
+                                break;
                             }
                         }
-                        Config::RecomputeCatalogState(scan.catalog, configLoad.config);
                     }
-                    set3dSource->RegisterSink(Events::ReferenceSet3dEventHandler::GetSingleton());
-                    runtimeOperational = true;
-                    if (scan.assignments.empty()) {
-                        REX::WARN("[PackScanner] startup scan found no valid assignments");
-                    } else {
-                        REX::INFO("[PackScanner] startup scan complete; overlay runtime armed");
-                    }
+                    Config::RecomputeCatalogState(scan.catalog, configLoad.config);
+                }
+                set3dSource->RegisterSink(Events::ReferenceSet3dEventHandler::GetSingleton());
+                runtimeOperational = true;
+                if (scan.assignments.empty()) {
+                    REX::INFO("[PackScanner] startup scan found no active assignments; overlay runtime armed for Studio/Manager");
+                } else {
+                    REX::INFO("[PackScanner] startup scan complete; overlay runtime armed");
                 }
             }
         }
@@ -92,6 +86,7 @@ namespace
             std::move(scan),
             std::move(configLoad),
             configPath,
+            studioDir,
             runtimeOperational,
             std::move(runtimeWarning));
     }

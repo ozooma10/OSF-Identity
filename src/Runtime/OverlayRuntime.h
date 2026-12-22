@@ -32,6 +32,16 @@ namespace Runtime
         // Suspends compositor/refresh dispatch while a pausing modal menu is open.
         void SetMenuSuspended(bool suspended) noexcept;
 
+        // CharUI Studio native edit session coordination (game drain only).
+        [[nodiscard]] bool BeginStudioEdit(std::uint32_t configuredBaseId, std::uint32_t liveCloneBaseId) noexcept;
+        [[nodiscard]] bool ApplyStudioChange(
+            std::uint64_t world,
+            std::uint32_t configuredBaseId,
+            std::uint32_t liveCloneBaseId,
+            std::shared_ptr<const Config::PreparedAssignment> next,
+            bool refreshLiveNow) noexcept;
+        void EndStudioEdit(std::uint32_t configuredBaseId, std::uint32_t liveCloneBaseId, bool committed) noexcept;
+
         [[nodiscard]] std::uint64_t WorldGeneration() const noexcept { return m_worldGeneration.load(); }
         [[nodiscard]] std::expected<bool, AppearanceError> ApplyPreviewAppearanceOnGameThread(
             std::uint64_t world, std::uint32_t id, std::shared_ptr<const Config::PreparedAssignment> next);
@@ -89,6 +99,8 @@ namespace Runtime
         AssignmentMap m_previews;
         std::optional<AssignmentMap> m_pendingReconcile;
         bool m_reconcileInFlight{ false };
+        bool m_managerSuspended{ false };
+        bool m_studioSuspended{ false };
         bool m_clearRetainedTextures{ false };
         bool m_clearVanillaSnapshots{ false };
         bool m_clearCloneSnapshots{ false };
