@@ -100,12 +100,16 @@ int main()
         step = take();
         Check(step.stage == S::Compose && !step.Expired(start + std::chrono::seconds(29)) &&
               step.Expired(start + std::chrono::seconds(30)), "composition deadline");
-        plan.Finish(step, R::Finalized);
+        plan.Finish(step, R::Finalized, start);
         step = take();
-        Check(step.stage == S::Publish && !step.barrierArmed, "first publication step requires renderer evidence");
+        Check(step.stage == S::Publish && !step.Expired(start + std::chrono::seconds(29)) &&
+              step.Expired(start + std::chrono::seconds(30)), "publication stage enforces commit deadline");
         plan.Finish(step, R::Wait);
         step = take();
-        Check(step.barrierArmed, "publication barrier armed on later drain");
+        Check(step.stage == S::Publish, "waiting publish stays in Publish without bypassing barrier");
+        plan.Finish(step, R::Wait);
+        step = take();
+        Check(step.stage == S::Publish, "repeated publish waits still require renderer commit");
         plan.Finish(step, R::Ready);
         plan.Finish(take(), R::Unloaded);
         Check(!plan.Pending() && !plan.Outcome(clone) && plan.Observe(clone), "unloaded clone eligible on return");
@@ -412,16 +416,40 @@ int main()
     }
     {
         using Ticket = Runtime::PublicationTicket;
-        const auto ticket = Ticket::Capture(19, 20);
-        Check(!ticket.Drained(19, 20) && !ticket.Drained(20, 21), "outstanding renderer work keeps the arming step");
-        Check(ticket.Drained(20, 20) && ticket.Drained(22, 22), "consumed update allows an earlier idle check");
-        Check(!Ticket::Capture(19, 19).Drained(19, 19) && !Ticket::Capture(19, 21).Drained(21, 21),
-            "missing and ambiguous enqueues fall back");
-        Check(!Ticket::Capture(Ticket::invalid - 1, 0).Drained(0, 0) &&
-            !ticket.Drained(Ticket::invalid, Ticket::invalid) && !ticket.Drained(1, 1) &&
-            !Ticket{}.Drained(20, 20), "wrap, sentinel, reset and unsupported mappings fall back");
+        const auto ticket = Ticket::Capture(19, 20, 100u);
+        Check(ticket.Valid() &&
+              !ticket.Committed(19, 100u) &&
+              !ticket.Committed(19, 101u) &&
+              !ticket.Committed(20, 100u),
+            "publication requires both cursor consumption and StorageTable writeFrame advance");
+        Check(ticket.Committed(20, 101u) && ticket.Committed(22, 105u),
+            "committed update clears without stalling on later producer traffic");
+        const auto concurrent = Ticket::Capture(19, 21, 100u);
+        Check(concurrent.Valid() && !concurrent.Committed(20, 101u) && concurrent.Committed(21, 101u),
+            "concurrent ring producer during finalization still yields a valid ticket");
+        const auto wrappedCursor = Ticket::Capture(Ticket::kInvalidPosition - 1, 0, 100u);
+        Check(wrappedCursor.Valid() &&
+              !wrappedCursor.Committed(Ticket::kInvalidPosition - 1, 101u) &&
+              wrappedCursor.Committed(0, 101u) &&
+              wrappedCursor.Committed(1, 101u),
+            "63-bit cursor wraparound commits cleanly");
+        const auto wrappedFrame = Ticket::Capture(19, 20, 0xFFFFFFFFu);
+        Check(wrappedFrame.Valid() &&
+              !wrappedFrame.Committed(20, 0xFFFFFFFFu) &&
+              wrappedFrame.Committed(20, 0u),
+            "32-bit writeFrame wraparound commits cleanly");
+        Check(!Ticket::Capture(19, 19, 100u).Valid() &&
+              !Ticket::Capture(19, 20, std::nullopt).Valid() &&
+              !Ticket::Capture(Ticket::kInvalidPosition, 1, 100u).Valid() &&
+              !Ticket{}.Committed(20, 101u) &&
+              !ticket.Committed(Ticket::kInvalidPosition, 101u) &&
+              !ticket.Committed(20, std::nullopt) &&
+              !ticket.Committed(1, 101u),
+            "zero advance, missing writeFrame, sentinel and backward positions fail closed");
+
         using Plan = Runtime::OverlayPlan;
         using R = Plan::Result;
+        using S = Plan::Stage;
         Plan plan;
         plan.Add(1, 101, true);
         plan.Observe({ 9, 91, 1, 90, 91 });
@@ -430,9 +458,32 @@ int main()
         auto next = plan.Take().value();
         plan.Drop(next);
         next = plan.Take().value();
-        Check(next.stage == Plan::Stage::Publish && !next.barrierArmed, "a dropped publication does not arm the barrier");
-        plan.Finish(next, R::Ready);
-        Check(plan.Take()->stage == Plan::Stage::Ready, "early idle result permits a refresh");
+        Check(next.stage == S::Publish, "a dropped publication stays in Publish");
+        plan.Finish(next, R::Retry);
+        Check(!plan.Continue(R::Retry, 1, std::chrono::microseconds(1)),
+            "superseded publication yields before resubmitting");
+        next = plan.Take().value();
+        Check(next.stage == S::Submit, "superseded publication requeues to Submit");
+        plan.Finish(next, R::Submitted);
+        next = plan.Take().value();
+        Check(next.stage == S::Compose, "resubmitted template enters Compose");
+        plan.Finish(next, R::Retry);
+        next = plan.Take().value();
+        Check(next.stage == S::Submit, "superseded composition requeues to Submit");
+        plan.Finish(next, R::Submitted);
+        plan.Finish(plan.Take().value(), R::Finalized);
+        plan.Finish(plan.Take().value(), R::Ready);
+        Check(plan.Take()->stage == S::Ready, "recovered composition transitions to Ready");
+
+        Plan exhausted;
+        exhausted.Add(1, 101, true);
+        exhausted.Observe({ 9, 91, 1, 90, 91 });
+        for (unsigned i = 0; i < Plan::maxAttempts; ++i) {
+            exhausted.Finish(exhausted.Take().value(), R::Submitted);
+            exhausted.Finish(exhausted.Take().value(), R::Retry);
+        }
+        Check(exhausted.StageOf(1) == S::Disabled && !exhausted.Pending(),
+            "repeated composition supersession is bounded and disables the base");
     }
     {
         using Flags = Runtime::GeneratedFaceFlags;

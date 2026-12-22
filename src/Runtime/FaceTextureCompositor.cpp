@@ -6,6 +6,9 @@
 #include "RE/C/CreationRenderer.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstddef>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -18,7 +21,98 @@ namespace Runtime
         // Native drain only, like every function in this file. One owning set per
         // configured template, independent of world references. Never release
         // renderer resources from DLL detach.
-        std::unordered_map<std::uint32_t, Textures> templateTextures;
+        std::unordered_map<std::uint32_t, Textures> g_templateTextures;
+
+        // Tracks the most recent Finalize() globally across detached, replaced,
+        // reset, or disabled slots so a later Submit() cannot overwrite
+        // CustomizationLayerConstants in the same uncommitted StorageTable frame.
+        std::optional<PublicationTicket> g_pendingPublication;
+
+        // Proven on Starfield 1.16.244.0 (candidate for upstream CommonLibSF forge):
+        //   REL::ID(937240) -> 0x145FC2DA0 (double-indirected AppWriterSchedule**).
+        //   AppWriterSchedule::Commit (0x142938950, called via vt[1] by both
+        //   schedule implementations inside Main_RenderSubmit at 0x14188BADE)
+        //   commits every StorageTable column (advancing CoW writeEpoch +0x300
+        //   at 0x1429385B0) and then atomically increments writeFrame (+0x220)
+        //   at 0x142938A80.
+        [[nodiscard]] std::optional<PublicationTicket::Frame> ReadStorageTableWriteFrame() noexcept
+        {
+            static REL::Relocation<std::byte***> scheduleSlot{ REL::ID(937240) };
+            auto** holder = *scheduleSlot;
+            auto* schedule = holder ? *holder : nullptr;
+            if (!schedule) {
+                return std::nullopt;
+            }
+            auto* writeFrame = reinterpret_cast<PublicationTicket::Frame*>(schedule + 0x220);
+            return std::atomic_ref(*writeFrame).load(std::memory_order_acquire);
+        }
+
+        // Proven on Starfield 1.16.244.0 (candidate for upstream CommonLibSF forge):
+        //   REL::ID(937826) -> 0x1461DD700 (BSFaceGenManager*).
+        //   BSFaceGenManager::Update (ID 69553, 0x140D88B40) shares global
+        //   CurrentFaceTextures and CustomizationLayerConstants/Textures with
+        //   BSFaceGenUtils::Submit/Finalize. Its state machine (+0x5C00) is
+        //   active in states 1..9 (including state 3, the 1-frame yield after
+        //   Finalize), drains the lockless BSTMessageQueue at *(+0x5A80)+0x4800
+        //   (reserveWrite +0x800, commitWrite +0x840, reserveRead +0x880;
+        //   0x140617350/0x1406173D0), pending list count (+0x5AF0), and preset
+        //   loop (+0x5BF8 != -1 && +0x5AF8 != nullptr; 0x140D88D33..0x140D88D45).
+        [[nodiscard]] bool IsFaceGenManagerIdle() noexcept
+        {
+            static REL::Relocation<std::byte**> managerSlot{ REL::ID(937826) };
+            auto* mgr = *managerSlot;
+            if (!mgr) {
+                return true;
+            }
+            const auto state = std::atomic_ref(*reinterpret_cast<std::int32_t*>(mgr + 0x5C00))
+                                   .load(std::memory_order_acquire);
+            if (state != 0) {
+                return false;
+            }
+            const auto pendingCount = std::atomic_ref(*reinterpret_cast<std::uint32_t*>(mgr + 0x5AF0))
+                                          .load(std::memory_order_acquire);
+            if (pendingCount != 0) {
+                return false;
+            }
+            const auto presetIndex = std::atomic_ref(*reinterpret_cast<std::int32_t*>(mgr + 0x5BF8))
+                                         .load(std::memory_order_acquire);
+            if (presetIndex != -1) {
+                const auto activeForm = std::atomic_ref(*reinterpret_cast<std::uintptr_t*>(mgr + 0x5AF8))
+                                            .load(std::memory_order_acquire);
+                if (activeForm != 0) {
+                    return false;
+                }
+            }
+            auto* queueStorage = std::atomic_ref(*reinterpret_cast<std::byte**>(mgr + 0x5A80))
+                                     .load(std::memory_order_acquire);
+            if (queueStorage) {
+                auto* ring = queueStorage + 0x4800;
+                const auto reserveWrite = std::atomic_ref(*reinterpret_cast<std::uint32_t*>(ring + 0x800))
+                                              .load(std::memory_order_acquire);
+                const auto commitWrite = std::atomic_ref(*reinterpret_cast<std::uint32_t*>(ring + 0x840))
+                                             .load(std::memory_order_acquire);
+                const auto reserveRead = std::atomic_ref(*reinterpret_cast<std::uint32_t*>(ring + 0x880))
+                                             .load(std::memory_order_acquire);
+                if (reserveWrite != commitWrite || commitWrite != reserveRead) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] bool IsPendingPublicationCommitted() noexcept
+        {
+            if (!g_pendingPublication) {
+                return true;
+            }
+            if (!g_pendingPublication->Committed(
+                    RE::CreationRenderer::ReadConsumedCursor(),
+                    ReadStorageTableWriteFrame())) {
+                return false;
+            }
+            g_pendingPublication.reset();
+            return true;
+        }
     }
 
     struct alignas(16) FaceTextureComposite
@@ -28,9 +122,9 @@ namespace Runtime
         Textures targets{};
     };
 
-    bool NeedsFaceTextureComposite(const RE::TESNPC* a_npc) noexcept
+    bool NeedsFaceTextureComposite(const RE::TESNPC* npc) noexcept
     {
-        return a_npc && !a_npc->tintAVMData.empty();
+        return npc && !npc->tintAVMData.empty();
     }
 
     FaceTextureComposite* CreateFaceTextureComposite()
@@ -45,92 +139,113 @@ namespace Runtime
         return composite;
     }
 
-    void DestroyUnstartedFaceTextureComposite(FaceTextureComposite* a_composite) noexcept
+    void DestroyUnstartedFaceTextureComposite(FaceTextureComposite* composite) noexcept
     {
-        if (!a_composite) {
+        if (!composite) {
             return;
         }
-        a_composite->output.DestroyUnstartedRequests();
-        delete a_composite;
+        composite->output.DestroyUnstartedRequests();
+        delete composite;
     }
 
-    bool StartFaceTextureComposite(FaceTextureComposite* a_composite, RE::TESNPC* a_npc) noexcept
+    bool CanSubmitFaceTextureComposite() noexcept
     {
-        if (!a_composite || !a_npc) {
+        return ReadStorageTableWriteFrame().has_value() &&
+               IsPendingPublicationCommitted() &&
+               RE::BSFaceGenUtils::IsFaceTexturePublicationIdle() &&
+               IsFaceGenManagerIdle();
+    }
+
+    bool StartFaceTextureComposite(FaceTextureComposite* composite, RE::TESNPC* npc) noexcept
+    {
+        if (!composite || !npc) {
             return false;
         }
-        a_composite->output.Submit(a_npc, false);
+        composite->output.Submit(npc, false);
 
-        const auto requestCount = a_composite->output.requestCount;
+        const auto requestCount = composite->output.requestCount;
         if (requestCount == 0) {
-            REX::ERROR("[FaceTextureCompositor] engine submission produced no face-texture requests for base=0x{:08X}", a_npc->GetFormID());
+            REX::ERROR("[FaceTextureCompositor] engine submission produced no face-texture requests for base=0x{:08X}", npc->GetFormID());
             return false;
         }
 
-        a_composite->targets = RE::BSFaceGenUtils::GetCurrentFaceTextures();
+        composite->targets = RE::BSFaceGenUtils::GetCurrentFaceTextures();
         IDENTITY_DEBUG("[FaceTextureCompositor] submitted {} generated face-texture requests for base=0x{:08X} layers={} loadOrderIndex=0x{:04X}",
-            requestCount, a_npc->GetFormID(), a_npc->tintAVMData.size(), a_npc->loadOrderIndex);
+            requestCount, npc->GetFormID(), npc->tintAVMData.size(), npc->loadOrderIndex);
         return true;
     }
 
-    bool IsFaceTextureCompositeReady(FaceTextureComposite* a_composite) noexcept
+    bool IsFaceTextureCompositeReady(FaceTextureComposite* composite) noexcept
     {
-        return a_composite && a_composite->output.IsReady();
+        return composite && composite->output.IsReady();
     }
 
-    bool FinalizeFaceTextureComposite(FaceTextureComposite* a_composite) noexcept
+    bool FinalizeFaceTextureComposite(FaceTextureComposite* composite) noexcept
     {
-        if (!a_composite || a_composite->targets != RE::BSFaceGenUtils::GetCurrentFaceTextures()) {
+        if (!composite || composite->targets != RE::BSFaceGenUtils::GetCurrentFaceTextures()) {
             return false;
         }
         const auto before = RE::CreationRenderer::ReadPublishedCursor();
-        a_composite->output.Finalize();
-        a_composite->update = PublicationTicket::Capture(before, RE::CreationRenderer::ReadPublishedCursor());
+        composite->output.Finalize();
+        const auto after = RE::CreationRenderer::ReadPublishedCursor();
+        const auto writeFrame = ReadStorageTableWriteFrame();
+        composite->update = PublicationTicket::Capture(before, after, writeFrame);
+        g_pendingPublication = composite->update;
+        if (!composite->update.Valid()) {
+            REX::WARN("[FaceTextureCompositor] finalization ticket invalid (before={} after={} hasFrame={})",
+                before, after, writeFrame.has_value());
+        }
         IDENTITY_DEBUG("[FaceTextureCompositor] finalized generated face textures");
         return true;
     }
 
-    bool WasFaceTextureUpdateConsumed(const FaceTextureComposite* a_composite) noexcept
+    bool IsFaceTexturePublicationReady(const FaceTextureComposite* composite) noexcept
     {
-        if (!a_composite) {
+        if (!composite) {
             return false;
         }
-        const auto consumed = RE::CreationRenderer::ReadConsumedCursor();
-        return a_composite->update.Drained(consumed, RE::CreationRenderer::ReadPublishedCursor());
-    }
-
-    bool IsFaceTexturePublicationIdle() noexcept
-    {
+        if (!composite->update.Committed(
+                RE::CreationRenderer::ReadConsumedCursor(),
+                ReadStorageTableWriteFrame())) {
+            return false;
+        }
+        if (g_pendingPublication && *g_pendingPublication == composite->update) {
+            g_pendingPublication.reset();
+        }
         return RE::BSFaceGenUtils::IsFaceTexturePublicationIdle();
     }
 
-    bool RetainFaceTextures(FaceTextureComposite* output, std::uint32_t id)
+    FaceTextureRetainResult RetainFaceTextures(FaceTextureComposite* output, std::uint32_t id)
     {
-        if (!output ||
-            output->targets != RE::BSFaceGenUtils::GetCurrentFaceTextures() ||
-            std::ranges::find(output->targets, nullptr) != output->targets.end()) {
-            return false;
+        if (!output) {
+            return FaceTextureRetainResult::kMissingTexture;
         }
-        auto& textures = templateTextures[id];
+        if (output->targets != RE::BSFaceGenUtils::GetCurrentFaceTextures()) {
+            return FaceTextureRetainResult::kSuperseded;
+        }
+        if (std::ranges::find(output->targets, nullptr) != output->targets.end()) {
+            return FaceTextureRetainResult::kMissingTexture;
+        }
+        auto& textures = g_templateTextures[id];
         RE::BSFaceGenUtils::RetainFaceTextures(output->targets);
         RE::BSFaceGenUtils::ReleaseFaceTextures(std::exchange(textures, output->targets));
-        return true;
+        return FaceTextureRetainResult::kRetained;
     }
 
     void ReleaseRetainedFaceTextures(std::uint32_t id) noexcept
     {
-        if (const auto it = templateTextures.find(id); it != templateTextures.end()) {
+        if (const auto it = g_templateTextures.find(id); it != g_templateTextures.end()) {
             RE::BSFaceGenUtils::ReleaseFaceTextures(it->second);
-            templateTextures.erase(it);
+            g_templateTextures.erase(it);
         }
     }
 
     void ReleaseAllRetainedFaceTextures() noexcept
     {
-        for (const auto& entry : templateTextures) {
+        for (const auto& entry : g_templateTextures) {
             RE::BSFaceGenUtils::ReleaseFaceTextures(entry.second);
         }
-        templateTextures.clear();
+        g_templateTextures.clear();
     }
 
     RE::NiPointer<RE::NiAVObject> FindFaceGeometry(RE::Actor& actor, RE::TESNPC& base)
@@ -163,8 +278,8 @@ namespace Runtime
 
     bool BindFaceTextures(std::uint32_t id, RE::NiAVObject& geometry)
     {
-        const auto it = templateTextures.find(id);
-        if (it == templateTextures.end()) {
+        const auto it = g_templateTextures.find(id);
+        if (it == g_templateTextures.end()) {
             return false;
         }
         return RE::BSFaceGenUtils::UpdateFaceCustomizationTexturesNode::Enqueue(geometry, it->second);

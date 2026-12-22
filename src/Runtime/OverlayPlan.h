@@ -43,7 +43,6 @@ namespace Runtime
             Binding actor{};
             Clock::time_point started{};
             unsigned attempt{};
-            bool barrierArmed{};
             bool bindMaterial{};
             std::uintptr_t previousFace{};
             Clock::time_point firstSeen{};
@@ -67,6 +66,7 @@ namespace Runtime
             auto& slot = slots[id];
             slot.token = token;
             slot.layers = layerCount;
+            slot.composeRetries = 0;
             slot.stage = layerCount ? Stage::Dormant : Stage::Ready;
         }
 
@@ -272,6 +272,7 @@ namespace Runtime
                 servedReady = false;
                 for (auto& [id, slot] : slots) {
                     slot.next = 0;
+                    slot.composeRetries = 0;
                     slot.waiting.clear();
                     // A reset can replace the entire form table, even if the
                     // allocator reuses addresses. Re-resolve every template.
@@ -388,7 +389,6 @@ namespace Runtime
             inFlightID = 0;
             switch (result) {
             case Result::Wait:
-                if (slot.stage == Stage::Publish) slot.barrierArmed = true;
                 if (step.bindMaterial) {
                     if (now >= step.nextSample) {
                         slot.waiting.front().nextSample = now + std::chrono::milliseconds(50);
@@ -403,11 +403,11 @@ namespace Runtime
                 break;
             case Result::Finalized:
                 slot.stage = Stage::Publish;
-                slot.barrierArmed = false;
                 slot.started = now;
                 break;
             case Result::Ready:
                 slot.stage = Stage::Ready;
+                slot.composeRetries = 0;
                 if (step.stage == Stage::Rebind && !step.configuredToken) {
                     slot.token = replacement;
                     if (!replacement) {
@@ -440,6 +440,17 @@ namespace Runtime
                 RotateWaitingFront(slot);
                 break;
             case Result::Retry:
+                if (step.stage == Stage::Compose || step.stage == Stage::Publish) {
+                    if (active == step.id) active = 0;
+                    slot.started = {};
+                    if (++slot.composeRetries < maxAttempts) {
+                        slot.stage = Stage::Submit;
+                    } else {
+                        slot.stage = Stage::Disabled;
+                        slot.waiting.clear();
+                    }
+                    break;
+                }
                 if (++slot.waiting.front().failures < maxAttempts) break;
                 result = Result::Rejected;
                 [[fallthrough]];
@@ -455,7 +466,8 @@ namespace Runtime
             if (step.stage == Stage::Rebind && slot.stage != Stage::Rebind) Pop(rebind, slot);
             if (step.stage == Stage::Ready) Pop(ready, slot);
             if ((slot.stage == Stage::Ready && !slot.waiting.empty()) ||
-                (step.stage == Stage::Rebind && slot.stage == Stage::Submit)) Enqueue(step.id, slot);
+                ((step.stage == Stage::Rebind || step.stage == Stage::Compose || step.stage == Stage::Publish) &&
+                 slot.stage == Stage::Submit)) Enqueue(step.id, slot);
             return true;
         }
 
@@ -502,7 +514,6 @@ namespace Runtime
             servedReady = slot.stage == Stage::Ready;
             Step step{ ++sequence, id, slot.token, slot.stage };
             step.started = slot.started;
-            step.barrierArmed = slot.barrierArmed;
             if (servedReady) {
                 step.actor = slot.waiting.front().actor;
                 step.attempt = slot.waiting.front().failures + 1;
@@ -539,7 +550,7 @@ namespace Runtime
             std::size_t layers{};
             std::deque<Request> waiting;
             Clock::time_point started{};
-            bool barrierArmed{};
+            unsigned composeRetries{};
         };
 
         // Each configured form belongs to at most one FIFO. Link by stable

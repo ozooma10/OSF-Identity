@@ -1,26 +1,60 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 namespace Runtime
 {
-    // The renderer uses monotonic 63-bit positions. Accept only an unambiguous
-    // enqueue and an empty queue on a later dispatch. Wrap or contention just
-    // leaves the ordinary two-dispatch barrier in charge.
+    // Tracks one Finalize() submission across both the renderer update ring
+    // (63-bit monotonic cursors) and StorageTable's AppWriterSchedule commit
+    // frame (32-bit monotonic writeFrame). A finalized job is safe to follow
+    // with a new Submit() only once the renderer has consumed the update packet
+    // AND committed the StorageTable write epoch.
     struct PublicationTicket
     {
         using Position = std::uint64_t;
-        static constexpr Position invalid = Position{ 1 } << 63;
-        Position end{ invalid };
+        using Frame = std::uint32_t;
 
-        static constexpr PublicationTicket Capture(Position before, Position after) noexcept
+        static constexpr Position kInvalidPosition = Position{ 1 } << 63;
+        static constexpr Position kPositionMask = kInvalidPosition - 1;
+        static constexpr Position kHalfPositionRange = kInvalidPosition >> 1;
+        static constexpr Frame kHalfFrameRange = Frame{ 1 } << 31;
+
+        Position end{ kInvalidPosition };
+        std::optional<Frame> writeFrame{};
+
+        constexpr bool operator==(const PublicationTicket&) const = default;
+
+        [[nodiscard]] constexpr bool Valid() const noexcept
         {
-            return { before < invalid && after < invalid && after == before + 1 ? after : invalid };
+            return end < kInvalidPosition && writeFrame.has_value();
         }
 
-        constexpr bool Drained(Position consumed, Position published) const noexcept
+        [[nodiscard]] static constexpr PublicationTicket Capture(
+            const Position before,
+            const Position after,
+            const std::optional<Frame> writeFrameAfter) noexcept
         {
-            return end < invalid && consumed >= end && consumed < invalid && consumed == published;
+            if (before >= kInvalidPosition || after >= kInvalidPosition || !writeFrameAfter) {
+                return {};
+            }
+            const Position delta = (after - before) & kPositionMask;
+            if (delta == 0 || delta >= kHalfPositionRange) {
+                return {};
+            }
+            return { after, writeFrameAfter };
+        }
+
+        [[nodiscard]] constexpr bool Committed(
+            const Position consumed,
+            const std::optional<Frame> currentWriteFrame) const noexcept
+        {
+            if (!Valid() || consumed >= kInvalidPosition || !currentWriteFrame) {
+                return false;
+            }
+            const Position cursorDelta = (consumed - end) & kPositionMask;
+            const Frame frameDelta = static_cast<Frame>(*currentWriteFrame - *writeFrame);
+            return cursorDelta < kHalfPositionRange && frameDelta > 0 && frameDelta < kHalfFrameRange;
         }
     };
 }

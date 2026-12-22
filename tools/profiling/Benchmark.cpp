@@ -144,12 +144,21 @@ namespace
     std::size_t Drain(Plan& plan, bool retry = false)
     {
         std::size_t applied{};
+        ID waitedPublish{};
         while (auto step = plan.Take()) {
             R result{};
             switch (step->stage) {
             case S::Submit: result = R::Submitted; break;
             case S::Compose: result = R::Finalized; break;
-            case S::Publish: result = step->barrierArmed ? R::Ready : R::Wait; break;
+            case S::Publish:
+                if (waitedPublish != step->id) {
+                    waitedPublish = step->id;
+                    result = R::Wait;
+                } else {
+                    waitedPublish = 0;
+                    result = R::Ready;
+                }
+                break;
             case S::Rebind: result = R::Ready; break;
             case S::Ready:
                 result = retry && step->attempt == 1 ? R::Retry : R::Applied;

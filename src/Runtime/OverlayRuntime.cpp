@@ -946,7 +946,9 @@ namespace Runtime
                         }
                     }
                     if (step.stage != OverlayPlan::Stage::Ready) {
-                        m_output = (result == Result::Ready || result == Result::Disable) ? nullptr : output;
+                        m_output = (result == Result::Ready || result == Result::Disable || result == Result::Retry)
+                                       ? nullptr
+                                       : output;
                     }
                     releaseRebindCache = m_rebindCache && !m_plan.HasPendingRebinds();
                     // Claim the next serial before releasing the lock. Never post
@@ -1029,19 +1031,21 @@ namespace Runtime
 
         const auto now = OverlayPlan::Clock::now();
         if (step.stage == Stage::Submit) {
-            // The compositor uses a global publication barrier. Never start a
-            // replacement job while the engine is still publishing another.
-            if (!IDENTITY_TIME("engine.barrier", step.id, IsFaceTexturePublicationIdle())) return Result::Wait;
-            if (NeedsFaceTextureComposite(target)) {
-                output = CreateFaceTextureComposite();
-                if (!IDENTITY_TIME("engine.submit", step.id, StartFaceTextureComposite(output, target))) {
-                    DestroyUnstartedFaceTextureComposite(output);
-                    REX::WARN("[OverlayRuntime] submission failed for base=0x{:08X}, disabling base", step.id);
-                    return Result::Disable;
-                }
-                IDENTITY_DEBUG("[OverlayRuntime] face-texture composition started for base=0x{:08X} pack='{}'", step.id, assignment.packID);
-                return Result::Submitted;
+            // Wait until no prior Identity finalization is uncommitted in the
+            // renderer and CharGen / BSFaceGenManager is idle.
+            if (!IDENTITY_TIME("engine.barrier", step.id, CanSubmitFaceTextureComposite())) return Result::Wait;
+            if (!NeedsFaceTextureComposite(target)) {
+                REX::WARN("[OverlayRuntime] face textures missing for base=0x{:08X}", step.id);
+                return Result::Disable;
             }
+            output = CreateFaceTextureComposite();
+            if (!IDENTITY_TIME("engine.submit", step.id, StartFaceTextureComposite(output, target))) {
+                DestroyUnstartedFaceTextureComposite(output);
+                REX::WARN("[OverlayRuntime] submission failed for base=0x{:08X}, disabling base", step.id);
+                return Result::Disable;
+            }
+            IDENTITY_DEBUG("[OverlayRuntime] face-texture composition started for base=0x{:08X} pack='{}'", step.id, assignment.packID);
+            return Result::Submitted;
         } else if (step.stage == Stage::Compose) {
             bool ready = IDENTITY_TIME("engine.poll", step.id, IsFaceTextureCompositeReady(output));
 #ifdef OSF_IDENTITY_RECOVERY
@@ -1058,15 +1062,15 @@ namespace Runtime
             }
             if (!Current(step)) return Result::Wait;
             if (!IDENTITY_TIME("engine.finalize", step.id, FinalizeFaceTextureComposite(output))) {
-                REX::WARN("[OverlayRuntime] face-texture finalization failed for base=0x{:08X}, disabling base", step.id);
-                return Result::Disable;
+                REX::WARN("[OverlayRuntime] face-texture composition superseded before finalization for base=0x{:08X}, retrying", step.id);
+                return Result::Retry;
             }
             return Result::Finalized;
         } else if (step.stage == Stage::Publish) {
-            // A consumed update replaces only the empty arming dispatch.
-            // Finalization always yields and CharGen must still be idle.
-            if (!step.barrierArmed && !WasFaceTextureUpdateConsumed(output)) return Result::Wait;
-            if (!IDENTITY_TIME("engine.barrier", step.id, IsFaceTexturePublicationIdle())) {
+            // Require both renderer queue consumption and StorageTable epoch
+            // commit plus CharGen idle on every poll. Never bypass on a second
+            // drain before Main_RenderSubmit commits the finalized frame.
+            if (!IDENTITY_TIME("engine.barrier", step.id, IsFaceTexturePublicationReady(output))) {
                 if (!step.Expired(now)) return Result::Wait;
                 REX::WARN("[OverlayRuntime] face-texture publication barrier timed out for base=0x{:08X}, disabling base", step.id);
                 return Result::Disable;
@@ -1076,8 +1080,14 @@ namespace Runtime
         }
 
         if (!Current(step)) return Result::Wait;
-        if (!RetainFaceTextures(output, step.id)) {
-            REX::WARN("[OverlayRuntime] face textures missing or superseded for base=0x{:08X}", step.id);
+        switch (RetainFaceTextures(output, step.id)) {
+        case FaceTextureRetainResult::kRetained:
+            break;
+        case FaceTextureRetainResult::kSuperseded:
+            REX::WARN("[OverlayRuntime] face textures superseded before retention for base=0x{:08X}, retrying", step.id);
+            return Result::Retry;
+        case FaceTextureRetainResult::kMissingTexture:
+            REX::WARN("[OverlayRuntime] face textures missing for base=0x{:08X}", step.id);
             return Result::Disable;
         }
         IDENTITY_TIME("texture.publish", step.id, EnableRuntimeGeneratedFace(*target));
