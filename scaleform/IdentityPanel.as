@@ -78,6 +78,7 @@ package
         private var techRows:Array = [];
         private var techFirst:int = 0;
         private var techNext:int = 0;
+        private var techSignature:String = "";
         private var techNav:Sprite;
         private var techCaption:TextField;
 
@@ -115,8 +116,8 @@ package
         {
             if (!code || !code.pollState) return;
             var res:Object = code.pollState(firstPoll);
-            firstPoll = false;
             if (!res) return;
+            if (res.changed) firstPoll = false;
             var pad:Boolean = Boolean(res.gamepad);
             if (pad != gamepad) {
                 gamepad = pad;
@@ -536,7 +537,10 @@ package
             paintFooter();
             listView.visible = !inDetail;
             detailView.visible = inDetail;
-            if (!inDetail || !state.showTechnical) techFirst = 0;
+            if (!inDetail || !state.showTechnical) {
+                techFirst = 0;
+                techSignature = "";
+            }
             if (inDetail) renderDetail();
             else renderList();
             renderStage();
@@ -724,32 +728,60 @@ package
             if (!techPanel.visible) return;
             techPanel.y = top;
             techPanel.graphics.clear();
+
+            var sig:String = String(state.tab) + "|" + String(state.detailTitle || "") + "|" + rows.length;
+            for (var s:int = 0; s < rows.length; ++s) {
+                sig += "\n" + String(rows[s].label || "") + "=" + String(rows[s].value || "");
+            }
+            if (sig != techSignature) {
+                techSignature = sig;
+                techFirst = 0;
+            }
             if (techFirst >= rows.length) techFirst = 0;
 
             // Page at row boundaries using the actual wrapped height in the current font.
-            var available:Number = HELP_Y - top - TECH_NAV_H - 8;
+            // Only reserve space for the page bar when all rows do not fit on one page.
+            var fullHeight:Number = Math.max(40, HELP_Y - top - 8);
+            var pagedHeight:Number = Math.max(40, HELP_Y - top - TECH_NAV_H - 8);
+            var limit:Number = techFirst == 0 ? fullHeight : pagedHeight;
             var y:Number = 0;
             var count:int = 0;
+            var bottoms:Array = [];
             for (var i:int = techFirst; i < rows.length; ++i) {
                 if (count == techRows.length) {
                     var key:TextField = IdentityStyle.field("", 0, 0, TECH_VALUE_X - 8, 28, IdentityStyle.TAG_SIZE, IdentityStyle.MUTED, IdentityStyle.LABEL);
-                    var text:TextField = IdentityStyle.field("", TECH_VALUE_X, 0, WIDTH - TECH_VALUE_X, available, IdentityStyle.CAPTION_SIZE, IdentityStyle.TEXT, IdentityStyle.BODY, true);
+                    var text:TextField = IdentityStyle.field("", TECH_VALUE_X, 0, WIDTH - TECH_VALUE_X, fullHeight, IdentityStyle.CAPTION_SIZE, IdentityStyle.TEXT, IdentityStyle.BODY, true);
                     techPanel.addChild(key);
                     techPanel.addChild(text);
                     techRows.push({ key: key, text: text });
                 }
                 var row:Object = techRows[count];
-                IdentityStyle.fit(row.text, String(rows[i].value || ""), available - 12);
+                IdentityStyle.fit(row.text, String(rows[i].value || ""), Math.max(24, limit - 12));
                 var h:Number = Math.max(32, Math.ceil(row.text.textHeight) + 12);
-                if (y + h > available) break;
+                if (count > 0 && y + h > limit) break;
                 IdentityStyle.fit(row.key, String(rows[i].label || "").toUpperCase());
                 row.key.visible = row.text.visible = true;
                 row.text.y = y + 4;
                 row.text.height = h - 4;
                 row.key.y = y + 4 + Math.round((IdentityStyle.CAPTION_SIZE - IdentityStyle.TAG_SIZE) / 2);
                 y += h;
-                IdentityStyle.rect(techPanel.graphics, 0, y - 1, WIDTH, 1, IdentityStyle.LINE_DIM);
+                bottoms.push(y);
                 ++count;
+            }
+            if (techFirst == 0 && i < rows.length) {
+                while (count > 1 && bottoms[count - 1] > pagedHeight) {
+                    --count;
+                    --i;
+                }
+                if (count == 1 && bottoms[0] > pagedHeight) {
+                    IdentityStyle.fit(techRows[0].text, String(rows[0].value || ""), Math.max(24, pagedHeight - 12));
+                    var clampedH:Number = Math.max(32, Math.ceil(techRows[0].text.textHeight) + 12);
+                    techRows[0].text.height = clampedH - 4;
+                    bottoms[0] = clampedH;
+                }
+            }
+            for (var d:int = 0; d < count; ++d) {
+                IdentityStyle.rect(techPanel.graphics, 0, bottoms[d] - 1, WIDTH, 1, IdentityStyle.LINE_DIM);
             }
             for (var j:int = count; j < techRows.length; ++j) {
                 techRows[j].key.visible = techRows[j].text.visible = false;
@@ -758,7 +790,7 @@ package
             techNext = i < rows.length ? i : 0;
             techNav.visible = techFirst > 0 || techNext > 0;
             if (techNav.visible) {
-                techNav.y = available + 2;
+                techNav.y = pagedHeight + 2;
                 var range:String = (techFirst + 1) + " - " + i + " / " + rows.length;
                 IdentityStyle.setText(techCaption, range + (techNext ? "    NEXT" : "    FIRST") + "    [RIGHT]  >");
                 IdentityStyle.centerLabel(techCaption, TECH_NAV_H);

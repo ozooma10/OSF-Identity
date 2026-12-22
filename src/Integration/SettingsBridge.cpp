@@ -22,12 +22,25 @@ namespace Integration
 
         constexpr auto kModId = "osf.identity";
         constexpr auto kSettingsMenu = "OSFSettingsMenu";
-        OSFSettings::API::Client g_settings;
-        OSFSettings::API::Diagnostics::Client g_diagnostics;
+        void Complete(Invocation invocation, const char* error) noexcept;
+
+        struct BridgeState
+        {
+            OSFSettings::API::Client settings;
+            OSFSettings::API::Diagnostics::Client diagnostics;
+            SettingsHandoff handoff{ Complete };
+        };
+
+        BridgeState& State()
+        {
+            // Process-lifetime storage so a 5s openManager timeout timer cannot race static teardown at exit.
+            static auto* state = new BridgeState();
+            return *state;
+        }
 
         void Complete(Invocation invocation, const char* error) noexcept
         {
-            const auto status = g_settings.CompleteAction(invocation, !error, error);
+            const auto status = State().settings.CompleteAction(invocation, !error, error);
             // Settings retires outstanding invocations when it clears the session.
             if (status != Status::Ok && status != Status::UnknownInvocation) {
                 REX::WARN("[SettingsBridge] could not complete openManager {} (status {})",
@@ -35,13 +48,11 @@ namespace Integration
             }
         }
 
-        SettingsHandoff g_handoff{ Complete };
-
         void CALLBACK Timeout(PTP_CALLBACK_INSTANCE, void* context, PTP_TIMER timer) noexcept
         {
             ::CloseThreadpoolTimer(timer);
             // The SDK allows completion on a worker. No engine or movie access here.
-            g_handoff.Finish(reinterpret_cast<Invocation>(context), "Identity Manager did not open in time.");
+            State().handoff.Finish(reinterpret_cast<Invocation>(context), "Identity Manager did not open in time.");
         }
 
         bool HideSettings(Invocation invocation)
@@ -77,7 +88,7 @@ namespace Integration
             auto* ui = RE::UI::GetSingleton();
             auto* queue = RE::UIMessageQueue::GetSingleton();
             if (!ui || !queue || ui->IsMenuOpen("LoadingMenu") ||
-                !ui->IsMenuRegistered(UI::kIdentityManagerMenuName) || g_handoff.Opening() != invocation) {
+                !ui->IsMenuRegistered(UI::kIdentityManagerMenuName) || State().handoff.Opening() != invocation) {
                 return false;
             }
             queue->AddMessage(UI::kIdentityManagerMenuName, RE::UI_MESSAGE_TYPE::kShow);
@@ -87,7 +98,7 @@ namespace Integration
         void OnOpenManager(Invocation invocation, const char*, const char*, void*) noexcept
         {
             try {
-                g_handoff.Open(invocation, HideSettings);
+                State().handoff.Open(invocation, HideSettings);
             } catch (const std::exception& e) {
                 REX::ERROR("[SettingsBridge] openManager failed: {}", e.what());
             } catch (...) {
@@ -107,12 +118,12 @@ namespace Integration
             {
                 try {
                     if (event.menuName == kSettingsMenu) {
-                        if (event.opening) g_handoff.Cancel("Settings reopened before Identity Manager was ready.");
-                        else g_handoff.SettingsClosed(ShowManager);
+                        if (event.opening) State().handoff.Cancel("Settings reopened before Identity Manager was ready.");
+                        else State().handoff.SettingsClosed(ShowManager);
                     } else if (event.opening && (event.menuName == "MainMenu" || event.menuName == "LoadingMenu")) {
-                        g_handoff.Cancel("Game session changed.");
+                        State().handoff.Cancel("Game session changed.");
                     } else if (!event.opening && event.menuName == UI::kIdentityManagerMenuName) {
-                        g_handoff.Cancel("Identity Manager closed before it was ready.");
+                        State().handoff.Cancel("Identity Manager closed before it was ready.");
                     }
                 } catch (const std::exception& e) {
                     REX::ERROR("[SettingsBridge] menu handoff failed: {}", e.what());
@@ -126,7 +137,7 @@ namespace Integration
                 RE::BSTEventSource<RE::SaveLoadEvent>*) noexcept override
             {
                 if (event.status == RE::SaveLoadEvent::Status::kBegin && Runtime::IsLoadOperation(event.opType)) {
-                    g_handoff.Cancel("Game loading.");
+                    State().handoff.Cancel("Game loading.");
                 }
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -134,14 +145,14 @@ namespace Integration
             RE::BSEventNotifyControl ProcessEvent(const RE::GameResetEvent&,
                 RE::BSTEventSource<RE::GameResetEvent>*) noexcept override
             {
-                g_handoff.Cancel("Game session reset.");
+                State().handoff.Cancel("Game session reset.");
                 return RE::BSEventNotifyControl::kContinue;
             }
 
             RE::BSEventNotifyControl ProcessEvent(const RE::TESLoadGameEvent&,
                 RE::BSTEventSource<RE::TESLoadGameEvent>*) noexcept override
             {
-                g_handoff.Cancel("Game loaded.");
+                State().handoff.Cancel("Game loaded.");
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
@@ -149,26 +160,27 @@ namespace Integration
 
     void InitSettingsBridge()
     {
-        g_diagnostics.Init();
-        if (!g_settings.Init()) {
-            if (!g_diagnostics) REX::INFO("[SettingsBridge] OSF Settings unavailable, running standalone");
+        auto& state = State();
+        state.diagnostics.Init();
+        if (!state.settings.Init()) {
+            if (!state.diagnostics) REX::INFO("[SettingsBridge] OSF Settings unavailable, running standalone");
             return;
         }
 
-        const auto status = g_settings.IsReady()
-            ? g_settings.RegisterAction(kModId, UI::kOpenManagerActionId, &OnOpenManager, nullptr)
+        const auto status = state.settings.IsReady()
+            ? state.settings.RegisterAction(kModId, UI::kOpenManagerActionId, &OnOpenManager, nullptr)
             : Status::NotReady;
         if (status != Status::Ok) {
             REX::WARN("[SettingsBridge] could not register openManager (status {})", static_cast<unsigned>(status));
-            g_settings = {};
+            state.settings = {};
         }
     }
 
     void InstallSettingsMenuHandoff()
     {
-        if (!g_settings) return;
+        auto& state = State();
+        if (!state.settings) return;
 
-        // Empty installations have a usable manager but no appearance save guard.
         auto* ui = RE::UI::GetSingleton();
         auto* reset = RE::GameResetEvent::GetEventSource();
         auto* load = RE::SaveLoadEvent::GetEventSource();
@@ -182,17 +194,17 @@ namespace Integration
         reset->RegisterSink(&sink);
         load->RegisterSink(&sink);
         loaded->RegisterSink(&sink);
-        g_handoff.Enable();
+        state.handoff.Enable();
     }
 
     SettingsHandoff::Invocation ManagerOpening()
     {
-        return g_handoff.Opening();
+        return State().handoff.Opening();
     }
 
     void ManagerResponded(SettingsHandoff::Invocation invocation)
     {
-        g_handoff.Finish(invocation);
+        State().handoff.Finish(invocation);
     }
 
     void PublishStartupDiagnostics(
@@ -201,15 +213,16 @@ namespace Integration
         const std::string& runtimeError) noexcept
     {
         using namespace OSFSettings::API;
-        if (!g_diagnostics) return;
+        auto& diagnostics = State().diagnostics;
+        if (!diagnostics) return;
 
         try {
             const auto issues = BuildStartupIssues(catalog, config, runtimeError);
-            if (const auto result = g_diagnostics.ClearMod(kModId); result != Status::Ok) {
+            if (const auto result = diagnostics.ClearMod(kModId); result != Status::Ok) {
                 REX::WARN("[SettingsBridge] could not clear previous issues (status {})", static_cast<unsigned>(result));
             }
             for (const auto& issue : issues) {
-                const auto result = g_diagnostics.Report({
+                const auto result = diagnostics.Report({
                     .modId = kModId,
                     .id = issue.id,
                     .severity = issue.severity == Config::IssueSeverity::kError
@@ -224,6 +237,8 @@ namespace Integration
             }
         } catch (const std::exception& e) {
             REX::ERROR("[SettingsBridge] could not publish diagnostics: {}", e.what());
+        } catch (...) {
+            REX::ERROR("[SettingsBridge] unknown exception while publishing diagnostics");
         }
     }
 }

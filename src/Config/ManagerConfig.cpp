@@ -606,6 +606,8 @@ namespace Config
                 saved = SaveManagerConfigAtomic(m_path, *next, error);
             } catch (const std::exception& e) {
                 error = e.what();
+            } catch (...) {
+                error = "unknown error";
             }
 
             {
@@ -669,7 +671,14 @@ namespace Config
             }
 
             std::string error;
-            const bool saved = SaveManagerConfigAtomic(m_path, *next, error);
+            bool saved = false;
+            try {
+                saved = SaveManagerConfigAtomic(m_path, *next, error);
+            } catch (const std::exception& e) {
+                error = e.what();
+            } catch (...) {
+                error = "unknown error";
+            }
 
             {
                 const std::scoped_lock lock{ m_mutex };

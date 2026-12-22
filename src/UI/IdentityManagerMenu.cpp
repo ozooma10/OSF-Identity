@@ -183,6 +183,7 @@ namespace UI
             void OnMenuStackChanged(const RE::BSFixedString& a_topMenuName, const bool a_isTopMenu) override
             {
                 RE::GameMenuBase::OnMenuStackChanged(a_topMenuName, a_isTopMenu);
+                m_isTopMenu.store(a_isTopMenu, std::memory_order_release);
                 if (!a_isTopMenu) {
                     m_stickYaw.store(0.0f, std::memory_order_relaxed);
                     m_stickPitch.store(0.0f, std::memory_order_relaxed);
@@ -197,7 +198,7 @@ namespace UI
 
             bool ShouldHandleEvent(const RE::InputEvent* a_event) override
             {
-                if (a_event) {
+                if (a_event && m_isTopMenu.load(std::memory_order_acquire)) {
                     using Device = RE::InputEvent::DeviceType;
                     using Type = RE::InputEvent::EventType;
                     if (a_event->deviceType == Device::kGamepad) {
@@ -291,6 +292,12 @@ namespace UI
                         return;
                     }
 
+                    auto* root = a_params.movie->asMovieRoot.get();
+                    root->CreateObject(a_params.ret);
+                    if (!a_params.ret->IsObject()) {
+                        return;
+                    }
+
                     const bool forceAll = (a_params.argCount >= 1 && a_params.args &&
                         a_params.args[0].IsBoolean() && a_params.args[0].GetBoolean());
                     bool dirty = false;
@@ -310,11 +317,6 @@ namespace UI
                         }
                     }
 
-                    auto* root = a_params.movie->asMovieRoot.get();
-                    root->CreateObject(a_params.ret);
-                    if (!a_params.ret->IsObject()) {
-                        return;
-                    }
                     auto& out = *a_params.ret;
                     out.SetMember("changed", Value(dirty));
                     out.SetMember("gamepad", Value(m_gamepad.load(std::memory_order_acquire)));
@@ -454,6 +456,7 @@ namespace UI
                 if (m_sessionActive.exchange(true, std::memory_order_acq_rel)) {
                     return;
                 }
+                m_isTopMenu.store(true, std::memory_order_release);
                 m_resetHideRequested.store(false, std::memory_order_release);
                 m_sessionWorldGen.store(Runtime::GetOverlayRuntime().WorldGeneration(), std::memory_order_release);
                 m_lastSelectedPreviewID = 0;
@@ -480,21 +483,31 @@ namespace UI
                 if (!m_sessionActive.exchange(false, std::memory_order_acq_rel)) {
                     return;
                 }
+                const REX::TScopeExit resumeOverlay{ []() noexcept {
+                    Runtime::GetOverlayRuntime().SetMenuSuspended(false);
+                } };
+                m_isTopMenu.store(false, std::memory_order_release);
                 m_stickYaw.store(0.0f, std::memory_order_relaxed);
                 m_stickPitch.store(0.0f, std::memory_order_relaxed);
                 m_hasLastTick = false;
-                Runtime::NpcPreviewStage::Get().DetachAndClear(*this);
+                m_retryPreview = 0;
+                try {
+                    Runtime::NpcPreviewStage::Get().DetachAndClear(*this);
+                } catch (...) {
+                    REX::ERROR("[IdentityManagerMenu] failed to clear 3D preview on close");
+                }
                 try {
                     Runtime::GetIdentityService().CommitPendingLiveChanges(m_sessionWorldGen.load());
                 } catch (const std::exception& e) {
                     REX::ERROR("[IdentityManagerMenu] failed to commit live changes: {}", e.what());
+                } catch (...) {
+                    REX::ERROR("[IdentityManagerMenu] unknown error committing live changes on close");
                 }
                 try {
                     Runtime::GetIdentityService().FlushConfig();
                 } catch (...) {
                     REX::ERROR("[IdentityManagerMenu] failed to flush manager.json on close");
                 }
-                Runtime::GetOverlayRuntime().SetMenuSuspended(false);
             }
 
             std::mutex m_lock;
@@ -513,6 +526,7 @@ namespace UI
             std::atomic<Runtime::PreviewStageState> m_lastStageState{ Runtime::PreviewStageState::kIdle };
             std::atomic<float> m_stickYaw{ 0.0f };
             std::atomic<float> m_stickPitch{ 0.0f };
+            std::atomic<bool> m_isTopMenu{ false };
             std::atomic<bool> m_sessionActive{ false };
         };
     }

@@ -268,9 +268,11 @@ namespace UI
     bool ManagerViewModel::ConsumeChanged() noexcept
     {
         // A background save may finish after the last command refreshed the catalog.
-        const auto revision = m_data.configWriter ? m_data.configWriter->ErrorRevision() : 0;
-        const bool statusChanged = std::exchange(m_saveErrorRevision, revision) != revision;
-        return std::exchange(m_changed, false) || statusChanged;
+        const auto configRevision = m_data.configWriter ? m_data.configWriter->ErrorRevision() : 0;
+        const auto studioRevision = m_data.studioWriter ? m_data.studioWriter->ErrorRevision() : 0;
+        const bool configChanged = std::exchange(m_saveErrorRevision, configRevision) != configRevision;
+        const bool studioChanged = std::exchange(m_studioErrorRevision, studioRevision) != studioRevision;
+        return std::exchange(m_changed, false) || configChanged || studioChanged;
     }
 
     void ManagerViewModel::RejectChoice(const DetailChoiceRow* row)
@@ -742,6 +744,11 @@ namespace UI
                 snap.feedbackBanner = "Couldn't save manager.json: " + error;
                 snap.feedbackIsError = true;
             }
+        } else if (m_data.studioWriter && m_data.studioWriter->ErrorRevision()) {
+            if (const auto error = m_data.studioWriter->LastError(); !error.empty()) {
+                snap.feedbackBanner = "Couldn't save CharUI Studio edit: " + error;
+                snap.feedbackIsError = true;
+            }
         }
 
         const auto populatePreviewFromNpc = [&](const Config::CatalogNpc& npc) {
@@ -750,25 +757,29 @@ namespace UI
             const auto id = npc.runtimeFormID;
             if (const auto failure = m_data.failures.find(id); failure != m_data.failures.end()) {
                 using enum Runtime::AppearanceError;
-                snap.feedbackIsError = true;
                 snap.previewLookName = "Needs attention";
-                if (failure->second == kIncomplete) {
-                    snap.feedbackBanner = npc.displayName + ": Appearance may be incomplete. Restart Starfield.";
-                } else if (failure->second == kCloneRestore) {
-                    snap.feedbackBanner = npc.displayName + ": Some copies could not be updated. Restart Starfield.";
-                } else {
-                    const auto look = npc.activeCandidateIndex ?
-                        FriendlyDisplayName(npc.candidates[*npc.activeCandidateIndex].packID) :
-                        npc.SelectionFailed(m_data.config) ? "the selected pack" : "Original look";
-                    snap.feedbackBanner = npc.displayName + ": Couldn't apply " + look + ". See OSF Identity.log.";
+                if (m_feedback.empty()) {
+                    snap.feedbackIsError = true;
+                    if (failure->second == kIncomplete) {
+                        snap.feedbackBanner = npc.displayName + ": Appearance may be incomplete. Restart Starfield.";
+                    } else if (failure->second == kCloneRestore) {
+                        snap.feedbackBanner = npc.displayName + ": Some copies could not be updated. Restart Starfield.";
+                    } else {
+                        const auto look = npc.activeCandidateIndex ?
+                            FriendlyDisplayName(npc.candidates[*npc.activeCandidateIndex].packID) :
+                            npc.SelectionFailed(m_data.config) ? "the selected pack" : "Original look";
+                        snap.feedbackBanner = npc.displayName + ": Couldn't apply " + look + ". See OSF Identity.log.";
+                    }
                 }
                 return;
             }
             if (const auto stage = m_data.runtimeStages.find(id);
                 stage != m_data.runtimeStages.end() && stage->second == Runtime::OverlayPlan::Stage::Disabled) {
-                snap.feedbackIsError = true;
-                snap.feedbackBanner = npc.displayName + ": Appearance update failed. See OSF Identity.log.";
                 snap.previewLookName = "Needs attention";
+                if (m_feedback.empty()) {
+                    snap.feedbackIsError = true;
+                    snap.feedbackBanner = npc.displayName + ": Appearance update failed. See OSF Identity.log.";
+                }
                 return;
             }
             if (npc.activeCandidateIndex.has_value()) {
@@ -975,14 +986,24 @@ namespace UI
 
             snap.choicesHeading = "Options";
             if (!m_showTechnical) return snap;
-            snap.technicalRows.push_back({ "Folder name", pack.id });
+            if (Util::EqualsASCIIFolded(pack.id, Config::kStudioPackID)) {
+                snap.technicalRows.push_back({ "Storage", "SFSE/OSFIdentity/Studio" });
+            } else {
+                snap.technicalRows.push_back({ "Folder name", pack.id });
+            }
             snap.technicalRows.push_back({ "Entries", std::format("{} total  ·  {} active  ·  {} overridden  ·  {} failed",
                 pack.totalEntries, pack.activeCount, pack.shadowedCount, pack.failedCount) });
             m_data.catalog.VisitIssues([&](const Config::CatalogIssue& issue) {
                 if (Util::EqualsASCIIFolded(issue.packID, pack.id)) {
-                    snap.technicalRows.push_back({ issue.code, issue.fileLabel.empty() ? issue.message : issue.fileLabel });
+                    const auto& value = issue.fileLabel.empty() ? issue.message : issue.fileLabel;
+                    const bool duplicate = std::ranges::any_of(snap.technicalRows, [&](const TechDetailRow& row) {
+                        return row.label == issue.code && row.value == value;
+                    });
+                    if (!duplicate) {
+                        snap.technicalRows.push_back({ issue.code, value });
+                    }
                 }
-                return snap.technicalRows.size() < 6;
+                return snap.technicalRows.size() < 18;
             });
         }
 

@@ -29,6 +29,7 @@
 #include "REX/TScopeExit.h"
 
 #include <Windows.h>
+#undef ERROR
 #undef near
 #undef far
 
@@ -181,7 +182,7 @@ namespace Runtime
             static void Modified(RE::Actor* actor, RE::TESNPC* npc, const std::uint8_t flags)
             {
                 const auto createTid = g_hook.createThreadId.load(std::memory_order_relaxed);
-                if (createTid != ::GetCurrentThreadId() || g_hook.inInitFromNpc || npc != g_hook.targetNpc) [[likely]] {
+                if (!actor || createTid != ::GetCurrentThreadId() || g_hook.inInitFromNpc || npc != g_hook.targetNpc) [[likely]] {
                     Original(actor, npc, flags);
                     return;
                 }
@@ -317,8 +318,10 @@ namespace Runtime
                     g_hook.liveMenuActor.store(actor, std::memory_order_release);
                     try {
                         EquipPreviewOutfit(*actor);
-                    } catch (const std::bad_alloc& error) {
+                    } catch (const std::exception& error) {
                         REX::WARN("[NpcPreviewStage] Could not prepare portrait outfit ({})", error.what());
+                    } catch (...) {
+                        REX::WARN("[NpcPreviewStage] Could not prepare portrait outfit (unknown error)");
                     }
                     actor->FinalizeMenu3D(true);
                 }
@@ -452,23 +455,31 @@ namespace Runtime
         RE::BSMenu3D::SceneDesc desc{};
         desc.name = m_sceneName;
 
-        m_spawnedFormID = npcFormID;
-        m_spawnedRevision = revision;
-        m_spawnedWorldGen = m_worldGeneration.load(std::memory_order_acquire);
-        m_failedFormID = 0;
-        m_ownerMenu = &menu;
+        const auto worldGen = m_worldGeneration.load(std::memory_order_acquire);
         m_stageState.store(PreviewStageState::kLoading, std::memory_order_release);
 
         g_hook.targetNpc = npc;
         g_hook.creatingDoll.store(doll, std::memory_order_release);
-        {
+        try {
             const REX::TScopeExit clearCreating{ []() noexcept {
                 g_hook.creatingDoll.store(nullptr, std::memory_order_release);
                 g_hook.targetNpc = nullptr;
             } };
             doll->Construct(renderCellDO, nullptr, desc, 0);
+        } catch (const std::exception& error) {
+            REX::ERROR("[NpcPreviewStage] MenuPaperDoll::Construct failed for 0x{:08X}: {}", npcFormID, error.what());
+            return false;
+        } catch (...) {
+            REX::ERROR("[NpcPreviewStage] MenuPaperDoll::Construct failed for 0x{:08X} (unknown error)", npcFormID);
+            return false;
         }
+
         m_doll = doll;
+        m_ownerMenu = &menu;
+        m_spawnedFormID = npcFormID;
+        m_spawnedRevision = revision;
+        m_spawnedWorldGen = worldGen;
+        m_failedFormID = 0;
         return true;
     }
 
@@ -629,7 +640,7 @@ namespace Runtime
             m_stageState.store(PreviewStageState::kFailed, std::memory_order_release);
         };
         const auto now = Portrait::Clock::now();
-        if (desired != m_spawnedFormID || desiredRev != m_spawnedRevision) {
+        if (!m_doll || desired != m_spawnedFormID || desiredRev != m_spawnedRevision) {
             if (m_doll && now - m_selectedAt.load(std::memory_order_acquire) < kSwitchDebounce) return;
             DestroyDoll(menu);
             if (!SpawnDoll(menu, desired, desiredRev)) return fail();

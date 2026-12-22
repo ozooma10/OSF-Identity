@@ -25,7 +25,8 @@ namespace Integration
         std::size_t count = 0;
         auto severity = kWarning;
         catalog.VisitIssues([&](const Config::CatalogIssue& issue) {
-            if (issue.code != "package_root_missing") {
+            if (issue.code != "package_root_missing" &&
+                (issue.packID.empty() || !config.config.IsPackDisabled(issue.packID))) {
                 ++count;
                 if (issue.severity == kError) severity = kError;
             }
