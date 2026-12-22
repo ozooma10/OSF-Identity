@@ -81,6 +81,61 @@ function Restore-IdentityManagerConfig($Backup) {
     }
 }
 
+function Get-DirectoryManifest([string]$Root) {
+    $manifest = [ordered]@{}
+    foreach ($entry in @(Get-ChildItem -LiteralPath $Root -Recurse -Force | Sort-Object FullName)) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "[blocked] Refusing to isolate redirected Studio entry: $($entry.FullName)"
+        }
+        if (-not $entry.PSIsContainer) {
+            $rel = [IO.Path]::GetRelativePath($Root, $entry.FullName).Replace('\', '/')
+            $manifest[$rel] = (Get-FileHash -LiteralPath $entry.FullName).Hash
+        }
+    }
+    return $manifest
+}
+
+function Stash-IdentityStudioDir {
+    $studioPath = Assert-ChildPath $script:GameDocuments (Join-Path $script:GameDocuments 'SFSE\OSFIdentity\Studio')
+    $siblingBackup = $studioPath + '.osf-test-backup'
+    if (Test-Path -LiteralPath $siblingBackup) {
+        throw "[blocked] Stale Studio backup exists from an interrupted run: $siblingBackup"
+    }
+    if (-not (Test-Path -LiteralPath $studioPath -PathType Container)) {
+        return $null
+    }
+    $item = Get-Item -LiteralPath $studioPath -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "[blocked] Refusing to isolate redirected Studio directory: $studioPath"
+    }
+    $manifest = Get-DirectoryManifest $studioPath
+    [IO.Directory]::Move($studioPath, $siblingBackup)
+    if (Test-Path -LiteralPath $studioPath) {
+        throw '[blocked] Failed to isolate Studio directory cleanly.'
+    }
+    return @{ original=$studioPath; sibling=$siblingBackup; manifest=$manifest }
+}
+
+function Restore-IdentityStudioDir($Backup) {
+    if (-not $Backup) { return }
+    if (@(Get-GameProcess).Count) { throw '[blocked] A game is running. Retaining Studio backup.' }
+    if (-not (Test-Path -LiteralPath $Backup.sibling -PathType Container)) {
+        throw "[blocked] Studio backup missing: $($Backup.sibling)"
+    }
+    $current = Get-DirectoryManifest $Backup.sibling
+    if (($current | ConvertTo-Json -Compress) -cne ($Backup.manifest | ConvertTo-Json -Compress)) {
+        throw "[blocked] Studio backup was modified: $($Backup.sibling)"
+    }
+    if (Test-Path -LiteralPath $Backup.original) {
+        Remove-Item -LiteralPath $Backup.original -Recurse -Force -ErrorAction Stop
+    }
+    [IO.Directory]::Move($Backup.sibling, $Backup.original)
+    $restored = Get-DirectoryManifest $Backup.original
+    if (($restored | ConvertTo-Json -Compress) -cne ($Backup.manifest | ConvertTo-Json -Compress)) {
+        throw '[blocked] Restored Studio directory manifest mismatch.'
+    }
+}
+
 function Assert-IdentityLog([string]$Text) {
     if ($Text -match '(?m)^\s*\[[^\]]+\]\s*\[[^\]]+\]\s*\[(C|E|critical|error)\]') {
         throw "[failed] Error or critical message in Identity log: $($Matches[0])"

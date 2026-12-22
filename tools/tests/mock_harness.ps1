@@ -71,6 +71,9 @@ function Start-TestGame {
     if ($Phase -eq 'active' -and $ManagerConfigCase -eq 'Missing' -and (Test-Path -LiteralPath "$script:GameDocuments\SFSE\OSFIdentity\manager.json")) {
         throw 'User manager.json leaked into active test session'
     }
+    if ($Phase -eq 'active' -and (Test-Path -LiteralPath "$script:GameDocuments\SFSE\OSFIdentity\Studio")) {
+        throw 'User Studio directory leaked into active test session'
+    }
     if ($ManagerSwitch) {
         if (!(Test-Path -LiteralPath "$pluginsDir\OSF\Identity\Packs\00Problems\Starfield.esm\59A7.ref")) {
             throw 'Missing duplicate reference fixture'

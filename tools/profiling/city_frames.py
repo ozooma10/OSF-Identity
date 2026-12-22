@@ -119,11 +119,18 @@ def capture(folder):
                 packs.get(crowd_pack(target, "json")) == expected, "Wrong vanilla preset or face")
     if mode == "Empty":
         log = (folder / "logs/OSF Identity.log").read_text(encoding="utf-8-sig")
-        require("Zero assignments and inactive overlay runtime" in passed and
-                ("preset selection overview: 0 winning, 0 unevaluated" in log or
-                 "preset selection overview: 0 valid, 0 winning, 0 shadowed" in log) and
-                "startup scan found no valid assignments" in log and "overlay runtime armed" not in log,
-                "Missing evidence of an empty Identity scan")
+        armed_empty = (
+            "Zero assignments with empty armed runtime" in passed and
+            "preset selection overview: 0 winning, 0 unevaluated" in log and
+            "startup scan found no active assignments; overlay runtime armed" in log
+        )
+        legacy_empty = (
+            "Zero assignments and inactive overlay runtime" in passed and
+            ("preset selection overview: 0 winning, 0 unevaluated" in log or
+             "preset selection overview: 0 valid, 0 winning, 0 shadowed" in log) and
+            "startup scan found no valid assignments" in log and "overlay runtime armed" not in log
+        )
+        require(armed_empty or legacy_empty, "Missing evidence of an empty Identity scan")
     commands = [e["data"]["data"]["text"] for e in events
                 if e["kind"] == "command" and e["name"] == "console"]
     require(commands == ["coc CityNeonCore", f"player.placeatme {target} 24"], "Unexpected scene commands")
@@ -238,7 +245,7 @@ def report(data):
     if "Off" in modes:
         lines += ["Off omits Identity.", ""]
     if not paired:
-        lines += ["Empty loads the same DLL with zero preset assignments. The overlay runtime stays inactive. "
+        lines += ["Empty loads the same DLL with zero preset assignments. With no active packs, the runtime remains idle for Studio/Manager without modifying NPCs. "
                   "Empty to On includes both the active runtime "
                   "and rendering the changed actors. Comparisons use independent condition medians.", ""]
     if "Vanilla" in modes:

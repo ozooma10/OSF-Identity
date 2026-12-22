@@ -190,6 +190,7 @@ if ($portraits) { . (Join-Path $PSScriptRoot 'runtime\Portraits.ps1') }
 
 $saveOwner = $null
 $managerConfigBackup = $null
+$studioDirBackup = $null
 $managerFixture = $null
 $script:SaveRoot = $null
 
@@ -352,6 +353,8 @@ try {
     if (-not $ControlForRun) {
         $managerConfigBackup = Stash-IdentityManagerConfig
         $script:Run.managerConfigIsolation = if ($managerConfigBackup) { 'stashed' } else { 'absent' }
+        $studioDirBackup = Stash-IdentityStudioDir
+        $script:Run.studioDirIsolation = if ($studioDirBackup) { 'stashed' } else { 'absent' }
     }
 
     $testName = 'OSF Identity Testing ' + $script:Run.id
@@ -687,7 +690,7 @@ try {
                         Copy-Item -LiteralPath $identityLogPath -Destination (Join-Path $script:Run.path "$captureName.log")
                         Assert-IdentityLog $log
                         if ($phase -eq 'removed') {
-                            Assert-Test ($log.Contains('[PackScanner] startup scan found no valid assignments')) 'No active packs'
+                            Assert-Test ($log.Contains('[PackScanner] startup scan found no active assignments; overlay runtime armed for Studio/Manager')) 'No active packs'
                         }
                     }
                     Stop-TestGame
@@ -776,6 +779,25 @@ try {
                 $script:Run.managerConfigIsolation = 'retained-backup'
                 $message += " | manager config restore: $_"
                 if ($managerConfigBackup) { $message += " (backup: $($managerConfigBackup.sibling))" }
+                $outcome = 'blocked'
+                $exitCode = 2
+            }
+        }
+        if ($studioDirBackup -or ($script:Run -and $script:Run.ContainsKey('studioDirIsolation'))) {
+            try {
+                if (-not $stopped) { throw 'Session shutdown failed.' }
+                if ($studioDirBackup) {
+                    Restore-IdentityStudioDir $studioDirBackup
+                } else {
+                    if (@(Get-GameProcess).Count) { throw 'A game is still running.' }
+                    $path = Assert-ChildPath $script:GameDocuments (Join-Path $script:GameDocuments 'SFSE\OSFIdentity\Studio')
+                    if (Test-Path -LiteralPath $path -PathType Container) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop }
+                }
+                $script:Run.studioDirIsolation = 'restored'
+            } catch {
+                $script:Run.studioDirIsolation = 'retained-backup'
+                $message += " | Studio restore: $_"
+                if ($studioDirBackup) { $message += " (backup: $($studioDirBackup.sibling))" }
                 $outcome = 'blocked'
                 $exitCode = 2
             }

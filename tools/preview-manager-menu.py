@@ -501,8 +501,8 @@ def main():
     capture = "--capture" in sys.argv
     large = "--large" in sys.argv
     tools_root = Path(os.environ.get("OSF_SCALEFORM_TOOLS", ROOT.parent / "OSF Settings" / "external"))
-    flex = tools_root / "flex"
-    jdk = tools_root / "temurin8"
+    flex = Path(os.environ["OSF_FLEX_ROOT"]) if os.environ.get("OSF_FLEX_ROOT") else tools_root / "flex"
+    jdk = Path(os.environ["OSF_JDK_ROOT"]) if os.environ.get("OSF_JDK_ROOT") else tools_root / "temurin8"
     ruffle = tools_root / "ruffle" / "ruffle.exe"
 
     compiler = flex / "bin/mxmlc.bat"

@@ -477,12 +477,14 @@ One example path for Sarah Morgan is:
 Creation Kit / CharGenMenu .npc exports, CharGenMenu Version 2 .json exports,
 and .ref distribution pointers to Data/SFSE/Plugins/Chargen/Presets/ are
 supported. The NPC's name, dialogue, and quest role stay the same.
-By default, if multiple valid packs target the same NPC, the alphabetically
-earliest pack folder wins. You can inspect installed packs, preview NPCs in
-3D, reorder or toggle packs, switch looks, and revert NPCs to their original
-look in game using the built-in Identity Manager (accessible from optional
-OSF Settings Home launcher, Settings page, or hotkey). User overrides save to:
+By default, edits saved in CharUI Studio take top priority, followed by your
+pack order in Identity Manager, then unlisted pack folders alphabetically.
+You can inspect installed packs, preview NPCs in 3D, reorder or toggle packs,
+switch looks, and revert NPCs to their original look in game using the built-in
+Identity Manager (accessible from optional OSF Settings Home launcher, Settings
+page, or hotkey). User overrides and CharUI Studio edits save under:
   My Games/Starfield/SFSE/OSFIdentity/manager.json
+  My Games/Starfield/SFSE/OSFIdentity/Studio/
 Fully quit Starfield before adding, removing, or editing pack files on disk.
 
 See TROUBLESHOOTING.md and check the log under Documents at:
@@ -611,6 +613,7 @@ as OSF-Identity-$version-Source.zip.
         Copy-FileAllowlist -Source (Join-Path $repoRoot 'tools\build-release.ps1') -Destination (Join-Path $sourceStage 'tools\build-release.ps1')
         Copy-FileAllowlist -Source (Join-Path $repoRoot 'tools\build-manager-menu.py') -Destination (Join-Path $sourceStage 'tools\build-manager-menu.py')
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'src') -DestinationDir (Join-Path $sourceStage 'src')
+        Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'sdk') -DestinationDir (Join-Path $sourceStage 'sdk')
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'scaleform') -DestinationDir (Join-Path $sourceStage 'scaleform')
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'assets') -DestinationDir (Join-Path $sourceStage 'assets')
         Copy-DirectoryFiles -SourceDir (Join-Path $repoRoot 'packaging\licenses') -DestinationDir (Join-Path $sourceStage 'packaging\licenses')
@@ -653,6 +656,7 @@ as OSF-Identity-$version-Source.zip.
         $spdlogDest = Join-Path $sourceStage "ThirdParty\spdlog-$spdlogVersion"
         $spdlogHasFullSource = Stage-SpdlogSources -Version $spdlogVersion -DestDir $spdlogDest -LicensePath $spdlogLicensePath
 
+        $identitySha = Get-GitHeadSha -Directory $repoRoot -FallbackName 'OSF Identity'
         $clsfSha = Get-GitHeadSha -Directory $clsfRoot -FallbackName 'CommonLibSF'
         $sharedSha = Get-GitHeadSha -Directory $sharedRoot -FallbackName 'commonlib-shared'
         $buildDate = [DateTime]::UtcNow.ToString('d MMMM yyyy', [Globalization.CultureInfo]::InvariantCulture)
@@ -682,7 +686,7 @@ This snapshot builds the release target only; the private game harness,
 optional developer targets, and test fixtures are omitted. Xmake may warn
 about missing files for those optional targets.
 
-OSF Identity by ozooma10. See LICENSE for GPL version 3.
+OSF Identity $identitySha by ozooma10. See LICENSE for GPL version 3.
 CommonLibSF $clsfSha
 commonlib-shared $sharedSha
 See each lib directory for license text and exceptions.
@@ -708,6 +712,7 @@ their notices for reference. Xmake fetches these packages separately.
             'LICENSE',
             'xmake.lua',
             'src/main.cpp',
+            'sdk/OSFIdentityAPI.h',
             'docs/AUTHOR_GUIDE.md',
             'docs/TROUBLESHOOTING.md',
             'tools/build-release.ps1',

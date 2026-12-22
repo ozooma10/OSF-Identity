@@ -79,13 +79,13 @@ Open the manager from the OSF Settings Home screen, its settings page or a hotke
 
 If a pinned preset fails, **Technical details** shows the failed pack and file separately from the active fallback. Click **Next** or press Right to see more rows. **First** returns to the first page.
 
-Nearby NPCs update when you close the manager. Your choices are saved in `Documents/My Games/Starfield/SFSE/OSFIdentity/manager.json`. Without OSF Settings, packs still work, but you can't open the manager.
+Nearby NPCs update when you close the manager. Your choices are saved in `Documents/My Games/Starfield/SFSE/OSFIdentity/manager.json`, and live NPC edits saved from CharUI Studio live under `Documents/My Games/Starfield/SFSE/OSFIdentity/Studio/`. Without OSF Settings, packs and Studio edits still work, but you can't open the manager.
 
 ## How it behaves
 
 - A preset replaces the NPC's whole face and body. You can't combine parts of two presets on one NPC.
 - Many generic NPCs share a base record. A preset on that record changes all of them.
-- Choose a look for one NPC in **People**, or set priority in **Packs**. Identity tries an enabled NPC pin first, then your pack order, then unlisted folders alphabetically.
+- Choose a look for one NPC in **People**, or set priority in **Packs**. Identity tries an enabled NPC pin first, then CharUI Studio edits (unless reordered), then your pack order, then unlisted folders alphabetically.
 - If a preset needs a mod you don't have, Identity skips it and tries the next pack. If no pack works, the NPC keeps their original look and shows up under **Needs attention**.
 - To remove a look, choose **Original look** in the in-game manager. You can also disable the pack in your mod manager and restart.
 - Identity keeps its temporary face setting out of your saves. Generic NPCs that the game creates on the fly are the exception, because Starfield can save them in full.

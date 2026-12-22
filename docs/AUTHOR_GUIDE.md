@@ -122,7 +122,8 @@ it can open through the game's resource stream. For a custom race, export
 sliders from that race. Numeric slider IDs can differ between races.
 
 Omitting `BodyMorphRegionValues` or leaving it empty resets the target's
-body regions to neutral. Include every accessory you want to keep in
+body regions to neutral. When provided, the five region values accept the
+signed engine range `[-1.0, 1.0]`. Include every accessory you want to keep in
 `HeadParts`.
 
 In CK presets, a slider with ID zero needs a group name. In CharGenMenu JSON,
@@ -148,9 +149,9 @@ the slider mod installed.
 
 ## Conflicts
 
-The manager tries an enabled NPC pin first, then the order in **Packs**, then unlisted folders alphabetically (case-insensitive first). **Original look** skips every pack for that NPC. If a preset fails, the scanner continues with the next eligible pack. It stops at the first usable preset, so a shadowed file may still have errors.
+The manager tries an enabled NPC pin first, then built-in **CharUI Studio** edits (unless explicitly moved lower in **Packs**), then the order in **Packs**, then unlisted folders alphabetically (case-insensitive first). **Original look** skips every pack for that NPC. If a preset fails, the scanner continues with the next eligible pack. It stops at the first usable preset, so a shadowed file may still have errors.
 
-Choose a stable, distinctive pack folder name. The log identifies both the winner and any pack it shadows.
+Choose a stable, distinctive pack folder name (the name `CharUI Studio` is reserved for built-in Studio saves and skipped under `Packs/`). The log identifies both the winner and any pack it shadows.
 
 ## Runtime and saves
 

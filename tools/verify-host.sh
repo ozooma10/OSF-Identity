@@ -23,7 +23,7 @@ if [ ! -d "$glaze_dir/include/glaze" ]; then
     git clone --depth 1 --branch v7.0.2 https://github.com/stephenberry/glaze "$glaze_dir"
 fi
 
-cxxflags=(-std=c++23 -Wall -Wextra -Werror -Isrc -isystem "$glaze_dir/include")
+cxxflags=(-std=c++23 -Wall -Wextra -Werror -Isrc -Isdk -isystem "$glaze_dir/include")
 
 echo "[verify-host] building host test suites with $cxx"
 "$cxx" "${cxxflags[@]}" \
@@ -42,6 +42,7 @@ echo "[verify-host] building host test suites with $cxx"
     src/Config/ConfigDetail.cpp \
     src/Config/IdentityCatalog.cpp \
     src/Config/ManagerConfig.cpp \
+    src/Config/StudioStore.cpp \
     src/Integration/SettingsHandoff.cpp \
     src/Integration/SettingsIssues.cpp \
     src/UI/ManagerViewModel.cpp \
@@ -53,10 +54,15 @@ echo "[verify-host] running host test suites"
 "$build_dir/identity-manager-tests"
 
 echo "[verify-host] running fixture validator and pack maker tests"
-python3 -m unittest tools.tests.npc_appearance_fixture_check_tests tools.tests.runtime_compare_tests tools.tests.performance_tests tools.tests.pack_maker_tests
+python3 -m unittest tools.tests.npc_appearance_fixture_check_tests tools.tests.runtime_compare_tests tools.tests.performance_tests tools.tests.city_frame_tests tools.tests.pack_maker_tests
 
 echo "[verify-host] running fixture provenance gate"
 python3 tools/re/npc_appearance_fixture_check.py
+
+if grep -nF "GetFormEditorID" src/Config/Resolver.cpp; then
+    echo "[verify-host] error: Preset NPCFormEditorID returned to target equality in src/Config/Resolver.cpp" >&2
+    exit 1
+fi
 
 if [ -d .git ]; then
     echo "[verify-host] git diff --check"

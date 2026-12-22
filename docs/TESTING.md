@@ -68,7 +68,7 @@ in its new position, then follow it again after Reset pack order.
 The runner captures six portrait frames and the Packs tab before and after scrolling.
 Review those frames and all steps in portrait.log alongside the confirmed writes in
 OSF Identity.log. A ready portrait alone cannot establish which look was
-applied. The runner isolates manager.json and restores its prior state after exit.
+applied. The runner isolates both `manager.json` and `SFSE/OSFIdentity/Studio` and restores their prior state after exit.
 
 Run one preferences case per launch. For example, pass
 `-ScriptArgs @('-ManagerSwitch','-ManagerConfigCase','Partial')`.
@@ -170,7 +170,7 @@ previously verified observer, use the watcher from the project root.
 
 ```powershell
 $submit = '..\OSF Test Harness\Submit-StarfieldTest.ps1'
-$zip = (Resolve-Path '.\dist\OSF-Identity-1.0.0.zip').Path
+$zip = (Resolve-Path '.\dist\OSF-Identity-1.1.0.zip').Path
 & $submit -CheckStatus
 & $submit -Action script -ScriptPath (Resolve-Path '.\tools\test-runtime.ps1').Path `
     -ScriptArgs @('-ReleasePackage',$zip,'-AllSaveTypes','-SkipBuild') -TimeoutSeconds 1800

@@ -79,7 +79,7 @@ class RunnerTests(unittest.TestCase):
         (root / "lodge.log").write_text(CLONE.replace("FF000124", "FF000125").replace("FF000ABD", "FF000ABE"))
         (root / "fallback.log").write_text("ready=0 awaitingAVM=1 failed=0\n"
                                            "face-texture publication barrier cleared for base=0x00005983 pack='02-vanilla-json'\n" + SARAH)
-        (root / "removed.log").write_text("[PackScanner] startup scan found no valid assignments")
+        (root / "removed.log").write_text("[PackScanner] startup scan found no active assignments; overlay runtime armed for Studio/Manager")
         self.snapshots = {p: v["snapshot"] for p, v in captures().items()}
         fresh = json.loads(json.dumps(self.snapshots["baseline"]))
         fresh["clones"][0]["scale"] = 100
@@ -586,3 +586,13 @@ class RunnerTests(unittest.TestCase):
         blocked = self.run_mock("normal", 2, "-SkipRevertCheck")
         self.assertIn("Stale manager config backup", blocked["message"])
         self.assertEqual(cfg.read_text(encoding="utf-8"), payload)
+
+    def test_studio_dir_isolated_and_restored(self):
+        preset = self.root / "documents/SFSE/OSFIdentity/Studio/Starfield.esm/00005983.npc"
+        preset.parent.mkdir(parents=True, exist_ok=True)
+        payload = '{"Sex":"Female"}\n'
+        preset.write_text(payload, encoding="utf-8")
+        report = self.run_mock("normal", 0, "-SkipRevertCheck")
+        self.assertEqual(report["studioDirIsolation"], "restored")
+        self.assertEqual(preset.read_text(encoding="utf-8"), payload)
+        self.assertFalse((self.root / "documents/SFSE/OSFIdentity/Studio.osf-test-backup").exists())

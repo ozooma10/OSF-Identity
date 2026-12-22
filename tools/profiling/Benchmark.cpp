@@ -189,11 +189,12 @@ namespace
             }
             const auto expected = catalog.packs.back().id;
             cases.push_back({(fanIn == 1 ? "select.unique" : "select.shadowed") + suffix, n,
-                [catalog = std::move(catalog), fanIn, n, expected]() mutable {
-                    Config::RecomputeCatalogState(catalog, {});
-                    const auto& first = catalog.packs.front();
+                [catalog = std::move(catalog), fanIn, n, expected]() {
+                    auto work = catalog;
+                    Config::RecomputeCatalogState(work, {});
+                    const auto& first = work.packs.front();
                     Require(first.activeCount == n / fanIn && first.id == expected &&
-                        (fanIn == 1 || catalog.packs.back().shadowedCount == first.activeCount), "selection winner changed");
+                        (fanIn == 1 || work.packs.back().shadowedCount == first.activeCount), "selection winner changed");
                     return first.activeCount * fanIn;
                 }});
         }

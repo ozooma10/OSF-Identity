@@ -209,7 +209,8 @@ namespace
         }
         for (;;) {
             const auto index = WaitForMultipleObjects(static_cast<DWORD>(events.size()), events.data(), FALSE, 300000);
-            if (index >= static_cast<DWORD>(Request::kEnd)) return;
+            if (index == WAIT_TIMEOUT) continue;
+            if (index == WAIT_FAILED || index >= static_cast<DWORD>(Request::kEnd)) return;
             if (!GetModuleHandleW(L"OSFTestHarness.dll")) return;
             auto* queue = Queue::GetSingleton();
             if (!queue || !Queue::IsQueueEnabled() || Queue::GetDrainOwnerThreadID() == GetCurrentThreadId()) {
@@ -217,7 +218,11 @@ namespace
                 continue;
             }
             queue->AddTask([request = static_cast<Request>(index), deadline = GetTickCount64() + 2000] {
-                if (Queue::GetDrainOwnerThreadID() != GetCurrentThreadId() || GetTickCount64() > deadline) return;
+                if (Queue::GetDrainOwnerThreadID() != GetCurrentThreadId()) return;
+                if (GetTickCount64() > deadline) {
+                    REX::WARN("Portrait probe request {} expired before drain", static_cast<unsigned>(request));
+                    return;
+                }
                 try {
                     Process(request);
                 } catch (const std::exception& error) {

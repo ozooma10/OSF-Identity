@@ -110,7 +110,7 @@ function Invoke-IdentityManagerSwitch($Fixture) {
     }
     $probeLog = Join-Path $script:GameDocuments 'SFSE\Logs\OSFPortraitProbe.log'
     function Get-ProbeText {
-        if (Test-Path -LiteralPath $probeLog) { return [string](Get-Content -LiteralPath $probeLog -Raw -ErrorAction SilentlyContinue) }
+        if (Test-Path -LiteralPath $probeLog -PathType Leaf) { return [string](Read-SharedText $probeLog) }
         return ''
     }
     function Test-NavigationStep([string]$Action, [string]$Expected, [bool]$Accepted = $true) {
@@ -122,6 +122,7 @@ function Invoke-IdentityManagerSwitch($Fixture) {
             if ($reply -match 'Portrait command .*accepted=') { break }
         }
         Assert-Test ($reply -match "Portrait command .*accepted=$Accepted") "Navigation $Action returned $Accepted" $reply
+        Start-Sleep -Milliseconds 60
         Send-PortraitRequest Read
         for ($attempt = 0; $attempt -lt 20; $attempt++) {
             Start-Sleep -Milliseconds 150
@@ -161,8 +162,14 @@ function Invoke-IdentityManagerSwitch($Fixture) {
                 break
             }
         }
-        # Keep distinct visual checks within the relay budget even on a 4K runner.
-        if ($Step -in 'portrait-first','portrait-rotated','portrait-zoom','active','vanilla','portrait-next') {
+        # Keep distinct visual checks within the 8-PNG relay budget even on a 4K runner.
+        # Diagnostics adds 3 technical/disabled captures, so it takes 3 key portrait captures (8 total).
+        $portraitShots = if ($Fixture.case -eq 'Diagnostics') {
+            @('portrait-first', 'active', 'vanilla')
+        } else {
+            @('portrait-first', 'portrait-rotated', 'portrait-zoom', 'active', 'vanilla', 'portrait-next')
+        }
+        if ($Step -in $portraitShots) {
             $null = Save-Capture $Step
         }
         Add-Evidence 'portrait' "Observed $Step" @{target=$ready; probe=(Get-ProbeText).Substring($offset)}

@@ -90,8 +90,7 @@ function Invoke-IdentityCity {
                 $log.Contains("shadowed by pack='01-smoke-npc'")) 'Seven winning assignments armed'
         } else {
             Assert-Test ($log.Contains('preset selection overview: 0 winning, 0 unevaluated') -and
-                $log.Contains('startup scan found no valid assignments') -and
-                !$log.Contains('overlay runtime armed')) 'Zero assignments and inactive overlay runtime'
+                $log.Contains('startup scan found no active assignments; overlay runtime armed for Studio/Manager')) 'Zero assignments with empty armed runtime'
         }
     }
     $null = Invoke-ConsoleCommand 'coc CityNeonCore'

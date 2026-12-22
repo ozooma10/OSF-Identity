@@ -69,8 +69,8 @@ def capture(dest, args):
     print(f"Building {suite} benchmark in releasedbg", flush=True)
     build(dest, args.build_profile)
     fixture = ROOT / "fixtures/osf-identity/Packs"
-    sources = [*ROOT.glob("src/**/*.cpp"), *ROOT.glob("src/**/*.h"), ROOT / "xmake.lua",
-               HERE / "Trace.h", HERE / "Trace.cpp"]
+    sources = [*ROOT.glob("src/**/*.cpp"), *ROOT.glob("src/**/*.h"), *ROOT.glob("sdk/**/*.h"),
+               ROOT / "xmake.lua", HERE / "Trace.h", HERE / "Trace.cpp"]
     cfg = dict(machine=hashlib.sha256(socket.gethostname().encode()).hexdigest()[:16],
                cpu=platform.processor(), os=platform.platform(), arch=platform.machine(), core=core,
                mode="releasedbg", suite=suite, fixtures=hash_files(fixture.rglob("*")),

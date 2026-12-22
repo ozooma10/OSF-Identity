@@ -6,10 +6,11 @@ Start by checking the in-game Identity Manager (**Needs attention** group → op
 Documents/My Games/Starfield/SFSE/Logs/OSF Identity.log
 ```
 
-User pack order, disabled packs, and per-NPC look overrides are stored separately from your mod folders at:
+User pack order, disabled packs, per-NPC look overrides, and CharUI Studio saves are stored separately from your mod folders under:
 
 ```text
 Documents/My Games/Starfield/SFSE/OSFIdentity/manager.json
+Documents/My Games/Starfield/SFSE/OSFIdentity/Studio/
 ```
 
 OSF Settings lists problems with `manager.json` separately from pack problems in **Mod Issues**. Both can appear alongside a startup error.
@@ -31,12 +32,12 @@ OSF Identity did not load. Check that:
 
 Check the SFSE loader log for a plugin-loading error if `OSF Identity.log` is still absent.
 
-## No valid assignments
+## No active assignments
 
-Means the plugin loaded, but no preset was accepted:
+Means the plugin loaded and armed the runtime for Identity Manager and CharUI Studio, but no installed pack preset was active at startup:
 
 ```text
-[PackScanner] startup scan found no valid assignments
+[PackScanner] startup scan found no active assignments; overlay runtime armed for Studio/Manager
 ```
 
 The preceding warnings explain why. A valid pack uses this exact loose-file
@@ -71,6 +72,8 @@ Common discovery messages:
   required preset mod and restart Starfield.
 - `duplicate_convention_filename` or `duplicate_target` - the pack contains
   more than one filename for the same target.
+- `reserved_pack_name` - a folder inside `Packs/` was named `CharUI Studio`,
+  which is reserved for built-in CharUI Studio edits. Rename the pack folder.
 
 The pack folders and preset files must be loose files.
 
@@ -81,7 +84,7 @@ Look for one of these messages:
 - `plugin not loaded` - the owning-plugin folder does not exactly identify an enabled plugin, or that required plugin is missing.
 - `formID out of range for plugin tier` - the local FormID does not fit the owning plugin's full, medium, or small tier.
 - `did not resolve to TESNPC` - the ID is wrong or refers to a non-NPC form (such as a placed actor reference instead of the base NPC).
-- `preset issue` - the file is malformed or does not satisfy the contract selected by its extension. Use a real Creation Kit/CK-compatible `.npc` or CharGenMenu Version 2 `.json` export.
+- `preset issue` - the file is malformed or does not satisfy the contract selected by its extension (for example, `missing_slider_group` for a `.npc` bone slider with `ID: 0` and empty `GroupName`, or `duplicate_numeric_id` for aliased numeric keys such as `0108` and `108`). Use a real Creation Kit/CK-compatible `.npc` or CharGenMenu Version 2 `.json` export.
 - `dependency issue` - a race, headpart, morph, color, or AVM entry referenced by the preset could not be resolved or is incompatible with the target. The issue code and field printed on the same line identify the failed value.
 - `bone_slider_not_found` means the preset uses a face slider your game doesn't have. Install the face slider mod it was made with, such as Facial Preset Settings, and fully restart Starfield. The log has one line for each missing slider. If the extra sliders in the preset are all `0` (unused), Pack Maker can remove them without changing the face, so the slider mod is no longer needed.
 - `texture_not_found` means the texture did not match that layer in FaceDB and the game could not open it as a resource stream. Check the path and installed assets. For a custom texture stored only in a DX10 archive, try a loose DDS at the same path. A FaceDB match alone cannot verify the contents of the DDS.
