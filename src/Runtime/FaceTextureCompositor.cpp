@@ -2,11 +2,12 @@
 #include "Util/Log.h"
 #include "PublicationTicket.h"
 
+#include "RE/B/BSFaceGenManager.h"
 #include "RE/B/BSFaceGenTexture.h"
 #include "RE/C/CreationRenderer.h"
+#include "RE/S/StorageTableAppWriterSchedule.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cstddef>
 #include <optional>
 #include <unordered_map>
@@ -30,77 +31,32 @@ namespace Runtime
         std::uint64_t g_pendingPublicationId{ 0 };
         std::uint64_t g_nextPublicationId{ 0 };
 
-        // Proven on Starfield 1.16.244.0 (candidate for upstream CommonLibSF forge):
-        //   REL::ID(937240) -> 0x145FC2DA0 (double-indirected AppWriterSchedule**).
-        //   AppWriterSchedule::Commit (0x142938950, called via vt[1] by both
-        //   schedule implementations inside Main_RenderSubmit at 0x14188BADE)
-        //   commits every StorageTable column (advancing CoW writeEpoch +0x300
-        //   at 0x1429385B0) and then atomically increments writeFrame (+0x220)
-        //   at 0x142938A80.
         [[nodiscard]] std::optional<PublicationTicket::Frame> ReadStorageTableWriteFrame() noexcept
         {
-            static REL::Relocation<std::byte***> scheduleSlot{ REL::ID(937240) };
-            auto** holder = *scheduleSlot;
-            auto* schedule = holder ? *holder : nullptr;
-            if (!schedule) {
-                return std::nullopt;
-            }
-            auto* writeFrame = reinterpret_cast<PublicationTicket::Frame*>(schedule + 0x220);
-            return std::atomic_ref(*writeFrame).load(std::memory_order_acquire);
+            auto* schedule = RE::StorageTable::AppWriterSchedule::GetSingleton();
+            return schedule ? std::optional{ schedule->GetWriteFrame() } : std::nullopt;
         }
 
-        // Proven on Starfield 1.16.244.0 (candidate for upstream CommonLibSF forge):
-        //   REL::ID(937826) -> 0x1461DD700 (BSFaceGenManager*).
-        //   BSFaceGenManager::Update (ID 69553, 0x140D88B40) shares global
-        //   CurrentFaceTextures and CustomizationLayerConstants/Textures with
-        //   BSFaceGenUtils::Submit/Finalize. Its state machine (+0x5C00) is
-        //   active in states 1..9 (including state 3, the 1-frame yield after
-        //   Finalize), drains the lockless BSTMessageQueue at *(+0x5A80)+0x4800
-        //   (reserveWrite +0x800, commitWrite +0x840, reserveRead +0x880;
-        //   0x140617350/0x1406173D0), pending list count (+0x5AF0), and preset
-        //   loop (+0x5BF8 != -1 && +0x5AF8 != nullptr; 0x140D88D33..0x140D88D45).
         // Returns null when idle, otherwise a static description for the log.
         [[nodiscard]] const char* FindFaceGenManagerBlocker() noexcept
         {
-            static REL::Relocation<std::byte**> managerSlot{ REL::ID(937826) };
-            auto* mgr = *managerSlot;
-            if (!mgr) {
+            using enum RE::BSFaceGenManager::Activity;
+            auto* manager = RE::BSFaceGenManager::GetSingleton();
+            switch (manager ? manager->GetActivity() : kIdle) {
+            case kIdle:
                 return nullptr;
-            }
-            const auto state = std::atomic_ref(*reinterpret_cast<std::int32_t*>(mgr + 0x5C00))
-                                   .load(std::memory_order_acquire);
-            if (state != 0) {
-                return state == 8 ? "BSFaceGenManager is holding a finished face" : "BSFaceGenManager is compositing";
-            }
-            const auto pendingCount = std::atomic_ref(*reinterpret_cast<std::uint32_t*>(mgr + 0x5AF0))
-                                          .load(std::memory_order_acquire);
-            if (pendingCount != 0) {
+            case kCompositing:
+                return "BSFaceGenManager is compositing";
+            case kHolding:
+                return "BSFaceGenManager is holding a finished face";
+            case kPendingRequests:
                 return "BSFaceGenManager has pending requests";
+            case kPresets:
+                return "BSFaceGenManager is compositing presets";
+            case kQueuedMessages:
+                return "BSFaceGenManager has queued messages";
             }
-            const auto presetIndex = std::atomic_ref(*reinterpret_cast<std::int32_t*>(mgr + 0x5BF8))
-                                         .load(std::memory_order_acquire);
-            if (presetIndex != -1) {
-                const auto activeForm = std::atomic_ref(*reinterpret_cast<std::uintptr_t*>(mgr + 0x5AF8))
-                                            .load(std::memory_order_acquire);
-                if (activeForm != 0) {
-                    return "BSFaceGenManager is compositing presets";
-                }
-            }
-            auto* queueStorage = std::atomic_ref(*reinterpret_cast<std::byte**>(mgr + 0x5A80))
-                                     .load(std::memory_order_acquire);
-            if (queueStorage) {
-                auto* ring = queueStorage + 0x4800;
-                const auto reserveWrite = std::atomic_ref(*reinterpret_cast<std::uint32_t*>(ring + 0x800))
-                                              .load(std::memory_order_acquire);
-                const auto commitWrite = std::atomic_ref(*reinterpret_cast<std::uint32_t*>(ring + 0x840))
-                                             .load(std::memory_order_acquire);
-                const auto reserveRead = std::atomic_ref(*reinterpret_cast<std::uint32_t*>(ring + 0x880))
-                                             .load(std::memory_order_acquire);
-                if (reserveWrite != commitWrite || commitWrite != reserveRead) {
-                    return "BSFaceGenManager has queued messages";
-                }
-            }
-            return nullptr;
+            return "BSFaceGenManager is busy";
         }
 
         // Finalize() returns only after its packet is published, so an unusable
