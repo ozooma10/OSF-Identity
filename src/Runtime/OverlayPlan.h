@@ -59,6 +59,14 @@ namespace Runtime
             {
                 return now - started >= std::chrono::seconds(30);
             }
+
+            // A submission has no deadline. Its wait starts at the first blocked poll.
+            bool SubmitOverdue(Clock::time_point now) const noexcept
+            {
+                return stage == Stage::Submit && started != Clock::time_point{} && Expired(now);
+            }
+
+            bool FinalAttempt() const noexcept { return attempt >= maxAttempts; }
         };
 
         void Add(ID id, std::uintptr_t token, std::size_t layerCount)
@@ -273,6 +281,7 @@ namespace Runtime
                 for (auto& [id, slot] : slots) {
                     slot.next = 0;
                     slot.composeRetries = 0;
+                    slot.started = {};
                     slot.waiting.clear();
                     // A reset can replace the entire form table, even if the
                     // allocator reuses addresses. Re-resolve every template.
@@ -389,6 +398,7 @@ namespace Runtime
             inFlightID = 0;
             switch (result) {
             case Result::Wait:
+                if (step.stage == Stage::Submit && slot.started == Clock::time_point{}) slot.started = now;
                 if (step.bindMaterial) {
                     if (now >= step.nextSample) {
                         slot.waiting.front().nextSample = now + std::chrono::milliseconds(50);
@@ -514,6 +524,7 @@ namespace Runtime
             servedReady = slot.stage == Stage::Ready;
             Step step{ ++sequence, id, slot.token, slot.stage };
             step.started = slot.started;
+            step.attempt = slot.composeRetries + 1;
             if (servedReady) {
                 step.actor = slot.waiting.front().actor;
                 step.attempt = slot.waiting.front().failures + 1;

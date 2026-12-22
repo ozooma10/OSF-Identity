@@ -72,6 +72,8 @@ On Steam 1.16.244.0, finalization (`69634`) writes `CustomizationLayerTextures` 
 
 `FaceTextureCompositor` also retains the latest `PublicationTicket` globally across detached, replaced, reset, or disabled slots so a new `Submit` can never overwrite `CustomizationLayerConstants` inside an uncommitted StorageTable write epoch. If an external compositor user (such as `BSFaceGenManager` or CharGen) replaces the four shared texture handles at `910760` before finalization or retention, Identity declines to finalize or retain the superseded handles and requeues the base to `Submit` (up to `maxAttempts` retries) once the compositor is idle again.
 
+A blocked `Submit` waits without a deadline because another compositor user can legitimately hold the shared resources. After 30 seconds, and at most once a minute, the log names the blocking condition. If finalization cannot record a usable ticket, Identity waits for everything published by the next check instead, so the compositor cannot stay blocked on an unusable record.
+
 Keep submissions serialized through full StorageTable commit. On Steam 1.16.244.0, `69597` writes `CustomizationLayerConstants` in place while the current StorageTable write epoch is still open. Starting a second `Submit` before `Main_RenderSubmit` consumes the first job's `54145` update and commits `AppWriterSchedule` overwrites layer constant bitmasks for the in-flight frame, causing `CreationRendererPrivate::FaceCustomizationRenderPass` (`Starfield.exe+2B36E30`) to dereference a null texture column slot. Do not bypass the commit check on a second drain or use enqueue alone as a substitute for the publication barrier.
 
 ## Face material binding

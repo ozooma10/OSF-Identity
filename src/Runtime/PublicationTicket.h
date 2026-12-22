@@ -45,6 +45,18 @@ namespace Runtime
             return { after, writeFrameAfter };
         }
 
+        // Covers everything published so far. Replaces a ticket that could not
+        // record its own position, at the cost of waiting for later work too.
+        [[nodiscard]] static constexpr PublicationTicket Fence(
+            const Position published,
+            const std::optional<Frame> currentWriteFrame) noexcept
+        {
+            if (published >= kInvalidPosition || !currentWriteFrame) {
+                return {};
+            }
+            return { published, currentWriteFrame };
+        }
+
         [[nodiscard]] constexpr bool Committed(
             const Position consumed,
             const std::optional<Frame> currentWriteFrame) const noexcept

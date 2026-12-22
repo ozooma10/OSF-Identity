@@ -82,6 +82,8 @@ namespace Runtime
         // Submitted outputs belong to the renderer for process lifetime.
         // Only this active output may be polled or finalized by Identity.
         FaceTextureComposite* m_output{};
+        // Native drain only. Limits warnings while another compositor user blocks submissions.
+        OverlayPlan::Clock::time_point m_nextSubmitWarning{};
         // Native-drain-only transient cache reused across post-Reset rebinds.
         std::unique_ptr<RebindCache> m_rebindCache;
         struct CloneVanillaEntry

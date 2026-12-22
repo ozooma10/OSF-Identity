@@ -57,22 +57,23 @@ namespace Runtime
         //   (reserveWrite +0x800, commitWrite +0x840, reserveRead +0x880;
         //   0x140617350/0x1406173D0), pending list count (+0x5AF0), and preset
         //   loop (+0x5BF8 != -1 && +0x5AF8 != nullptr; 0x140D88D33..0x140D88D45).
-        [[nodiscard]] bool IsFaceGenManagerIdle() noexcept
+        // Returns null when idle, otherwise a static description for the log.
+        [[nodiscard]] const char* FindFaceGenManagerBlocker() noexcept
         {
             static REL::Relocation<std::byte**> managerSlot{ REL::ID(937826) };
             auto* mgr = *managerSlot;
             if (!mgr) {
-                return true;
+                return nullptr;
             }
             const auto state = std::atomic_ref(*reinterpret_cast<std::int32_t*>(mgr + 0x5C00))
                                    .load(std::memory_order_acquire);
             if (state != 0) {
-                return false;
+                return state == 8 ? "BSFaceGenManager is holding a finished face" : "BSFaceGenManager is compositing";
             }
             const auto pendingCount = std::atomic_ref(*reinterpret_cast<std::uint32_t*>(mgr + 0x5AF0))
                                           .load(std::memory_order_acquire);
             if (pendingCount != 0) {
-                return false;
+                return "BSFaceGenManager has pending requests";
             }
             const auto presetIndex = std::atomic_ref(*reinterpret_cast<std::int32_t*>(mgr + 0x5BF8))
                                          .load(std::memory_order_acquire);
@@ -80,7 +81,7 @@ namespace Runtime
                 const auto activeForm = std::atomic_ref(*reinterpret_cast<std::uintptr_t*>(mgr + 0x5AF8))
                                             .load(std::memory_order_acquire);
                 if (activeForm != 0) {
-                    return false;
+                    return "BSFaceGenManager is compositing presets";
                 }
             }
             auto* queueStorage = std::atomic_ref(*reinterpret_cast<std::byte**>(mgr + 0x5A80))
@@ -94,10 +95,21 @@ namespace Runtime
                 const auto reserveRead = std::atomic_ref(*reinterpret_cast<std::uint32_t*>(ring + 0x880))
                                              .load(std::memory_order_acquire);
                 if (reserveWrite != commitWrite || commitWrite != reserveRead) {
-                    return false;
+                    return "BSFaceGenManager has queued messages";
                 }
             }
-            return true;
+            return nullptr;
+        }
+
+        // Finalize() returns only after its packet is published, so an unusable
+        // ticket can safely wait for everything published by now instead.
+        [[nodiscard]] bool IsCommitted(PublicationTicket& ticket) noexcept
+        {
+            if (!ticket.Valid()) {
+                ticket = PublicationTicket::Fence(
+                    RE::CreationRenderer::ReadPublishedCursor(), ReadStorageTableWriteFrame());
+            }
+            return ticket.Committed(RE::CreationRenderer::ReadConsumedCursor(), ReadStorageTableWriteFrame());
         }
 
         [[nodiscard]] bool IsPendingPublicationCommitted() noexcept
@@ -105,9 +117,7 @@ namespace Runtime
             if (!g_pendingPublication) {
                 return true;
             }
-            if (!g_pendingPublication->Committed(
-                    RE::CreationRenderer::ReadConsumedCursor(),
-                    ReadStorageTableWriteFrame())) {
+            if (!IsCommitted(*g_pendingPublication)) {
                 return false;
             }
             g_pendingPublication.reset();
@@ -148,12 +158,18 @@ namespace Runtime
         delete composite;
     }
 
-    bool CanSubmitFaceTextureComposite() noexcept
+    const char* FindFaceTextureSubmitBlocker() noexcept
     {
-        return ReadStorageTableWriteFrame().has_value() &&
-               IsPendingPublicationCommitted() &&
-               RE::BSFaceGenUtils::IsFaceTexturePublicationIdle() &&
-               IsFaceGenManagerIdle();
+        if (!ReadStorageTableWriteFrame()) {
+            return "the renderer write schedule is unavailable";
+        }
+        if (!IsPendingPublicationCommitted()) {
+            return "the previous face is not committed by the renderer";
+        }
+        if (!RE::BSFaceGenUtils::IsFaceTexturePublicationIdle()) {
+            return "CharGen is publishing face textures";
+        }
+        return FindFaceGenManagerBlocker();
     }
 
     bool StartFaceTextureComposite(FaceTextureComposite* composite, RE::TESNPC* npc) noexcept
@@ -192,21 +208,19 @@ namespace Runtime
         composite->update = PublicationTicket::Capture(before, after, writeFrame);
         g_pendingPublication = composite->update;
         if (!composite->update.Valid()) {
-            REX::WARN("[FaceTextureCompositor] finalization ticket invalid (before={} after={} hasFrame={})",
+            REX::WARN("[FaceTextureCompositor] finalization ticket invalid (before={} after={} hasFrame={}), waiting for all published work",
                 before, after, writeFrame.has_value());
         }
         IDENTITY_DEBUG("[FaceTextureCompositor] finalized generated face textures");
         return true;
     }
 
-    bool IsFaceTexturePublicationReady(const FaceTextureComposite* composite) noexcept
+    bool IsFaceTexturePublicationReady(FaceTextureComposite* composite) noexcept
     {
         if (!composite) {
             return false;
         }
-        if (!composite->update.Committed(
-                RE::CreationRenderer::ReadConsumedCursor(),
-                ReadStorageTableWriteFrame())) {
+        if (!IsCommitted(composite->update)) {
             return false;
         }
         if (g_pendingPublication && *g_pendingPublication == composite->update) {

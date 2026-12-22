@@ -18,11 +18,12 @@ namespace Runtime
     [[nodiscard]] FaceTextureComposite* CreateFaceTextureComposite();
     void DestroyUnstartedFaceTextureComposite(FaceTextureComposite* composite) noexcept;
 
-    [[nodiscard]] bool CanSubmitFaceTextureComposite() noexcept;
+    // Null when a submission is safe, otherwise a static description of what blocks it.
+    [[nodiscard]] const char* FindFaceTextureSubmitBlocker() noexcept;
     [[nodiscard]] bool StartFaceTextureComposite(FaceTextureComposite* composite, RE::TESNPC* npc) noexcept;
     [[nodiscard]] bool IsFaceTextureCompositeReady(FaceTextureComposite* composite) noexcept;
     [[nodiscard]] bool FinalizeFaceTextureComposite(FaceTextureComposite* composite) noexcept;
-    [[nodiscard]] bool IsFaceTexturePublicationReady(const FaceTextureComposite* composite) noexcept;
+    [[nodiscard]] bool IsFaceTexturePublicationReady(FaceTextureComposite* composite) noexcept;
     [[nodiscard]] FaceTextureRetainResult RetainFaceTextures(FaceTextureComposite* output, std::uint32_t id);
     void ReleaseRetainedFaceTextures(std::uint32_t id) noexcept;
     void ReleaseAllRetainedFaceTextures() noexcept;

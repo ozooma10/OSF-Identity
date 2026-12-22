@@ -446,6 +446,11 @@ int main()
               !ticket.Committed(20, std::nullopt) &&
               !ticket.Committed(1, 101u),
             "zero advance, missing writeFrame, sentinel and backward positions fail closed");
+        const auto fence = Ticket::Fence(20, 100u);
+        Check(fence.Valid() && !fence.Committed(19, 101u) && !fence.Committed(20, 100u) && fence.Committed(20, 101u),
+            "fence replaces an unusable ticket and clears after the next full commit");
+        Check(!Ticket::Fence(Ticket::kInvalidPosition, 100u).Valid() && !Ticket::Fence(20, std::nullopt).Valid(),
+            "fence stays unusable until the renderer state is readable");
 
         using Plan = Runtime::OverlayPlan;
         using R = Plan::Result;
@@ -475,12 +480,34 @@ int main()
         plan.Finish(plan.Take().value(), R::Ready);
         Check(plan.Take()->stage == S::Ready, "recovered composition transitions to Ready");
 
+        {
+            const auto start = Plan::Clock::time_point{ std::chrono::hours(1) };
+            Plan blocked;
+            blocked.Add(1, 101, true);
+            blocked.Observe({ 9, 91, 1, 90, 91 });
+            auto step = blocked.Take().value();
+            Check(!step.SubmitOverdue(start), "first submission poll is never overdue");
+            blocked.Finish(step, R::Wait, start);
+            step = blocked.Take().value();
+            Check(!step.SubmitOverdue(start + std::chrono::seconds(29)) &&
+                step.SubmitOverdue(start + std::chrono::seconds(30)), "blocked submission becomes overdue after 30 seconds");
+            blocked.Finish(step, R::Wait, start + std::chrono::seconds(30));
+            step = blocked.Take().value();
+            Check(step.stage == S::Submit && step.started == start, "repeated waits keep the original start and stay eligible");
+            blocked.TransitionWorld(Plan::Transition::BeginLoad);
+            blocked.TransitionWorld(Plan::Transition::Loaded);
+            blocked.Observe({ 9, 91, 1, 90, 91 });
+            Check(!blocked.Take()->SubmitOverdue(start + std::chrono::hours(1)), "a new world restarts the submission wait");
+        }
+
         Plan exhausted;
         exhausted.Add(1, 101, true);
         exhausted.Observe({ 9, 91, 1, 90, 91 });
         for (unsigned i = 0; i < Plan::maxAttempts; ++i) {
             exhausted.Finish(exhausted.Take().value(), R::Submitted);
-            exhausted.Finish(exhausted.Take().value(), R::Retry);
+            const auto compose = exhausted.Take().value();
+            Check(compose.FinalAttempt() == (i + 1 == Plan::maxAttempts), "only the attempt that disables the base is final");
+            exhausted.Finish(compose, R::Retry);
         }
         Check(exhausted.StageOf(1) == S::Disabled && !exhausted.Pending(),
             "repeated composition supersession is bounded and disables the base");

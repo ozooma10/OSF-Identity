@@ -1033,7 +1033,14 @@ namespace Runtime
         if (step.stage == Stage::Submit) {
             // Wait until no prior Identity finalization is uncommitted in the
             // renderer and CharGen / BSFaceGenManager is idle.
-            if (!IDENTITY_TIME("engine.barrier", step.id, CanSubmitFaceTextureComposite())) return Result::Wait;
+            if (const auto* blocker = IDENTITY_TIME("engine.barrier", step.id, FindFaceTextureSubmitBlocker())) {
+                if (step.SubmitOverdue(now) && now >= m_nextSubmitWarning) {
+                    m_nextSubmitWarning = now + std::chrono::minutes(1);
+                    REX::WARN("[OverlayRuntime] face-texture submission for base=0x{:08X} has waited {}s because {}",
+                        step.id, std::chrono::duration_cast<std::chrono::seconds>(now - step.started).count(), blocker);
+                }
+                return Result::Wait;
+            }
             if (!NeedsFaceTextureComposite(target)) {
                 REX::WARN("[OverlayRuntime] face textures missing for base=0x{:08X}", step.id);
                 return Result::Disable;
@@ -1062,7 +1069,8 @@ namespace Runtime
             }
             if (!Current(step)) return Result::Wait;
             if (!IDENTITY_TIME("engine.finalize", step.id, FinalizeFaceTextureComposite(output))) {
-                REX::WARN("[OverlayRuntime] face-texture composition superseded before finalization for base=0x{:08X}, retrying", step.id);
+                REX::WARN("[OverlayRuntime] face-texture composition superseded before finalization for base=0x{:08X}, {}", step.id,
+                    step.FinalAttempt() ? "disabling base" : "retrying");
                 return Result::Retry;
             }
             return Result::Finalized;
@@ -1084,7 +1092,8 @@ namespace Runtime
         case FaceTextureRetainResult::kRetained:
             break;
         case FaceTextureRetainResult::kSuperseded:
-            REX::WARN("[OverlayRuntime] face textures superseded before retention for base=0x{:08X}, retrying", step.id);
+            REX::WARN("[OverlayRuntime] face textures superseded before retention for base=0x{:08X}, {}", step.id,
+                step.FinalAttempt() ? "disabling base" : "retrying");
             return Result::Retry;
         case FaceTextureRetainResult::kMissingTexture:
             REX::WARN("[OverlayRuntime] face textures missing for base=0x{:08X}", step.id);
