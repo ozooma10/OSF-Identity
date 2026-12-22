@@ -343,7 +343,30 @@ int main(const int argc, char* argv[])
     Check(missingBodyStart != std::string::npos && missingBodyEnd != std::string::npos &&
               missingBodyResult.preset && missingBodyResult.issues.empty() &&
               missingBodyResult.preset->bodyMorphRegionValues.empty(),
-          "omitted CharGen JSON body morph data preserves the target body");
+          "omitted CharGen JSON body morph data normalizes to empty array");
+
+    auto signedBodyJson = charGenJsonText;
+    const auto signedBodyStart = signedBodyJson.find(R"(    "BodyMorphRegionValues": [)");
+    const auto signedBodyEnd = signedBodyJson.find(R"(    "Dependencies": [)", signedBodyStart);
+    if (signedBodyStart != std::string::npos && signedBodyEnd != std::string::npos) {
+        signedBodyJson.replace(
+            signedBodyStart,
+            signedBodyEnd - signedBodyStart,
+            "    \"BodyMorphRegionValues\": [-1.0, -0.45, 0.0, 0.25, 1.0],\n");
+    }
+    const auto signedBodyRes = NA::ParseCharGenJsonPreset(signedBodyJson, "signed-body.json");
+    Check(signedBodyRes.preset && signedBodyRes.issues.empty() &&
+              signedBodyRes.preset->bodyMorphRegionValues.size() == 5 &&
+              signedBodyRes.preset->bodyMorphRegionValues[0] == -1.0 &&
+              signedBodyRes.preset->bodyMorphRegionValues[1] == -0.45 &&
+              signedBodyRes.preset->bodyMorphRegionValues[4] == 1.0,
+          "signed CharGen JSON body morph values in [-1, 1] accepted");
+    auto badSignedBodyJson = signedBodyJson;
+    Check(ReplaceOnce(badSignedBodyJson, "-1.0,", "-1.01,") && RejectsCharGenJson(badSignedBodyJson),
+          "below-range signed CharGen JSON body morph value rejected");
+    badSignedBodyJson = signedBodyJson;
+    Check(ReplaceOnce(badSignedBodyJson, "1.0]", "1.01]") && RejectsCharGenJson(badSignedBodyJson),
+          "above-range CharGen JSON body morph value rejected");
 
     auto jsonModified = charGenJsonText;
     Check(ReplaceOnce(jsonModified, "{", R"({"Surprise":1,)") && RejectsCharGenJson(jsonModified),
@@ -474,7 +497,7 @@ int main(const int argc, char* argv[])
     auto emptyBodyResult = NA::ParseCkPreset(modified, "empty-body-regions.npc");
     Check(emptyBodyReplaced && emptyBodyResult.preset && emptyBodyResult.issues.empty() &&
               emptyBodyResult.preset->bodyMorphRegionValues.empty(),
-          "producer-empty body morph region array preserves target body data");
+          "producer-empty body morph region array normalizes to empty array");
 
     modified = baselineJson;
     Check(ReplaceOnce(modified, "[ 0, 0.20999999344348907, 0, 0, 0 ]",

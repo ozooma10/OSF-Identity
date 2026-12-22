@@ -451,6 +451,21 @@ int main()
             "fence replaces an unusable ticket and clears after the next full commit");
         Check(!Ticket::Fence(Ticket::kInvalidPosition, 100u).Valid() && !Ticket::Fence(20, std::nullopt).Valid(),
             "fence stays unusable until the renderer state is readable");
+        {
+            auto delayed = Ticket::Capture(19, 20, 100u);
+            Check(!delayed.PollCommitted(19, 101u) && delayed.writeFrame == 101u,
+                "delayed consume rebases writeFrame past earlier commits");
+            Check(!delayed.PollCommitted(20, 101u),
+                "delayed consume waits for the consuming frame's StorageTable commit");
+            Check(delayed.PollCommitted(20, 102u),
+                "delayed consume clears once the consuming frame commits");
+
+            auto wrapDelayed = Ticket::Capture(19, 20, 0xFFFFFFFFu);
+            Check(!wrapDelayed.PollCommitted(19, 0u) && wrapDelayed.writeFrame == 0u &&
+                  !wrapDelayed.PollCommitted(20, 0u) &&
+                  wrapDelayed.PollCommitted(20, 1u),
+                "delayed consume rebase handles 32-bit writeFrame wraparound");
+        }
 
         using Plan = Runtime::OverlayPlan;
         using R = Plan::Result;
@@ -485,19 +500,64 @@ int main()
             Plan blocked;
             blocked.Add(1, 101, true);
             blocked.Observe({ 9, 91, 1, 90, 91 });
-            auto step = blocked.Take().value();
+            const auto backoff = std::chrono::milliseconds(50);
+            auto step = blocked.TakeReady(start).value();
             Check(!step.SubmitOverdue(start), "first submission poll is never overdue");
             blocked.Finish(step, R::Wait, start);
-            step = blocked.Take().value();
+            Check(blocked.NextDispatchTime(start) == start + backoff &&
+                  !blocked.TakeReady(start + std::chrono::milliseconds(10)).has_value(),
+                "blocked submission backs off for 50ms instead of spinning every frame");
+            step = blocked.TakeReady(start + backoff).value();
             Check(!step.SubmitOverdue(start + std::chrono::seconds(29)) &&
                 step.SubmitOverdue(start + std::chrono::seconds(30)), "blocked submission becomes overdue after 30 seconds");
             blocked.Finish(step, R::Wait, start + std::chrono::seconds(30));
-            step = blocked.Take().value();
+            step = blocked.TakeReady(start + std::chrono::seconds(30) + backoff).value();
             Check(step.stage == S::Submit && step.started == start, "repeated waits keep the original start and stay eligible");
+
+            blocked.Finish(step, R::Wait, start + std::chrono::seconds(20));
+            blocked.SetMenuSuspended(true, start + std::chrono::seconds(20));
+            blocked.SetMenuSuspended(false, start + std::chrono::seconds(50));
+            const auto resumed = blocked.TakeReady(start + std::chrono::seconds(50) + backoff);
+            Check(resumed.has_value() && !resumed->SubmitOverdue(start + std::chrono::seconds(55)),
+                "menu suspension shifts blocked submission start and backoff cleanly");
+
             blocked.TransitionWorld(Plan::Transition::BeginLoad);
             blocked.TransitionWorld(Plan::Transition::Loaded);
             blocked.Observe({ 9, 91, 1, 90, 91 });
-            Check(!blocked.Take()->SubmitOverdue(start + std::chrono::hours(1)), "a new world restarts the submission wait");
+            Check(!blocked.TakeReady(start + std::chrono::hours(1))->SubmitOverdue(start + std::chrono::hours(1)), "a new world restarts the submission wait");
+        }
+
+        {
+            const auto backoff = std::chrono::milliseconds(50);
+            const auto t0 = Plan::Clock::time_point{ std::chrono::hours(2) };
+            Plan forced;
+            forced.Add(1, 101, true);
+            forced.Observe({ 9, 91, 1, 90, 91 });
+            forced.Finish(forced.TakeReady(t0).value(), R::Submitted, t0);
+            forced.Finish(forced.TakeReady(t0).value(), R::Finalized, t0);
+            forced.Finish(forced.TakeReady(t0).value(), R::Ready, t0);
+            const auto refresh = forced.TakeReady(t0).value();
+            Check(refresh.stage == S::Ready && !refresh.bindMaterial, "initial layered apply requests full refresh");
+            forced.Finish(refresh, R::Refreshed, t0);
+            const auto firstSample = forced.TakeReady(t0);
+            Check(firstSample.has_value() && firstSample->bindMaterial, "Refreshed queues initial material sample");
+            if (firstSample) forced.Finish(*firstSample, R::Settling, t0);
+            Check(forced.NextDispatchTime(t0) == t0 + backoff && !forced.TakeReady(t0).has_value(),
+                "settling material sleeps until sample interval");
+            forced.Observe({ 9, 91, 1, 90, 91 }, false, true);
+            const auto upgraded = forced.TakeReady(t0);
+            Check(upgraded.has_value() && upgraded->stage == S::Ready && !upgraded->bindMaterial,
+                "forceRefresh upgrades waiting bindMaterial entry to immediate full refresh");
+
+            // Also verify forceRefresh while actor is currently in-flight during a material check.
+            if (upgraded) forced.Finish(*upgraded, R::Refreshed, t0);
+            const auto checking = forced.TakeReady(t0);
+            Check(checking.has_value() && checking->bindMaterial, "material check starts after refresh");
+            forced.Observe({ 9, 91, 1, 90, 91 }, false, true);
+            if (checking) forced.Finish(*checking, R::Applied, t0);
+            const auto reordered = forced.TakeReady(t0);
+            Check(reordered.has_value() && !reordered->bindMaterial,
+                "forceRefresh observed during in-flight material check requeues full refresh");
         }
 
         Plan exhausted;
@@ -813,6 +873,15 @@ int main()
               studioPack->assignments.front().target.plugin == "Starfield.esm" &&
               studioPack->assignments.front().target.localFormID == 0x5983u,
           "Studio directory is discovered as the built-in CharUI Studio pack");
+
+    const auto reservedRoot = root / "reserved-studio-name";
+    Write(reservedRoot / "charui studio" / "Starfield.esm" / "00005983.npc", "{}");
+    Write(reservedRoot / "Regular Pack" / "Starfield.esm" / "00005983.npc", "{}");
+    const auto reserved = Config::DiscoverPacks(reservedRoot);
+    Check(reserved.packs.size() == 1 &&
+              reserved.packs.front().id == "Regular Pack" &&
+              HasIssue(reserved, "reserved_pack_name"),
+          "Packs folder named CharUI Studio (case-insensitively) is rejected as reserved_pack_name");
 
     std::filesystem::remove_all(root, ec);
     std::cout << "RESULT failed=" << g_failed << '\n';

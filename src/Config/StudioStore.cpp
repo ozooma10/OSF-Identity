@@ -87,6 +87,16 @@ namespace Config
             return Util::EqualsASCIIFolded(normLeft.string(), normRight.string());
 #endif
         }
+
+        bool IsValidStudioTargetPath(const std::filesystem::path& path, const std::filesystem::path& studioRoot)
+        {
+            if (studioRoot.empty() || path.empty()) return false;
+            const auto normalized = path.lexically_normal();
+            const auto parent = normalized.parent_path();
+            return !parent.empty() && parent.has_parent_path() &&
+                   !PathsMatch(parent, studioRoot) &&
+                   PathsMatch(parent.parent_path(), studioRoot);
+        }
     }
 
     std::optional<std::filesystem::path> StudioPresetPath(
@@ -276,7 +286,7 @@ namespace Config
 
     bool AsyncStudioPresetWriter::ScheduleWrite(const std::filesystem::path& path, std::string contents)
     {
-        if (m_studioRoot.empty() || path.empty()) return false;
+        if (!IsValidStudioTargetPath(path, m_studioRoot) || contents.empty() || contents.size() > kMaxPresetBytes) return false;
         const std::scoped_lock lock{ m_mutex };
         if (m_stopping || !m_work) return false;
         for (auto it = m_queue.begin(); it != m_queue.end();) {
@@ -293,7 +303,7 @@ namespace Config
 
     bool AsyncStudioPresetWriter::ScheduleDelete(const std::filesystem::path& path)
     {
-        if (m_studioRoot.empty() || path.empty()) return false;
+        if (!IsValidStudioTargetPath(path, m_studioRoot)) return false;
         const std::scoped_lock lock{ m_mutex };
         if (m_stopping || !m_work) return false;
         for (auto it = m_queue.begin(); it != m_queue.end();) {
@@ -348,7 +358,7 @@ namespace Config
 
     bool AsyncStudioPresetWriter::ScheduleWrite(const std::filesystem::path& path, std::string contents)
     {
-        if (m_studioRoot.empty() || path.empty()) return false;
+        if (!IsValidStudioTargetPath(path, m_studioRoot) || contents.empty() || contents.size() > kMaxPresetBytes) return false;
         {
             const std::scoped_lock lock{ m_mutex };
             if (m_stopping) return false;
@@ -364,7 +374,7 @@ namespace Config
 
     bool AsyncStudioPresetWriter::ScheduleDelete(const std::filesystem::path& path)
     {
-        if (m_studioRoot.empty() || path.empty()) return false;
+        if (!IsValidStudioTargetPath(path, m_studioRoot)) return false;
         {
             const std::scoped_lock lock{ m_mutex };
             if (m_stopping) return false;

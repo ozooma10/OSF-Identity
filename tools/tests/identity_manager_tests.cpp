@@ -1,5 +1,6 @@
 #include "Config/IdentityCatalog.h"
 #include "Config/ManagerConfig.h"
+#include "Config/Preset.h"
 #include "Config/StudioStore.h"
 #include "Integration/SettingsBridge.h"
 #include "OSFIdentityAPI.h"
@@ -1189,6 +1190,19 @@ namespace
         EXPECT(!vm.BuildSnapshot().choices.front().active);
         EXPECT(vm.HandleCommand("back"));
         EXPECT(vm.BuildSnapshot().rows[1].selected);
+
+        // Action-rejection feedback takes precedence over a failing preview NPC banner.
+        data.failures.emplace(0x5983u, Runtime::AppearanceError::kIncomplete);
+        data.runtimeStages.emplace(0x5983u, Runtime::OverlayPlan::Stage::Disabled);
+        vm.SetData(data);
+        EXPECT(vm.HandleCommand("tab", "0"));
+        EXPECT(vm.HandleCommand("activate"));
+        EXPECT(!vm.HandleCommand("clickChoice", "0"));
+        const auto actionWins = vm.BuildSnapshot();
+        EXPECT(actionWins.feedbackIsError && actionWins.feedbackBanner.contains("slider"));
+        EXPECT(!vm.HandleCommand("clickChoice", "1"));
+        const auto disabledWins = vm.BuildSnapshot();
+        EXPECT(disabledWins.feedbackIsError && disabledWins.feedbackBanner.contains("Turn this pack on"));
     }
 
     void TestListNavigation()
@@ -1364,10 +1378,14 @@ namespace
 
     void TestStudioStoreAndPackPriority()
     {
+        static_assert(std::is_trivially_copyable_v<OSFIdentity::API::NpcStatus>);
+        static_assert(std::is_trivially_copyable_v<OSFIdentity::API::StudioOverrideEntry>);
         EXPECT(OSFIdentity::API::Supports(OSFIdentity::API::kVersion, OSFIdentity::API::kBaseVersion));
+        EXPECT(OSFIdentity::API::Supports(0x00010002u, 0x00010000u));
+        EXPECT(!OSFIdentity::API::Supports(0x00010000u, 0x00010001u));
         EXPECT(!OSFIdentity::API::Supports(0x00020000u, OSFIdentity::API::kBaseVersion));
 
-        const auto studioRoot = MakeTempDir("studio_store");
+        const auto studioRoot = MakeTempDir("studio_store") / std::filesystem::path(u8"st\u00FCdio_\u65E5\u672C\u8A9E");
         EXPECT(!Config::StudioPresetPath(studioRoot, "NotAPlugin.txt", 0x5983).has_value());
         EXPECT(!Config::StudioPresetPath(studioRoot, "Starfield.esm", 0).has_value());
         EXPECT(!Config::StudioPresetPath(studioRoot, "Starfield.esm", 0x01000000u).has_value());
@@ -1376,30 +1394,64 @@ namespace
         EXPECT(sarahPath.has_value());
         EXPECT(sarahPath->filename() == "00005983.npc");
 
+        // Reject empty, oversized, and out-of-root paths.
         {
-            Config::AsyncStudioPresetWriter writer{ studioRoot };
-            EXPECT(writer.ScheduleWrite(*sarahPath, R"({"first":true})"));
-            EXPECT(writer.ScheduleWrite(*sarahPath, R"({"second":true})"));
-            writer.Flush();
-            EXPECT(writer.LastError().empty());
+            std::atomic<int> errorCalls{ 0 };
+            auto writer = std::make_shared<Config::AsyncStudioPresetWriter>(
+                studioRoot,
+                [&](std::string_view) { ++errorCalls; });
+            EXPECT(!writer->ScheduleWrite(*sarahPath, ""));
+            EXPECT(!writer->ScheduleWrite(*sarahPath, std::string(Config::kMaxPresetBytes + 1, 'a')));
+            const auto outsidePath = studioRoot.parent_path() / "Starfield.esm" / "00005983.npc";
+            EXPECT(!writer->ScheduleWrite(outsidePath, R"({"escape":true})"));
+            EXPECT(!writer->ScheduleDelete(outsidePath));
+
+            EXPECT(writer->ScheduleWrite(*sarahPath, R"({"first":true})"));
+            EXPECT(writer->ScheduleWrite(*sarahPath, R"({"second":true})"));
+            writer->Flush();
+            EXPECT(writer->LastError().empty() && writer->ErrorRevision() == 0 && errorCalls.load() == 0);
             {
                 std::ifstream in{ *sarahPath, std::ios::binary };
                 std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 EXPECT(body == R"({"second":true})");
             }
 
-            EXPECT(writer.ScheduleDelete(*sarahPath));
-            writer.Flush();
-            EXPECT(writer.LastError().empty());
+            EXPECT(writer->ScheduleDelete(*sarahPath));
+            writer->Flush();
+            EXPECT(writer->LastError().empty());
             EXPECT(!std::filesystem::exists(*sarahPath));
             EXPECT(!std::filesystem::exists(sarahPath->parent_path()));
             EXPECT(std::filesystem::exists(studioRoot));
+
+            // Occupy target path with a directory to force an async write error and verify ManagerViewModel surfaces it.
+            const auto blockedPath = Config::StudioPresetPath(studioRoot, "Starfield.esm", 0x59A7u);
+            EXPECT(blockedPath.has_value());
+            std::error_code dirEc;
+            std::filesystem::create_directories(*blockedPath, dirEc);
+            UI::ManagerViewModel vm;
+            vm.SetData({ .runtimeOperational = true, .studioWriter = writer });
+            EXPECT(vm.ConsumeChanged() && !vm.ConsumeChanged());
+            EXPECT(writer->ScheduleWrite(*blockedPath, R"({"blocked":true})"));
+            writer->Flush();
+            EXPECT(errorCalls.load() == 1 && writer->ErrorRevision() == 1 && !writer->LastError().empty());
+            EXPECT(vm.ConsumeChanged() && !vm.ConsumeChanged());
+            const auto snap = vm.BuildSnapshot();
+            EXPECT(snap.feedbackIsError && snap.feedbackBanner.contains("CharUI Studio"));
+            std::filesystem::remove_all(*blockedPath, dirEc);
         }
 
-        // Studio pack prepended into packOrder wins over Nexus packs and appears at priority 0.
+        // Destructor flushes pending Studio writes without explicit Flush().
+        {
+            Config::AsyncStudioPresetWriter writer{ studioRoot };
+            EXPECT(writer.ScheduleWrite(*sarahPath, R"({"flushedOnDtor":true})"));
+        }
+        EXPECT(std::filesystem::exists(*sarahPath));
+
+        // CharUI Studio defaults ahead of all Nexus packs even with empty packOrder,
+        // when packOrder omits Studio, and after ResetPackOrder(), while honoring explicit MovePack.
         Config::ManagerConfig cfg;
-        cfg.packOrder.push_back(std::string(Config::kStudioPackID));
         Config::IdentityCatalog cat;
+        cat.packs.push_back({ .id = "00_ZeroPack" });
         cat.packs.push_back({ .id = "AlphaPack" });
         cat.packs.push_back({ .id = std::string(Config::kStudioPackID) });
         auto& npc = cat.npcs.emplace_back();
@@ -1408,16 +1460,56 @@ namespace
         npc.runtimeFormID = 0x5983u;
         npc.displayName = "Sarah Morgan";
         npc.targetResolved = true;
+        npc.candidates.push_back({ .packID = "00_ZeroPack", .status = Config::CandidateStatus::kShadowed });
         npc.candidates.push_back({ .packID = "AlphaPack", .status = Config::CandidateStatus::kShadowed });
         npc.candidates.push_back({ .packID = std::string(Config::kStudioPackID), .status = Config::CandidateStatus::kShadowed });
 
         Config::RecomputeCatalogState(cat, cfg);
         EXPECT(cat.packs.front().id == Config::kStudioPackID);
-        EXPECT(npc.activeCandidateIndex.has_value());
-        EXPECT(npc.candidates[*npc.activeCandidateIndex].packID == Config::kStudioPackID);
+        EXPECT(npc.activeCandidateIndex.has_value() && npc.candidates[*npc.activeCandidateIndex].packID == Config::kStudioPackID);
+
+        // Unlisted Studio still outranks explicitly ordered Nexus packs.
+        cfg.packOrder = { "AlphaPack", "00_ZeroPack" };
+        Config::RecomputeCatalogState(cat, cfg);
+        EXPECT(cat.packs.front().id == Config::kStudioPackID);
+        EXPECT(cat.packs[1].id == "AlphaPack" && cat.packs[2].id == "00_ZeroPack");
+
+        // Moving Studio down explicitly overrides its default top priority.
+        const std::vector<std::string> allPacks{ "00_ZeroPack", "AlphaPack", std::string(Config::kStudioPackID) };
+        EXPECT(cfg.MovePack(allPacks, Config::kStudioPackID, 1));
+        Config::RecomputeCatalogState(cat, cfg);
+        EXPECT(cat.packs[0].id == "AlphaPack" && cat.packs[1].id == Config::kStudioPackID);
+        EXPECT(npc.activeCandidateIndex.has_value() && npc.candidates[*npc.activeCandidateIndex].packID == "AlphaPack");
+
+        // ResetPackOrder puts Studio back at top ahead of 00_ZeroPack.
+        cfg.ResetPackOrder();
+        Config::RecomputeCatalogState(cat, cfg);
+        EXPECT(cat.packs.front().id == Config::kStudioPackID);
+        EXPECT(cat.packs[1].id == "00_ZeroPack" && cat.packs[2].id == "AlphaPack");
+
+        // Pack technical details shows Studio storage location and deduplicates pack issues.
+        cat.discoveryIssues.push_back({ .code = "invalid_preset", .packID = std::string(Config::kStudioPackID), .fileLabel = "f.npc", .message = "empty" });
+        cat.discoveryIssues.push_back({ .code = "invalid_preset", .packID = std::string(Config::kStudioPackID), .fileLabel = "f.npc", .message = "empty" });
+        UI::ManagerViewModel studioVm;
+        studioVm.SetData({ .catalog = cat, .config = cfg, .runtimeOperational = true });
+        EXPECT(studioVm.HandleCommand("tab", "1"));
+        EXPECT(studioVm.HandleCommand("openRow", "0"));
+        EXPECT(studioVm.HandleCommand("toggleTechnical"));
+        const auto techSnap = studioVm.BuildSnapshot();
+        EXPECT(!techSnap.technicalRows.empty() && techSnap.technicalRows.front().label == "Storage");
+        EXPECT(std::ranges::count_if(techSnap.technicalRows, [](const UI::TechDetailRow& r) { return r.label == "invalid_preset"; }) == 1);
+
+        // Disabled packs are excluded from OSF Settings Mod Issues.
+        Config::ManagerConfigLoadResult cfgLoad;
+        cfgLoad.config.SetPackDisabled(Config::kStudioPackID, true);
+        const auto disabledIssues = Integration::BuildStartupIssues(cat, cfgLoad, {});
+        EXPECT(disabledIssues.empty());
+        cfgLoad.config.SetPackDisabled(Config::kStudioPackID, false);
+        const auto enabledIssues = Integration::BuildStartupIssues(cat, cfgLoad, {});
+        EXPECT(enabledIssues.size() == 1 && std::string_view(enabledIssues.front().id) == "scan-issues");
 
         std::error_code ec;
-        std::filesystem::remove_all(studioRoot, ec);
+        std::filesystem::remove_all(studioRoot.parent_path(), ec);
     }
 }
 
