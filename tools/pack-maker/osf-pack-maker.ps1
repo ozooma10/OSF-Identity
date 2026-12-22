@@ -312,7 +312,8 @@ function Invoke-CheckLog {
         if (-not $line) { continue }
 
         if ($line -match 'OSF Identity v([0-9.]+)') { $version = $Matches[1]; continue }
-        if ($line.Contains('[PackScanner] startup scan complete; overlay runtime armed')) { $armed = $true; continue }
+        if ($line.Contains('[PackScanner] startup scan complete; overlay runtime armed') -or
+            $line.Contains('[PackScanner] startup scan found no active assignments; overlay runtime armed')) { $armed = $true; continue }
         if ($line -match '\[PackScanner\] preset selection overview:\s*(\d+)\s+winning,\s*(\d+)\s+unevaluated') {
             $overview = "$($Matches[1]) winning, $($Matches[2]) unevaluated"
             $overviewWinning = [int]$Matches[1]
@@ -355,7 +356,7 @@ function Invoke-CheckLog {
             if ($same) { $same.Value += ", $($rejected.Value)" } else { $issues.Add($rejected) }
             continue
         }
-        if ($line -match '\[PackScanner\] (discovery|preset) issue:\s*(.+?):(\d+):\s*([a-z0-9_]+)\s*\((.+?)\)?$') {
+        if ($line -match '\[PackScanner\] (discovery|studio discovery|preset) issue:\s*(.+?):(\d+):\s*([a-z0-9_]+)\s*\((.+?)\)?$') {
             $issues.Add([PSCustomObject]@{
                 Kind = $Matches[1]; Preset = $Matches[2]; Code = $Matches[4]; Value = ''; Detail = $Matches[5]
             })
@@ -372,7 +373,10 @@ function Invoke-CheckLog {
             })
             continue
         }
-        if ($line.Contains('[OverlayRuntime]') -and ($line.Contains('[W]') -or $line.Contains('[WARN]'))) {
+        if (($line.Contains('[OverlayRuntime]') -or $line.Contains('[FaceTextureCompositor]') -or
+             $line.Contains('[ManagerConfig]') -or $line.Contains('[IdentityService]') -or
+             $line.Contains('[NpcPreviewStage]') -or $line.Contains('[SettingsBridge]')) -and
+            ($line.Contains('[W]') -or $line.Contains('[WARN]'))) {
             $runtimeWarnings.Add($line)
             continue
         }

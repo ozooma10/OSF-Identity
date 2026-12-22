@@ -356,8 +356,8 @@
         return null;
       }
       for (const val of doc.BodyMorphRegionValues) {
-        if (!isFiniteInRange(val, 0.0, 1.0)) {
-          issues.push({ code: "number_out_of_range", message: "BodyMorphRegionValues entries must be between 0 and 1." });
+        if (!isFiniteInRange(val, -1.0, 1.0)) {
+          issues.push({ code: "number_out_of_range", message: "BodyMorphRegionValues entries must be between -1 and 1." });
           return null;
         }
       }
@@ -552,8 +552,8 @@
       return null;
     }
     for (const v of doc.BodyMorphRegionValuesA) {
-      if (!isFiniteInRange(v, 0.0, 1.0)) {
-        issues.push({ code: "number_out_of_range", message: "BodyMorphRegionValuesA entries must be between 0 and 1." });
+      if (!isFiniteInRange(v, -1.0, 1.0)) {
+        issues.push({ code: "number_out_of_range", message: "BodyMorphRegionValuesA entries must be between -1 and 1." });
         return null;
       }
     }

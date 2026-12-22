@@ -57,6 +57,12 @@
         return "Re-export the preset using CharGenMenu Version 2.";
       case "missing_dependency":
         return "CharGenMenu JSON Dependencies must list every plugin referenced by Race and HeadParts.";
+      case "missing_slider_group":
+        return "In Creation Kit .npc presets, a facial bone slider with ID 0 must specify a non-empty GroupName.";
+      case "duplicate_numeric_id":
+        return "Remove duplicate numeric ID spellings (such as '0108' and '108') from Morphs or AdditionalSliders.";
+      case "reserved_pack_name":
+        return "Rename this folder under Packs/. 'CharUI Studio' is reserved for edits saved in CharUI Studio.";
       default:
         return "Check the preset in Pack Builder to verify its format, target plugin, and required mods.";
     }
@@ -91,6 +97,11 @@
         continue;
       }
       if (line.includes("[PackScanner] startup scan complete; overlay runtime armed")) {
+        result.armed = true;
+        continue;
+      }
+      if (line.includes("[PackScanner] startup scan found no active assignments; overlay runtime armed")) {
+        result.noValidAssignments = true;
         result.armed = true;
         continue;
       }
@@ -176,7 +187,7 @@
         });
         continue;
       }
-      if ((m = line.match(/\[PackScanner\] (discovery|preset) issue:\s*(.+?):(\d+):\s*([a-z0-9_]+)\s*\((.+?)\)?$/i))) {
+      if ((m = line.match(/\[PackScanner\] (discovery|studio discovery|preset) issue:\s*(.+?):(\d+):\s*([a-z0-9_]+)\s*\((.+?)\)?$/i))) {
         const presetPath = m[2];
         const pathMatch = presetPath.replace(/\\/g, "/").match(/([^/]+\.(?:esm|esp|esl))\/([0-9A-Fa-f]{1,8})\.(?:json|npc|ref)(?:\s*->|$)/i);
         const npcName = pathMatch ? lookupNpcName(byKey, pathMatch[1], pathMatch[2]) : null;
@@ -212,7 +223,10 @@
         });
         continue;
       }
-      if (line.includes("[OverlayRuntime]") && (line.includes("[W]") || line.includes("[WARN]"))) {
+      if ((line.includes("[OverlayRuntime]") || line.includes("[FaceTextureCompositor]") ||
+           line.includes("[ManagerConfig]") || line.includes("[IdentityService]") ||
+           line.includes("[NpcPreviewStage]") || line.includes("[SettingsBridge]")) &&
+          (line.includes("[W]") || line.includes("[WARN]"))) {
         result.runtimeWarnings.push(line);
         continue;
       }

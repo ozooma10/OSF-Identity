@@ -1176,7 +1176,7 @@
             const range = el("input", {
               type: "range",
               className: "range-input",
-              min: "0",
+              min: "-1",
               max: "1",
               step: "0.01",
               value: String(val),
@@ -3085,12 +3085,14 @@
 
     const statusLine = r.runtimeDisabled
       ? "OSF Identity disabled itself or refused to load (see critical errors below)."
-      : (r.armed
-          ? `OSF Identity ${r.version ? "v" + r.version + " " : ""}armed cleanly${r.startupApply ? ` (${r.startupApply.ready} ready, ${r.startupApply.awaitingAVM} awaiting face composite, ${r.startupApply.failed} failed)` : ""}.`
-          : (r.noValidAssignments
-              ? "OSF Identity loaded, but found no valid appearance packs to apply."
+      : (r.noValidAssignments
+          ? (r.armed
+              ? `OSF Identity ${r.version ? "v" + r.version + " " : ""}loaded with no active packs; runtime armed for Studio/Manager.`
+              : "OSF Identity loaded, but found no valid appearance packs to apply.")
+          : (r.armed
+              ? `OSF Identity ${r.version ? "v" + r.version + " " : ""}armed cleanly${r.startupApply ? ` (${r.startupApply.ready} ready, ${r.startupApply.awaitingAVM} awaiting face composite, ${r.startupApply.failed} failed)` : ""}.`
               : `Parsed ${r.lineCount} log line(s)${state.logFileName ? " from " + state.logFileName : ""}.`));
-    host.appendChild(el("div", { className: `banner ${r.runtimeDisabled ? "err" : (r.armed ? "ok" : "warn")}`, text: statusLine }));
+    host.appendChild(el("div", { className: `banner ${r.runtimeDisabled ? "err" : (r.armed && !r.noValidAssignments ? "ok" : "warn")}`, text: statusLine }));
 
     if (r.critical.length > 0) {
       const sec = el("div", { className: "log-section" }, el("h3", { text: `Critical / Engine Errors (${r.critical.length})` }));

@@ -496,9 +496,16 @@ async function run() {
   const bodyRCleared = editor.updateBodyMorphRegions("00005983.json", bodyW.bytes, catalog, []);
   assert.equal(bodyRCleared.ok, true);
   assert.equal(bodyRCleared.validation.meta.hasBodyMorphs, false);
-  const bodyRInit = editor.updateBodyMorphRegions("00005983.json", bodyRCleared.bytes, catalog, [0.1, 0.2, 0.3, 0.4, 0.5]);
+  const bodyRInit = editor.updateBodyMorphRegions("00005983.json", bodyRCleared.bytes, catalog, [-1.5, -0.25, 0, 0.5, 1.5]);
   assert.equal(bodyRInit.ok, true);
   assert.equal(bodyRInit.validation.meta.hasBodyMorphs, true);
+  assert.deepEqual(editor.inspectPreset("00005983.json", bodyRInit.bytes, catalog).bodyMorphs, [-1, -0.25, 0, 0.5, 1]);
+  const badBodyObj = JSON.parse(Buffer.from(bodyRInit.bytes).toString("utf8"));
+  badBodyObj.BodyMorphRegionValues[0] = -1.01;
+  assert.equal(validator.validatePresetFile("00005983.json", Buffer.from(JSON.stringify(badBodyObj)), catalog).ok, false);
+  const ckSignedBody = editor.updateBodyMorphRegions("Sarah.npc", ckSarahBytes, catalog, [-1, -0.5, 0, 0.25, 1]);
+  assert.equal(ckSignedBody.ok, true);
+  assert.deepEqual(editor.inspectPreset("Sarah.npc", ckSignedBody.bytes, catalog).bodyMorphs, [-1, -0.5, 0, 0.25, 1]);
   console.log("PASS extra slider strip and safe preset edits (.json and .npc)");
 
   // 13. FOMOD 5.0 XML generator, README/BBCode FOMOD note, and ZIP FOMOD round-trip detection
@@ -770,6 +777,25 @@ async function run() {
   assert.equal(refLogReport.issues[0].code, "referenced_preset_missing");
   assert.match(refLogReport.issues[0].hint, /Chargen\/Presets/);
   assert.equal(refLogReport.issues[1].npcName, "Andreja");
+
+  // Log Inspector handles empty armed startup, studio discovery issues, reserved pack name, and compositor warnings
+  const v11Log = [
+    "[08:28:12.400] [1] [I] OSF Identity v1.1.0",
+    "[08:28:12.410] [1] [W] [PackScanner] discovery issue: Packs\\CharUI Studio:0: reserved_pack_name (pack folder name 'CharUI Studio' is reserved for CharUI Studio edits)",
+    "[08:28:12.415] [1] [W] [PackScanner] studio discovery issue: CharUI Studio\\Starfield.esm\\00005983.npc:0: invalid_preset (empty file)",
+    "[08:28:12.420] [1] [I] [PackScanner] startup scan found no active assignments; overlay runtime armed for Studio/Manager",
+    "[08:28:12.430] [1] [W] [FaceTextureCompositor] publication fence pending"
+  ].join("\n");
+  const v11Report = logInspector.parseIdentityLog(v11Log, catalog);
+  assert.equal(v11Report.version, "1.1.0");
+  assert.equal(v11Report.armed, true);
+  assert.equal(v11Report.noValidAssignments, true);
+  assert.equal(v11Report.issues.length, 2);
+  assert.equal(v11Report.issues[0].code, "reserved_pack_name");
+  assert.match(v11Report.issues[0].hint, /CharUI Studio/);
+  assert.equal(v11Report.issues[1].kind, "studio discovery");
+  assert.equal(v11Report.issues[1].npcName, "Sarah Morgan");
+  assert.equal(v11Report.runtimeWarnings.length, 1);
   console.log("PASS distribution packs (.ref validation, ZIP extraction, FOMOD/README/BBCode, Log Inspector)");
 }
 

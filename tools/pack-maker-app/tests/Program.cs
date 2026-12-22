@@ -169,6 +169,10 @@ namespace PackMaker.Tests
             Equal("number_out_of_range", Code("a.json", J("Weight", "{\"Heavy\": 2, \"Muscular\": 0, \"Thin\": 0}")), "weight range");
             Equal("number_out_of_range", Code("a.json", J("Weight", "{\"Heavy\": 1e400, \"Muscular\": 0, \"Thin\": 0}")), "overflow float");
             Equal("count_out_of_range", Code("a.json", J("BodyMorphRegionValues", "[1]")), "body shape count");
+            Equal("ok", Code("a.json", J("BodyMorphRegionValues", "[-1, -0.25, 0, 0.5, 1]")), "signed json body shape");
+            Equal("number_out_of_range", Code("a.json", J("BodyMorphRegionValues", "[-1.01, 0, 0, 0, 0]")), "json body shape below -1");
+            Equal("ok", Code("a.npc", With(SampleNpc(), "BodyMorphRegionValuesA", "[-1, -0.25, 0, 0.5, 1]")), "signed npc body shape");
+            Equal("number_out_of_range", Code("a.npc", With(SampleNpc(), "BodyMorphRegionValuesA", "[-1.01, 0, 0, 0, 0]")), "npc body shape below -1");
             Equal("invalid_form_reference", Code("a.json", J("HeadParts", "[\"Starfield.esm|0x12\"]")), "FormID prefix");
             Equal("invalid_texture_path", Code("a.json", J("HeadPartData", Layer("1", "textures/../a.dds"))), "texture path");
             Equal("invalid_json", Code("a.json", Encoding.UTF8.GetBytes("{")), "damaged");

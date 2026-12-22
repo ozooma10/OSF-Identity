@@ -761,7 +761,7 @@
       if (nextValues === null || (Array.isArray(nextValues) && nextValues.length === 0)) {
         arr = [];
       } else if (Array.isArray(nextValues) && nextValues.length === 5) {
-        arr = nextValues.map(v => clampNumber(v, 0, 1));
+        arr = nextValues.map(v => clampNumber(v, -1, 1));
       } else {
         return null;
       }

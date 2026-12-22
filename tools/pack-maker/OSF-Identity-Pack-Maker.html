@@ -2222,8 +2222,8 @@ details.advanced summary {
         return null;
       }
       for (const val of doc.BodyMorphRegionValues) {
-        if (!isFiniteInRange(val, 0.0, 1.0)) {
-          issues.push({ code: "number_out_of_range", message: "BodyMorphRegionValues entries must be between 0 and 1." });
+        if (!isFiniteInRange(val, -1.0, 1.0)) {
+          issues.push({ code: "number_out_of_range", message: "BodyMorphRegionValues entries must be between -1 and 1." });
           return null;
         }
       }
@@ -2418,8 +2418,8 @@ details.advanced summary {
       return null;
     }
     for (const v of doc.BodyMorphRegionValuesA) {
-      if (!isFiniteInRange(v, 0.0, 1.0)) {
-        issues.push({ code: "number_out_of_range", message: "BodyMorphRegionValuesA entries must be between 0 and 1." });
+      if (!isFiniteInRange(v, -1.0, 1.0)) {
+        issues.push({ code: "number_out_of_range", message: "BodyMorphRegionValuesA entries must be between -1 and 1." });
         return null;
       }
     }
@@ -4045,7 +4045,7 @@ details.advanced summary {
       if (nextValues === null || (Array.isArray(nextValues) && nextValues.length === 0)) {
         arr = [];
       } else if (Array.isArray(nextValues) && nextValues.length === 5) {
-        arr = nextValues.map(v => clampNumber(v, 0, 1));
+        arr = nextValues.map(v => clampNumber(v, -1, 1));
       } else {
         return null;
       }
@@ -5454,6 +5454,12 @@ details.advanced summary {
         return "Re-export the preset using CharGenMenu Version 2.";
       case "missing_dependency":
         return "CharGenMenu JSON Dependencies must list every plugin referenced by Race and HeadParts.";
+      case "missing_slider_group":
+        return "In Creation Kit .npc presets, a facial bone slider with ID 0 must specify a non-empty GroupName.";
+      case "duplicate_numeric_id":
+        return "Remove duplicate numeric ID spellings (such as '0108' and '108') from Morphs or AdditionalSliders.";
+      case "reserved_pack_name":
+        return "Rename this folder under Packs/. 'CharUI Studio' is reserved for edits saved in CharUI Studio.";
       default:
         return "Check the preset in Pack Builder to verify its format, target plugin, and required mods.";
     }
@@ -5488,6 +5494,11 @@ details.advanced summary {
         continue;
       }
       if (line.includes("[PackScanner] startup scan complete; overlay runtime armed")) {
+        result.armed = true;
+        continue;
+      }
+      if (line.includes("[PackScanner] startup scan found no active assignments; overlay runtime armed")) {
+        result.noValidAssignments = true;
         result.armed = true;
         continue;
       }
@@ -5573,7 +5584,7 @@ details.advanced summary {
         });
         continue;
       }
-      if ((m = line.match(/\[PackScanner\] (discovery|preset) issue:\s*(.+?):(\d+):\s*([a-z0-9_]+)\s*\((.+?)\)?$/i))) {
+      if ((m = line.match(/\[PackScanner\] (discovery|studio discovery|preset) issue:\s*(.+?):(\d+):\s*([a-z0-9_]+)\s*\((.+?)\)?$/i))) {
         const presetPath = m[2];
         const pathMatch = presetPath.replace(/\\/g, "/").match(/([^/]+\.(?:esm|esp|esl))\/([0-9A-Fa-f]{1,8})\.(?:json|npc|ref)(?:\s*->|$)/i);
         const npcName = pathMatch ? lookupNpcName(byKey, pathMatch[1], pathMatch[2]) : null;
@@ -5609,7 +5620,10 @@ details.advanced summary {
         });
         continue;
       }
-      if (line.includes("[OverlayRuntime]") && (line.includes("[W]") || line.includes("[WARN]"))) {
+      if ((line.includes("[OverlayRuntime]") || line.includes("[FaceTextureCompositor]") ||
+           line.includes("[ManagerConfig]") || line.includes("[IdentityService]") ||
+           line.includes("[NpcPreviewStage]") || line.includes("[SettingsBridge]")) &&
+          (line.includes("[W]") || line.includes("[WARN]"))) {
         result.runtimeWarnings.push(line);
         continue;
       }
@@ -6811,7 +6825,7 @@ details.advanced summary {
             const range = el("input", {
               type: "range",
               className: "range-input",
-              min: "0",
+              min: "-1",
               max: "1",
               step: "0.01",
               value: String(val),
@@ -8720,12 +8734,14 @@ details.advanced summary {
 
     const statusLine = r.runtimeDisabled
       ? "OSF Identity disabled itself or refused to load (see critical errors below)."
-      : (r.armed
-          ? `OSF Identity ${r.version ? "v" + r.version + " " : ""}armed cleanly${r.startupApply ? ` (${r.startupApply.ready} ready, ${r.startupApply.awaitingAVM} awaiting face composite, ${r.startupApply.failed} failed)` : ""}.`
-          : (r.noValidAssignments
-              ? "OSF Identity loaded, but found no valid appearance packs to apply."
+      : (r.noValidAssignments
+          ? (r.armed
+              ? `OSF Identity ${r.version ? "v" + r.version + " " : ""}loaded with no active packs; runtime armed for Studio/Manager.`
+              : "OSF Identity loaded, but found no valid appearance packs to apply.")
+          : (r.armed
+              ? `OSF Identity ${r.version ? "v" + r.version + " " : ""}armed cleanly${r.startupApply ? ` (${r.startupApply.ready} ready, ${r.startupApply.awaitingAVM} awaiting face composite, ${r.startupApply.failed} failed)` : ""}.`
               : `Parsed ${r.lineCount} log line(s)${state.logFileName ? " from " + state.logFileName : ""}.`));
-    host.appendChild(el("div", { className: `banner ${r.runtimeDisabled ? "err" : (r.armed ? "ok" : "warn")}`, text: statusLine }));
+    host.appendChild(el("div", { className: `banner ${r.runtimeDisabled ? "err" : (r.armed && !r.noValidAssignments ? "ok" : "warn")}`, text: statusLine }));
 
     if (r.critical.length > 0) {
       const sec = el("div", { className: "log-section" }, el("h3", { text: `Critical / Engine Errors (${r.critical.length})` }));

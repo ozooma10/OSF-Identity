@@ -170,7 +170,7 @@ namespace PackMaker.Core
         {
             if (n == null || n.Kind == JsonKind.Null) return false;
             if (!n.IsArray || (n.Items.Count != 0 && n.Items.Count != 5)) throw Fail("count_out_of_range", "The body shape must have five values.");
-            foreach (var v in n.Items) Num(v, "body shape", 0, 1);
+            foreach (var v in n.Items) Num(v, "body shape", -1, 1);
             return n.Items.Count == 5;
         }
 
