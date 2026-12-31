@@ -211,11 +211,11 @@ namespace Runtime
     }
 
     std::expected<void, AppearanceError> ApplyPresetToNPC(
-        RE::TESNPC& target, const Config::PreparedAssignment& assignment, RE::TESNPC* faceSource)
+        RE::TESNPC& target, const Config::PreparedAssignment& assignment, FaceGeneration generation, RE::TESNPC* faceSource)
     {
         using enum AppearanceError;
         const auto& dependencies = assignment.dependencies;
-        const bool enableGeneratedFace = faceSource || dependencies.avmLayers.empty();
+        const bool enableGeneratedFace = generation == FaceGeneration::kImmediate || dependencies.avmLayers.empty();
         if (!assignment.preset || !dependencies.Complete() || !dependencies.race) {
             REX::ERROR("[NPCPresetApplicator] incomplete resolved dependencies for base=0x{:08X}", target.GetFormID());
             return std::unexpected(kRejected);

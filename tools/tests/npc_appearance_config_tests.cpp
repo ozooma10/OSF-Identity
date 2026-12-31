@@ -228,6 +228,21 @@ int main()
         Check(step.bindMaterial && step.actor == direct, "direct spawns also receive a material");
         plan.TransitionWorld(Plan::Transition::BeginLoad);
         Check(!plan.Finish(step, R::Applied), "retired material work cannot complete");
+        plan.TransitionWorld(Plan::Transition::Loaded);
+        step = take();
+        Check(step.stage == Plan::Stage::Rebind && step.id == direct.configured && step.configuredToken == 101,
+            "loading a different cell rebinds the published base without an actor event");
+        plan.Finish(step, R::Ready);
+        Check(!plan.Pending(), "off-screen rebind reuses textures without submitting or refreshing");
+        plan.TransitionWorld(Plan::Transition::BeginLoad);
+        plan.Observe(direct, true);
+        plan.TransitionWorld(Plan::Transition::Loaded);
+        step = take();
+        Check(step.stage == Plan::Stage::Rebind, "returning save rebinds the base before servicing its actor");
+        plan.Finish(step, R::Ready);
+        step = take();
+        Check(step.stage == Plan::Stage::Ready && step.actor == direct && !step.bindMaterial,
+            "an actor loaded before rebind gets a full refresh");
     }
     {
         using Plan = Runtime::OverlayPlan;

@@ -306,8 +306,8 @@ namespace Runtime
                         slot.stage = Stage::Dormant;
                         continue;
                     }
-                    // Loading can restore the on-disk flag on plugin-owned
-                    // forms even when no actor 3D event is emitted for them.
+                    // Loading can revert a ready base's appearance even
+                    // when no actor 3D event is emitted for it.
                     if (!slot.token || slot.stage == Stage::Ready || slot.stage == Stage::Rebind)
                         slot.stage = Stage::Rebind;
                     else if (slot.stage != Stage::Disabled)

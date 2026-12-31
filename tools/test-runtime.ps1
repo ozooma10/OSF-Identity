@@ -5,6 +5,7 @@ param(
     [string]$OutputDirectory = '',
     [ValidatePattern('^\d{8}-\d{6}-\d{3}-IdentityBackgroundSmoke$')][string]$ControlForRun,
     [string]$ReleasePackage,
+    [string]$SophiaPreset,
     [string]$CompatibilityMaster,
     [string]$PackPortraits,
     [switch]$LodgePortraits,
@@ -105,6 +106,12 @@ function Add-HighContrastAvmLayers([string]$SourcePath, [string]$DestPath) {
 
 function Stage-IdentityPacks([string]$PacksRoot) {
     [IO.Directory]::CreateDirectory($PacksRoot) | Out-Null
+    if ($SophiaPreset) {
+        $folder = Join-Path $PacksRoot 'Reload\Starfield.esm'
+        $null = [IO.Directory]::CreateDirectory($folder)
+        Copy-Item -LiteralPath $SophiaPreset -Destination (Join-Path $folder '00147958.npc')
+        return
+    }
     if ($ManagerSwitch) {
         $pack = 'osf.identity-companion-smoke\Starfield.esm'
         Copy-Tree (Join-Path $repoRoot "fixtures\osf-identity\Packs\$pack") (Join-Path $PacksRoot $pack)
@@ -218,6 +225,14 @@ try {
     $script:Run.lifecycleRequested = [bool]$Lifecycle
     $optimized = [bool]($ReleasePackage -or $ProfileHash)
     $scale = $CityFrames -like 'Scale*'
+    if ($SophiaPreset) {
+        if ($portraits -or $ManagerSwitch -or $CityFrames -or $CompatibilityMaster -or $ProfileHash -or
+            $Lifecycle -or $AllSaveTypes -or $ControlForRun -or $SkipRevertCheck) {
+            throw '[blocked] Run the Sophia cross-save scenario independently.'
+        }
+        $script:Run.revertRequested = $false
+        $script:Run.sophiaPreset = (Get-FileHash -LiteralPath $SophiaPreset).Hash
+    }
     if (!$ManagerSwitch -and ($ManagerConfigCase -ne 'Missing' -or $ManagerMovie -ne 'Default')) {
         throw '[blocked] ManagerConfigCase and ManagerMovie require ManagerSwitch.'
     }
@@ -444,7 +459,12 @@ try {
         [IO.Directory]::CreateDirectory((Join-Path $script:FixtureRoot 'settings-values')) | Out-Null
     }
 
-    if ($ManagerSwitch) {
+    if ($SophiaPreset) {
+        Set-IdentityPayload active
+        Start-IdentitySession active $true
+        Invoke-SophiaReload
+        Stop-TestGame
+    } elseif ($ManagerSwitch) {
         Set-IdentityPayload active
         $script:Run.managerConfigCase = $ManagerConfigCase
         $managerFixture = New-IdentityManagerFixture $ManagerConfigCase
@@ -699,7 +719,10 @@ try {
         }
     }
 
-    if ($ManagerSwitch) {
+    if ($SophiaPreset) {
+        $outcome = 'passed'
+        $message = 'Sophia kept the preset and attached hair across same-save, cross-save and cell re-entry checks.'
+    } elseif ($ManagerSwitch) {
         $outcome = 'passed'
         $message = 'Manager switching matched the live NPC records. Scrolling, filtering, pack order and action feedback passed.'
     } elseif ($portraits) {

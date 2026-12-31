@@ -254,6 +254,33 @@ def score_lifecycle(directory, active):
     return checks
 
 
+def score_sophia(directory):
+    """Compare the base across saves and check the actual attached head in Neon."""
+    checks = {}
+    try:
+        for phase in ("first", "same", "away", "return", "left", "reentry"):
+            sample = json.loads((directory / f"{phase}.json").read_text(encoding="utf-8-sig"))
+            actor = sample["actor"]
+            near = phase not in ("away", "left")
+            require(sample["cell"] == (0x2BF5F4 if near else 0x33B76A) and actor["base"] == 0x147958
+                    and actor["ref"] == (0x147954 if near else 0) and actor["loaded"] is near,
+                    f"{phase}: wrong cell or actor")
+            face = actor["appearance"]
+            validate_appearance(face, phase)
+            if phase == "first":
+                expected = face
+            changed = sorted(k for k in FIELDS if face[k] != expected[k])
+            base = (not changed and face["generatedFace"] and face["hairSource"] == "Starfield.esm|5B53C"
+                    and face["skinTone"] == 0 and len(face["layers"]) == 7)
+            mesh = not near or (sample["head"] and sample["updo"] and sample["sternBrows"]
+                                and not sample["mohawk"] and not sample["simpleBrows"])
+            checks[phase] = dict(passed=base and mesh, changed=changed, hair=face["hair"],
+                                 attachedHair=sample["updo"] if near else None)
+        return dict(checks=checks, outcome="passed" if all(c["passed"] for c in checks.values()) else "failed")
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        return dict(checks=checks, outcome="blocked", error=str(exc))
+
+
 def score(directory, apply_only=False, control=False, all_saves=False, exit_save=False):
     report = {"skipped": PHASES[2:] if apply_only else [], "checks": []}
     try:
@@ -293,8 +320,10 @@ if __name__ == "__main__":
     mode.add_argument("--apply-only", action="store_true")
     mode.add_argument("--control", action="store_true")
     mode.add_argument("--all-saves", action="store_true")
+    mode.add_argument("--sophia", action="store_true")
     parser.add_argument("--exit-save", action="store_true")
     args = parser.parse_args()
-    result = score(args.directory, args.apply_only, args.control, args.all_saves, args.exit_save)
+    result = score_sophia(args.directory) if args.sophia else score(
+        args.directory, args.apply_only, args.control, args.all_saves, args.exit_save)
     print(json.dumps(result, indent=2))
     raise SystemExit({"passed": 0, "failed": 1, "blocked": 2}[result["outcome"]])

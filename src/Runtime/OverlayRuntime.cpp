@@ -6,7 +6,6 @@
 
 #include "FaceTextureCompositor.h"
 #include "FaceSaveGuard.h"
-#include "GeneratedFaceFlags.h"
 #include "NPCPresetApplicator.h"
 #include "ServiceSnapshot.h"
 
@@ -100,7 +99,7 @@ namespace Runtime
         } else if (saved->second.npcToken != Token(&npc)) {
             return std::unexpected(kMissingOriginal);
         }
-        return ApplyPresetToNPC(npc, *next);
+        return ApplyPresetToNPC(npc, *next, FaceGeneration::kAfterComposition);
     }
 
     bool OverlayRuntime::Arm(
@@ -355,7 +354,7 @@ namespace Runtime
                         !saved->second.incomplete &&
                         saved->second.configuredBaseFormID == configuredBaseId &&
                         saved->second.snapshot.npcToken == Token(clone)) {
-                        const auto cloneRes = ApplyPresetToNPC(*clone, *next, configured);
+                        const auto cloneRes = ApplyPresetToNPC(*clone, *next, FaceGeneration::kImmediate, configured);
                         if (cloneRes) {
                             cloneUpdated = true;
                         } else if (cloneRes.error() == AppearanceError::kIncomplete) {
@@ -1115,9 +1114,15 @@ namespace Runtime
         }
         if (step.stage == Stage::Ready) return ApplyActor(step, *target, assignment);
         if (step.stage == Stage::Rebind) {
-            if (!GeneratedFaceFlags::Read(target->actorData.actorBaseFlags.underlying())) {
-                EnableRuntimeGeneratedFace(*target);
-                IDENTITY_DEBUG("[OverlayRuntime] restored generated face after load for base=0x{:08X}", step.id);
+            // Loading another save can revert the entire base even when its
+            // generated-face bit survives. The published textures are still valid.
+            const std::scoped_lock write{ m_writeMutex };
+            if (!Current(step)) return Result::Wait;
+            if (const auto result = ApplyPresetToNPC(*target, assignment, FaceGeneration::kImmediate); !result) {
+                const std::scoped_lock lock{ m_stateMutex };
+                if (m_plan.FailChange(step.id, result.error(), false)) m_output = nullptr;
+                REX::WARN("[OverlayRuntime] could not restore preset after load for base=0x{:08X}", step.id);
+                return Result::Disable;
             }
             return Result::Ready;
         }
@@ -1254,7 +1259,7 @@ namespace Runtime
             // Defer the entire clone mutation until textures exist. A clone
             // unloaded during composition has no half-applied state to resume.
             const auto result = IDENTITY_TIME("apply.clone", step.id,
-                ApplyPresetToNPC(*base, assignment, &target));
+                ApplyPresetToNPC(*base, assignment, FaceGeneration::kImmediate, &target));
             if (!result) {
                 if (result.error() == AppearanceError::kIncomplete) {
                     saved->second.incomplete = true;

@@ -110,7 +110,7 @@ After successful publication the drain can submit the next waiting template befo
 
 Load begin suspends dispatch and invalidates queued callbacks while keeping pending work. A failed or refused request resumes that work. A reset or accepted replacement retires old actor bindings, pending composition and generated form records even if the engine reuses both IDs and addresses. A reset during loading keeps dispatch paused. The first completion replays events collected for the incoming world. Duplicate completion notifications have no effect.
 
-During ordinary loads ready plugin-owned templates retain their shared textures, but Starfield can restore their saved generated-face bits. After a successful load the drain re-resolves every ready template, including bases with no new 3D event, and restores the runtime override if it was cleared. This also covers presets with no AVM layers.
+Loading another save can restore a plugin-owned NPC's original head parts, morphs and tints even when the generated-face bit stays set. After a successful load the drain re-resolves each ready base, checks its identity and reapplies its selected preset, including the flag. This runs even when the NPC is in another cell and sends no 3D event. Layered presets reuse their published textures. Presets without AVM layers also rebind.
 
 Returning to the main menu can replace the entire form table. A reset invalidates every template token. On the next load Identity resolves the original plugin and local ID, checks the runtime ID, resolves dependencies again from the parsed preset and applies it to the current NPC. Only observed templates queue new AVM work. An expired callback cannot install replacement dependencies.
 

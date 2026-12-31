@@ -5,7 +5,7 @@ import struct
 import tempfile
 import unittest
 
-from tools.runtime.compare import PHASES, TARGETS, compare, score
+from tools.runtime.compare import PHASES, TARGETS, compare, score, score_sophia
 from tools.runtime.compatibility import copy_record, field, score as score_compatibility
 
 
@@ -52,6 +52,31 @@ def captures():
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_sophia_reload_checks_absent_base_and_attached_mesh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            face = original()
+            layer = dict(category="test", name="test", texture="", type=0, intensity=128, color=[0]*4)
+            face.update(hair="Human_Female_Hair_Messy_Updo", hairSource="Starfield.esm|5B53C",
+                        layers=[layer]*7, skinTone=0, generatedFace=True)
+            near = dict(cell=0x2BF5F4, actor=dict(ref=0x147954, base=0x147958, loaded=True, appearance=face),
+                        head=True, updo=True, mohawk=False, sternBrows=True, simpleBrows=False)
+            away = dict(cell=0x33B76A, actor=dict(ref=0, base=0x147958, loaded=False, appearance=face))
+            def write(label, sample):
+                (root / f"{label}.json").write_text(json.dumps(sample))
+            for name in ("first", "same", "return", "reentry"):
+                write(name, near)
+            write("away", away)
+            self.assertEqual(score_sophia(root)["outcome"], "blocked")
+            write("left", away)
+            self.assertEqual(score_sophia(root)["outcome"], "passed")
+            write("away", dict(away, actor=dict(away["actor"], appearance=dict(face, hair="original"))))
+            write("return", dict(near, updo=False, mohawk=True))
+            result = score_sophia(root)
+            self.assertEqual(result["outcome"], "failed")
+            self.assertEqual(result["checks"]["away"]["changed"], ["hair"])
+            self.assertFalse(result["checks"]["return"]["passed"])
+
     def setUp(self):
         self.samples = captures()
 

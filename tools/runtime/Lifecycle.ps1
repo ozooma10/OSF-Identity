@@ -19,6 +19,80 @@ function Wait-IdentityGameplay([uint32]$Cell) {
     } 60
 }
 
+function Read-SophiaSample([string]$Label, [uint32]$Cell) {
+    Wait-IdentityGameplay $Cell
+    $near = $Cell -eq 0x2BF5F4
+    $null = Wait-Observed "Sophia scene ready ($Label)" { Read-IdentitySnapshot 0x147958 } {
+        param($s) $s.cell -eq $Cell -and $s.actor.base -eq 0x147958 -and
+            (!$near -or ($s.actor.ref -eq 0x147954 -and $s.actor.loaded -and $s.head))
+    } 30
+    Start-Sleep -Seconds 3
+    $sample = Read-IdentitySnapshot 0x147958
+    Write-JsonFile "$snapshotDir\$Label.json" $sample
+    $face = $sample.actor.appearance
+    Write-Host "$Label base=$($face.hair) generated=$($face.generatedFace) tone=$($face.skinTone) updo=$($sample.updo) mohawk=$($sample.mohawk)"
+    if (!$near) { return }
+    # Frame the placed actor after sampling, without moving or editing her.
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $x = $sample.x + 0.94 * [Math]::Sin($sample.yaw)
+    $y = $sample.y + 0.94 * [Math]::Cos($sample.yaw)
+    $angle = 180 + $sample.yaw * 180 / [Math]::PI
+    # A one-axis move from the entrance can land inside a wall and be rejected.
+    # Get close first, then move the player the last metre for the portrait.
+    $player = (Get-GameState).position
+    if ([Math]::Abs($player.x - $x) -gt 2 -or [Math]::Abs($player.y - $y) -gt 2) {
+        $null = Invoke-ConsoleCommand 'player.moveto 00147954'
+        Wait-IdentityGameplay $Cell
+    }
+    foreach ($cmd in 'cgf "Game.ForceFirstPerson"', "player.setpos x $($x.ToString('F3',$inv))",
+        "player.setpos y $($y.ToString('F3',$inv))", "player.setpos z $($sample.z.ToString('F3',$inv))",
+        'player.setangle x 2', "player.setangle z $($angle.ToString('F3',$inv))") {
+        $null = Invoke-ConsoleCommand $cmd
+    }
+    Start-Sleep -Milliseconds 750
+    $player = (Get-GameState).position
+    if ([Math]::Abs($player.x - $x) -gt 0.5 -or [Math]::Abs($player.y - $y) -gt 0.5) {
+        Write-Warning "Check the $Label screenshot. The player missed the camera position."
+    }
+    $null = Save-Capture $Label
+}
+
+function Invoke-SophiaReload {
+    $away = 0x33B76A  # Akila Coe Museum
+    $neon = 0x2BF5F4  # Madame Sauvage's Place
+    $null = Invoke-ConsoleCommand 'coc CityAkilaCityCoeMuseum'
+    Wait-IdentityGameplay $away
+    $script:Capture.phase = 'away-save'
+    Save-IdentityGame 'sophiaaway'
+    $null = Invoke-ConsoleCommand 'coc CityNeonMadameSauvage'
+    Read-SophiaSample 'first' $neon
+    $script:Capture.phase = 'near-save'
+    Save-IdentityGame 'sophianear'
+    foreach ($name in 'same','away','return') {
+        $before = Get-IdentityEvents
+        $slot = if ($name -eq 'away') { 'sophiaaway' } else { 'sophianear' }
+        $null = Invoke-ConsoleCommand "load $slot"
+        $null = Wait-Observed "Load completed for $name" { Get-IdentityEvents } {
+            param($v) $v.loads -gt $before.loads
+        } 60
+        Read-SophiaSample $name $(if ($name -eq 'away') { $away } else { $neon })
+    }
+    $null = Invoke-ConsoleCommand 'coc CityAkilaCityCoeMuseum'
+    Read-SophiaSample 'left' $away
+    $null = Invoke-ConsoleCommand 'coc CityNeonMadameSauvage'
+    Read-SophiaSample 'reentry' $neon
+    $log = Read-SharedText (Join-Path $script:Run.logs 'OSF Identity.log')
+    Assert-IdentityLog $log
+    $json = & python @compareArgs --sophia
+    $code = $LASTEXITCODE
+    $report = $json -join [Environment]::NewLine | ConvertFrom-Json -AsHashtable
+    Write-JsonFile (Join-Path $script:Run.path 'comparison.json') $report
+    if ($code -eq 2) { throw "[blocked] Sophia capture incomplete: $($report.error)" }
+    $failed = @($report.checks.Keys | Where-Object { !$report.checks[$_].passed })
+    $message = if ($failed.Count) { "Sophia appearance mismatches [$($failed -join ', ')]" } else { 'Sophia kept her preset and attached meshes' }
+    Assert-Test ($code -eq 0 -and $report.outcome -eq 'passed') $message $report
+}
+
 function Invoke-IdentityReentry {
     $null = Wait-Observed 'Injected hold during template composition' {
         (Read-SharedText $identityLogPath).Contains('[Recovery] holding clone publication')

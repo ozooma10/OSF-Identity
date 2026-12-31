@@ -121,6 +121,28 @@ python .\runtime\compare.py .\appearances
 
 ## Recovery and same-process loads
 
+### Sophia Grace across cells
+
+Use a private copy of the seven-layer messy-updo `00147958.npc` fixture
+(SHA-256 `56C5C3017D1837CD184D4AB2C2C37D69323A4C4A40533998703785B47FFCE5AC`).
+From the repository root after `tools/verify.ps1`, run the local background check.
+
+```powershell
+$preset = (Resolve-Path "$HOME\Downloads\00147958.npc").Path
+& '..\OSF Test Harness\Submit-GameRun.ps1' -Script 'OSF Identity\tools\test-runtime.ps1' `
+    -ScriptArgs '-SkipBuild','-SophiaPreset',$preset -Purpose 'Check Sophia across Akila and Neon saves' -Wait
+```
+
+Add `-ReleasePackage` and the absolute ZIP path to the script arguments to
+test a release. The runner saves in Akila before visiting Madame Sauvage's
+Place, saves beside the placed Sophia, reloads that save, loads Akila, then
+loads Neon again. It finishes with a round trip by cell travel. Compare the
+base even in Akila and the attached hair and brows in Neon. Replay with
+`python tools/runtime/compare.py <run>/appearances --sophia`. The PNGs are
+for visual review. Keep the input preset and run artifacts private.
+
+### Lifecycle
+
 Add `-Lifecycle` to a full debug or release run. The active session attempts
 an empty-slot quickload, checks all live fields, saves one marked clone, then
 saves a second clone at scale 1.35. It quickloads the single clone, loads the
@@ -170,7 +192,7 @@ previously verified observer, use the watcher from the project root.
 
 ```powershell
 $submit = '..\OSF Test Harness\Submit-StarfieldTest.ps1'
-$zip = (Resolve-Path '.\dist\OSF-Identity-1.1.0.zip').Path
+$zip = (Resolve-Path '.\dist\OSF-Identity-1.1.1.zip').Path
 & $submit -CheckStatus
 & $submit -Action script -ScriptPath (Resolve-Path '.\tools\test-runtime.ps1').Path `
     -ScriptArgs @('-ReleasePackage',$zip,'-AllSaveTypes','-SkipBuild') -TimeoutSeconds 1800

@@ -214,6 +214,54 @@ namespace IdentityObserver
     // the templates. Identify a generated base by its template even with Identity absent.
     constexpr ID portraitRequest = 0x29A8EB;
 
+    // Inspect the placed actor, including the mesh that actually attached.
+    // Read the base even in a save where her cell is absent.
+    constexpr ID kSophia = 0x147958;
+    struct SophiaSample
+    {
+        ID cell{};
+        ActorSample actor;
+        bool head{}, updo{}, mohawk{}, sternBrows{}, simpleBrows{};
+        float x{}, y{}, z{}, yaw{};
+    };
+
+    SophiaSample ObserveSophia()
+    {
+        SophiaSample result;
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* cell = player ? player->parentCell : nullptr;
+        auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(kSophia);
+        if (!cell || !cell->IsAttached() || !npc) return result;
+        result.cell = cell->GetFormID();
+        auto* actor = RE::TESForm::LookupByID<RE::Actor>(0x147954);
+        if (!actor || actor->parentCell != cell || actor->GetBaseObject().get() != npc) {
+            result.actor = { 0, kSophia, 0, false, ReadAppearance(*npc) };
+            return result;
+        }
+        result.actor = Sample(*actor, *npc);
+        const auto position = actor->GetPosition();
+        result.x = position.x;
+        result.y = position.y;
+        result.z = position.z;
+        result.yaw = actor->GetAngleZ();
+        RE::NiPointer<RE::NiAVObject> root;
+        {
+            auto data = actor->loadedData.LockRead();
+            if (*data) root = (*data)->data3D;
+        }
+        if (root) {
+            const auto has = [&](const char* name) {
+                return root->GetObjectByName(RE::BSFixedString{ name }) != nullptr;
+            };
+            result.head = has("Human_Female_Head");
+            result.updo = has("Human_Female_Hair_Messy_Updo");
+            result.mohawk = has("Human_Female_Hair_Coily_Mohawk");
+            result.sternBrows = has("Human_Female_Eyebrow_Stern");
+            result.simpleBrows = has("Human_Female_Eyebrow_Simple");
+        }
+        return result;
+    }
+
     Snapshot Observe(ID templateID)
     {
         Snapshot snapshot;
@@ -324,11 +372,11 @@ namespace IdentityObserver
                 Queue::GetDrainOwnerThreadID() == GetCurrentThreadId()) {
                 const auto requested = box->templateOrLength;
                 if (requested != 0 && requested != 0x124AD && requested != 0x124A4 && requested != 0x5638 &&
-                    requested != portraitRequest) {
+                    requested != portraitRequest && requested != kSophia) {
                     InterlockedExchange(&box->state, -1);
                     return;
                 }
-                auto json = glz::write_json(Observe(requested));
+                auto json = requested == kSophia ? glz::write_json(ObserveSophia()) : glz::write_json(Observe(requested));
                 if (json && json->size() <= sizeof(box->data)) {
                     std::memcpy(box->data, json->data(), json->size());
                     box->templateOrLength = static_cast<DWORD>(json->size());
